@@ -1,0 +1,592 @@
+import {
+  BrewMethod,
+  Cafe,
+  CafeRating,
+  CommunityPost,
+  Crop,
+  JobPosting,
+  Member,
+  MemberLevel,
+  PassportStamp,
+  PersonalBean,
+  PersonalBeanRecipe,
+  Recipe,
+  Supplier,
+  TastingJournalEntry,
+  UsedListing,
+  UserRoleMode,
+} from '../types';
+import { GLOSSARY_TERMS, GlossaryTerm } from './constants';
+
+/**
+ * Validates Iraqi mobile numbers: 11 digits starting with 07 (e.g. 07701234567).
+ */
+export function validateIraqiPhone(phone: string): { valid: boolean; error?: string; normalized: string } {
+  const digits = phone.replace(/[\s\-()]/g, '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (!digits) {
+    return { valid: false, error: 'رقم الهاتف مطلوب لإكمال التسجيل.', normalized: '' };
+  }
+  if (!/^07\d{9}$/.test(digits)) {
+    return {
+      valid: false,
+      error: 'يرجى إدخال رقم عراقي صحيح يبدأ بـ 07 ويتكون من 11 رقماً (مثال: 07701234567).',
+      normalized: digits,
+    };
+  }
+  return { valid: true, normalized: digits };
+}
+
+/**
+ * Formats Iraqi Dinar prices like "18,000 د.ع".
+ */
+export function formatIQD(amount: number): string {
+  const rounded = Math.round(Number.isFinite(amount) ? amount : 0);
+  return `${rounded.toLocaleString('en-US')} د.ع`;
+}
+
+/**
+ * Formats sequential member number as IQC-000001.
+ */
+export function formatMemberNumber(sequence: number): string {
+  const safe = Math.max(1, Math.floor(sequence));
+  return `IQC-${String(safe).padStart(6, '0')}`;
+}
+
+/**
+ * Computes member level and progress from points.
+ * مبتدئ (0-99) → متمرس (100-299) → محترف (300-699) → خبير (700+)
+ */
+export function getLevelFromPoints(points: number): {
+  level: MemberLevel;
+  nextLevel?: MemberLevel;
+  nextThreshold?: number;
+  progressPct: number;
+} {
+  const p = Math.max(0, points);
+  if (p < 100) {
+    return { level: 'مبتدئ', nextLevel: 'متمرس', nextThreshold: 100, progressPct: Math.round((p / 100) * 100) };
+  }
+  if (p < 300) {
+    return { level: 'متمرس', nextLevel: 'محترف', nextThreshold: 300, progressPct: Math.round(((p - 100) / 200) * 100) };
+  }
+  if (p < 700) {
+    return { level: 'محترف', nextLevel: 'خبير', nextThreshold: 700, progressPct: Math.round(((p - 300) / 400) * 100) };
+  }
+  return { level: 'خبير', progressPct: 100 };
+}
+
+export function isMemberPremium(member: Member, referenceDate = new Date()): boolean {
+  if (!member.premiumUntil) return false;
+  const expiry = new Date(member.premiumUntil + 'T23:59:59');
+  return !Number.isNaN(expiry.getTime()) && expiry >= referenceDate;
+}
+
+/**
+ * Privacy rule: phone numbers are ONLY visible to the member themselves or admins.
+ */
+export function canViewMemberPhone(
+  roleMode: UserRoleMode,
+  viewerId: string | null,
+  targetMemberId: string
+): boolean {
+  if (roleMode === 'admin') return true;
+  if (roleMode === 'member' && viewerId && viewerId === targetMemberId) return true;
+  return false;
+}
+
+/**
+ * Computes average of a single CafeRating across coffee, service, place.
+ */
+export function getRatingAverage(rating: CafeRating): number {
+  return (rating.coffee + rating.service + rating.place) / 3;
+}
+
+/**
+ * Fair Bayesian weighted score for Top 10 cafes per governorate:
+ * WR = (v / (v + m)) * R + (m / (v + m)) * C
+ */
+export function computeCafeWeightedScore(
+  ratings: CafeRating[],
+  globalMean = 4.0,
+  minVotes = 3
+): { rawAverage: number; weightedScore: number; count: number } {
+  const v = ratings.length;
+  if (v === 0) {
+    return { rawAverage: 0, weightedScore: 0, count: 0 };
+  }
+  const sum = ratings.reduce((acc, r) => acc + getRatingAverage(r), 0);
+  const R = sum / v;
+  const weighted = (v / (v + minVotes)) * R + (minVotes / (v + minVotes)) * globalMean;
+  return {
+    rawAverage: Number(R.toFixed(2)),
+    weightedScore: Number(weighted.toFixed(2)),
+    count: v,
+  };
+}
+
+/**
+ * Brew Ratio Calculator: calculates missing water or coffee dose.
+ */
+export function calculateBrewRatio(input: {
+  coffeeGrams: number;
+  ratio: number;
+  waterMl?: number;
+  solveFor: 'water' | 'coffee';
+}): { coffeeGrams: number; waterMl: number; ratio: number } {
+  const safeRatio = Math.max(1, input.ratio || 16);
+  if (input.solveFor === 'water') {
+    const coffee = Math.max(1, input.coffeeGrams || 15);
+    return {
+      coffeeGrams: Number(coffee.toFixed(1)),
+      waterMl: Math.round(coffee * safeRatio),
+      ratio: Number(safeRatio.toFixed(1)),
+    };
+  }
+  const water = Math.max(15, input.waterMl || 240);
+  return {
+    coffeeGrams: Number((water / safeRatio).toFixed(1)),
+    waterMl: Math.round(water),
+    ratio: Number(safeRatio.toFixed(1)),
+  };
+}
+
+/**
+ * Cup Cost & Suggested Menu Price calculator (IQD).
+ */
+export function calculateCupCost(input: {
+  beanPricePerKgIQD: number;
+  doseGrams: number;
+  milkCostIQD: number;
+  cupPackagingCostIQD: number;
+  overheadCostIQD: number;
+  targetMarginPct: number;
+}): {
+  coffeeCostIQD: number;
+  totalCostIQD: number;
+  suggestedPriceIQD: number;
+  grossProfitIQD: number;
+} {
+  const coffeeCostIQD = Math.round((Math.max(0, input.beanPricePerKgIQD) / 1000) * Math.max(0, input.doseGrams));
+  const totalCostIQD = Math.round(
+    coffeeCostIQD +
+      Math.max(0, input.milkCostIQD) +
+      Math.max(0, input.cupPackagingCostIQD) +
+      Math.max(0, input.overheadCostIQD)
+  );
+  const clampedMargin = Math.min(85, Math.max(10, input.targetMarginPct));
+  const rawSuggested = totalCostIQD / (1 - clampedMargin / 100);
+  // Round to nearest 250 IQD (Iraqi cash denomination)
+  const suggestedPriceIQD = Math.ceil(rawSuggested / 250) * 250;
+  return {
+    coffeeCostIQD,
+    totalCostIQD,
+    suggestedPriceIQD,
+    grossProfitIQD: Math.max(0, suggestedPriceIQD - totalCostIQD),
+  };
+}
+
+/**
+ * Espresso Dial-in Helper: returns practical Arabic recommendation.
+ */
+export function diagnoseEspresso(input: {
+  doseGrams: number;
+  yieldGrams: number;
+  timeSec: number;
+  taste: 'حامض' | 'مر' | 'متوازن' | 'خفيف';
+}): { ratioText: string; summary: string; actions: string[] } {
+  const ratio = input.doseGrams > 0 ? input.yieldGrams / input.doseGrams : 2;
+  const ratioText = `1:${ratio.toFixed(2)}`;
+  const actions: string[] = [];
+  let summary = '';
+
+  if (input.taste === 'متوازن' && input.timeSec >= 24 && input.timeSec <= 34) {
+    summary = 'معايرة ممتازة! الاستخلاص ضمن النطاق المثالي.';
+    actions.push('سجّل هذا الإعداد في وصفاتك أو دفتر محاصيلك.');
+    actions.push('راقب رطوبة الجو وتاريخ التحميص عند تكرار الشوت غداً.');
+    return { ratioText, summary, actions };
+  }
+
+  if (input.taste === 'حامض' || input.timeSec < 23) {
+    summary = 'استخلاص ناقص (Under-extracted) — يحتاج إبطاء أو زيادة استخلاص.';
+    actions.push('نعّم درجة الطحنة خطوة أو خطوتين لإطالة الوقت نحو 27–31 ثانية.');
+    if (ratio < 2) {
+      actions.push('ارفع كمية الاستخلاص إلى نسبة 1:2 أو 1:2.2 لإبراز الحلاوة.');
+    }
+    actions.push('ارفع حرارة الغلاية بمقدار 1°C إذا كان التحميص فاتحاً.');
+  } else if (input.taste === 'مر' || input.timeSec > 36) {
+    summary = 'استخلاص زائد (Over-extracted) — القهوة تتعرض للماء أكثر من اللازم.';
+    actions.push('خشّن درجة الطحنة تدريجياً لتقليل زمن الاستخلاص نحو 26–30 ثانية.');
+    if (ratio > 2.2) {
+      actions.push('قلّل كمية الناتج إلى 1:1.8 أو 1:2 لتقليل المرارة.');
+    }
+    actions.push('تأكد من توزيع البن بـ WDT وتجنب الكبس المائل.');
+  } else {
+    summary = 'الكوب يميل للخفة — جرب زيادة التركيز.';
+    actions.push('قلّل نسبة الماء إلى 1:1.8 أو زد الجرعة بمقدار 0.5 غرام.');
+    actions.push('تأكد أن البن طازج ومضى على تحميصه بين 7 و35 يوماً.');
+  }
+
+  return { ratioText, summary, actions };
+}
+
+/**
+ * Used market visibility: public sees only approved & sold listings;
+ * sellers also see their own pending/rejected listings; admins see everything.
+ */
+export function filterVisibleMarketListings(
+  listings: UsedListing[],
+  roleMode: UserRoleMode,
+  viewerId: string | null,
+  blockedIds: string[]
+): UsedListing[] {
+  return listings.filter((item) => {
+    if (blockedIds.includes(item.sellerId)) return false;
+    if (roleMode === 'admin') return true;
+    if (item.status === 'approved' || item.status === 'sold') return true;
+    if (roleMode === 'member' && viewerId && item.sellerId === viewerId) return true;
+    return false;
+  });
+}
+
+export interface GlobalSearchResults {
+  crops: Crop[];
+  recipes: Recipe[];
+  members: Member[];
+  cafes: Cafe[];
+  jobs: JobPosting[];
+  posts: CommunityPost[];
+  glossary: GlossaryTerm[];
+}
+
+export function runGlobalSearch(
+  query: string,
+  data: {
+    crops: Crop[];
+    recipes: Recipe[];
+    members: Member[];
+    cafes: Cafe[];
+    jobs: JobPosting[];
+    posts: CommunityPost[];
+  },
+  roleMode: UserRoleMode,
+  blockedIds: string[]
+): GlobalSearchResults {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return { crops: [], recipes: [], members: [], cafes: [], jobs: [], posts: [], glossary: [] };
+  }
+  const canViewRestricted = roleMode !== 'guest';
+
+  return {
+    crops: data.crops.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.origin.toLowerCase().includes(q) ||
+        c.tastingNotes.some((n) => n.toLowerCase().includes(q))
+    ),
+    recipes: data.recipes.filter(
+      (r) =>
+        !blockedIds.includes(r.authorId) &&
+        (r.title.toLowerCase().includes(q) ||
+          r.method.toLowerCase().includes(q) ||
+          (r.customCoffeeName ?? '').toLowerCase().includes(q))
+    ),
+    members: canViewRestricted
+      ? data.members.filter(
+          (m) =>
+            !blockedIds.includes(m.id) &&
+            (m.fullName.toLowerCase().includes(q) ||
+              m.workplace.toLowerCase().includes(q) ||
+              m.governorate.toLowerCase().includes(q) ||
+              m.category.toLowerCase().includes(q) ||
+              m.memberNumber.toLowerCase().includes(q))
+        )
+      : [],
+    cafes: data.cafes.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.governorate.toLowerCase().includes(q) ||
+        c.neighborhood.toLowerCase().includes(q)
+    ),
+    jobs: canViewRestricted
+      ? data.jobs.filter(
+          (j) =>
+            !blockedIds.includes(j.authorId) &&
+            (j.title.toLowerCase().includes(q) ||
+              j.placeName.toLowerCase().includes(q) ||
+              j.governorate.toLowerCase().includes(q))
+        )
+      : [],
+    posts: canViewRestricted
+      ? data.posts.filter(
+          (p) => !blockedIds.includes(p.authorId) && p.content.toLowerCase().includes(q)
+        )
+      : [],
+    glossary: GLOSSARY_TERMS.filter(
+      (g) =>
+        g.termAr.toLowerCase().includes(q) ||
+        g.termEn.toLowerCase().includes(q) ||
+        g.definition.toLowerCase().includes(q)
+    ),
+  };
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = value.replace(/"/g, '""');
+  return `"${safe}"`;
+}
+
+export function generateMembersCsv(members: Member[]): string {
+  const headers = ['رقم العضوية', 'الاسم الكامل', 'الفئة', 'المحافظة', 'مكان العمل', 'رقم الهاتف', 'موافقة التواصل', 'موثق', 'مميز حتى'];
+  const rows = members.map((m) => [
+    m.memberNumber,
+    m.fullName,
+    m.category,
+    m.governorate,
+    m.workplace || '-',
+    m.phone,
+    m.consentTonBonContact ? 'نعم' : 'لا',
+    m.verified ? 'نعم' : 'لا',
+    m.premiumUntil || '-',
+  ]);
+  return '\uFEFF' + [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+}
+
+export function generateMembersExcelTsv(members: Member[]): string {
+  const headers = ['رقم العضوية', 'الاسم الكامل', 'الفئة', 'المحافظة', 'مكان العمل', 'رقم الهاتف', 'موافقة التواصل'];
+  const rows = members.map((m) => [
+    m.memberNumber,
+    m.fullName,
+    m.category,
+    m.governorate,
+    m.workplace || '-',
+    m.phone,
+    m.consentTonBonContact ? 'نعم' : 'لا',
+  ]);
+  return [headers, ...rows].map((r) => r.join('\t')).join('\n');
+}
+
+/**
+ * Classifies any brew method as either Espresso or Filter/Brewing for Grinder Guide filtering.
+ */
+export function getBrewCategory(method: BrewMethod | string): 'إسبريسو' | 'فلتر' {
+  return method === 'Espresso' || method.includes('إسبريسو') ? 'إسبريسو' : 'فلتر';
+}
+
+/**
+ * Normalizes a PersonalBean so legacy single-recipe beans seamlessly return an array of recipes.
+ */
+export function getBeanRecipes(bean: PersonalBean): PersonalBeanRecipe[] {
+  if (bean.recipes && bean.recipes.length > 0) {
+    return bean.recipes;
+  }
+  return [
+    {
+      id: `${bean.id}-default`,
+      method: bean.method,
+      grindSetting: bean.grindSetting,
+      rating: bean.rating,
+      notes: bean.notes,
+      createdAt: bean.createdAt,
+    },
+  ];
+}
+
+export interface GuidedPourStage {
+  label: string;
+  startSec: number;
+  endSec: number;
+  targetWaterMl: number;
+  tip: string;
+}
+
+/**
+ * Builds an automatic extraction timeline based on brew method, dose, and total water/yield.
+ */
+export function buildBrewPourStages(input: {
+  method: string;
+  coffeeGrams: number;
+  waterMl: number;
+}): GuidedPourStage[] {
+  const isEspresso = getBrewCategory(input.method) === 'إسبريسو';
+  if (isEspresso) {
+    return [
+      {
+        label: 'الترطيب المسبق (Pre-infusion)',
+        startSec: 0,
+        endSec: 7,
+        targetWaterMl: Math.round(input.waterMl * 0.1),
+        tip: 'بداية ترطيب قرص البن ونزول أول قطرات.',
+      },
+      {
+        label: 'الاستخلاص الرئيسي (Extraction)',
+        startSec: 7,
+        endSec: 25,
+        targetWaterMl: Math.round(input.waterMl * 0.85),
+        tip: 'انسياب متجانس بلون العسل البندقي.',
+      },
+      {
+        label: 'إنهاء الشوت (Finish)',
+        startSec: 25,
+        endSec: 32,
+        targetWaterMl: Math.round(input.waterMl),
+        tip: `أوقف الاستخلاص عند الوصول إلى ${Math.round(input.waterMl)} غرام.`,
+      },
+    ];
+  }
+
+  const bloom = Math.min(Math.round(input.coffeeGrams * 2.5), Math.round(input.waterMl * 0.3));
+  const rem = Math.max(0, input.waterMl - bloom);
+  const pour1Target = bloom + Math.round(rem * 0.5);
+  return [
+    {
+      label: 'الترطيب (Bloom)',
+      startSec: 0,
+      endSec: 45,
+      targetWaterMl: bloom,
+      tip: `صب ${bloom} مل ببطء لترطيب كامل البن وخروج الغازات.`,
+    },
+    {
+      label: 'الصبّة الأولى',
+      startSec: 45,
+      endSec: 95,
+      targetWaterMl: pour1Target,
+      tip: `صب دائري هادئ حتى يصل الميزان إلى ${pour1Target} مل.`,
+    },
+    {
+      label: 'الصبّة النهائية',
+      startSec: 95,
+      endSec: 140,
+      targetWaterMl: Math.round(input.waterMl),
+      tip: `أكمل الصب حتى ${Math.round(input.waterMl)} مل مع تدويرة لطيفة.`,
+    },
+    {
+      label: 'التصفية النهائية (Drawdown)',
+      startSec: 140,
+      endSec: 185,
+      targetWaterMl: Math.round(input.waterMl),
+      tip: 'انتظر اكتمال نزول القهوة واستمتع بكوبك.',
+    },
+  ];
+}
+
+/**
+ * Computes how many unique members have tried/visited a cafe across passport stamps,
+ * ratings, and cafe tasting journal entries.
+ */
+export function computeCafeTriedMembersCount(
+  cafe: Cafe,
+  passportStamps: PassportStamp[],
+  journalEntries: TastingJournalEntry[]
+): {
+  uniqueMembersCount: number;
+  stampsCount: number;
+  ratingsCount: number;
+  journalCount: number;
+} {
+  const uniqueIds = new Set<string>();
+  const cafeStamps = passportStamps.filter((s) => s.targetType === 'cafe' && s.targetId === cafe.id);
+  const cafeJournals = journalEntries.filter((j) => j.cafeId === cafe.id);
+
+  for (const r of cafe.ratings) uniqueIds.add(r.memberId);
+  for (const s of cafeStamps) uniqueIds.add(s.ownerId);
+  for (const j of cafeJournals) uniqueIds.add(j.memberId);
+
+  return {
+    uniqueMembersCount: uniqueIds.size,
+    stampsCount: cafeStamps.length,
+    ratingsCount: cafe.ratings.length,
+    journalCount: cafeJournals.length,
+  };
+}
+
+/**
+ * Calculates the 3-month (90 days) free trial end date in ISO YYYY-MM-DD format.
+ */
+export function calculateSupplierTrialEndDate(fromIso?: string): string {
+  const base = fromIso ? new Date(`${fromIso}T00:00:00Z`) : new Date();
+  const end = new Date(base.getTime() + 90 * 24 * 60 * 60 * 1000);
+  return end.toISOString().slice(0, 10);
+}
+
+/**
+ * Evaluates a supplier's trial/subscription status and remaining days.
+ */
+export function getSupplierSubscriptionInfo(
+  supplier: Supplier,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): {
+  status: 'trial' | 'active' | 'expired';
+  daysRemaining: number;
+  expiryDate?: string;
+  label: string;
+} {
+  const todayMs = new Date(`${todayIso}T00:00:00Z`).getTime();
+  const status = supplier.subscriptionStatus || 'trial';
+
+  if (status === 'active') {
+    const expiry = supplier.subscriptionEndsAt;
+    const days = expiry ? Math.ceil((new Date(`${expiry}T00:00:00Z`).getTime() - todayMs) / 86400000) : 30;
+    if (expiry && days < 0) {
+      return {
+        status: 'expired',
+        daysRemaining: 0,
+        expiryDate: expiry,
+        label: 'انتهى الاشتراك — بانتظار التجديد',
+      };
+    }
+    return {
+      status: 'active',
+      daysRemaining: Math.max(0, days),
+      expiryDate: expiry,
+      label: `اشتراك مفعل (${formatIQD(supplier.monthlyPlanIQD)} ${supplier.subscriptionLabel || 'شهرياً'})`,
+    };
+  }
+
+  if (status === 'expired') {
+    return {
+      status: 'expired',
+      daysRemaining: 0,
+      expiryDate: supplier.subscriptionEndsAt || supplier.trialEndsAt,
+      label: 'انتهت الفترة المجانية — يتطلب تفعيل اشتراك من الإدارة',
+    };
+  }
+
+  const trialEnd = supplier.trialEndsAt || calculateSupplierTrialEndDate(supplier.createdAt);
+  const days = Math.ceil((new Date(`${trialEnd}T00:00:00Z`).getTime() - todayMs) / 86400000);
+  if (days < 0) {
+    return {
+      status: 'expired',
+      daysRemaining: 0,
+      expiryDate: trialEnd,
+      label: 'انتهت فترة الـ 3 أشهر المجانية — بانتظار تحديد الاشتراك',
+    };
+  }
+  return {
+    status: 'trial',
+    daysRemaining: days,
+    expiryDate: trialEnd,
+    label: `فترة مجانية (3 أشهر) — متبقي ${days} يوم`,
+  };
+}
+
+/**
+ * Great-circle Haversine distance in kilometers between two coordinates.
+ */
+export function haversineDistanceKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return Number((2 * R * Math.asin(Math.min(1, Math.sqrt(h)))).toFixed(1));
+}
+
+

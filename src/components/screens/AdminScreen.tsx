@@ -1,0 +1,1128 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BadgeCheck,
+  Check,
+  Coffee,
+  Copy,
+  Download,
+  MapPin,
+  Phone,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Truck,
+  X,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import { ASSETS, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
+import {
+  formatIQD,
+  generateMembersCsv,
+  generateMembersExcelTsv,
+  getSupplierSubscriptionInfo,
+} from '../../lib/coffeeLogic';
+import { Crop, IraqiGovernorate, MemberLevel, Supplier, SupplierSubscriptionStatus } from '../../types';
+
+const SupplierSubscriptionRow: React.FC<{
+  supplier: Supplier;
+  onSave: (
+    id: string,
+    patch: {
+      subscriptionStatus: SupplierSubscriptionStatus;
+      monthlyPlanIQD: number;
+      subscriptionLabel?: string;
+      subscriptionEndsAt?: string;
+      trialEndsAt?: string;
+    }
+  ) => void;
+}> = ({ supplier, onSave }) => {
+  const info = getSupplierSubscriptionInfo(supplier);
+  const [status, setStatus] = useState<SupplierSubscriptionStatus>(supplier.subscriptionStatus || 'trial');
+  const [priceIQD, setPriceIQD] = useState<string>(String(supplier.monthlyPlanIQD || 50000));
+  const [label, setLabel] = useState<string>(supplier.subscriptionLabel || 'شهرياً');
+  const [endDate, setEndDate] = useState<string>(
+    (status === 'trial' ? supplier.trialEndsAt : supplier.subscriptionEndsAt) ||
+      supplier.subscriptionEndsAt ||
+      supplier.trialEndsAt ||
+      ''
+  );
+
+  const badgeClass =
+    info.status === 'trial'
+      ? 'bg-[#FFF5DC] text-[#8E5B00] border-[#C49A3F]/50'
+      : info.status === 'active'
+      ? 'bg-[#E6F4EA] text-[#1E6B3A] border-[#1E6B3A]/30'
+      : 'bg-[#FBEAEA] text-[#8E1B1B] border-[#8E1B1B]/30';
+
+  return (
+    <div
+      data-testid={`admin-supplier-sub-${supplier.id}`}
+      className="p-3.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2.5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-bold text-[#2A1A14]">
+            {supplier.name} · <span className="text-[#8E1B1B]">{supplier.category}</span>
+          </div>
+          <div className="text-xs text-[#7A675C]">
+            {supplier.governorate} {supplier.address ? `· ${supplier.address}` : ''}
+          </div>
+        </div>
+        <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${badgeClass}`}>
+          {info.label}
+          {info.expiryDate ? ` (${info.expiryDate})` : ''}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+        <div>
+          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">حالة الاشتراك</label>
+          <select
+            aria-label={`حالة اشتراك ${supplier.name}`}
+            value={status}
+            onChange={(e) => setStatus(e.target.value as SupplierSubscriptionStatus)}
+            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
+          >
+            <option value="trial">تجربة مجانية (3 أشهر)</option>
+            <option value="active">اشتراك مفعل</option>
+            <option value="expired">منتهي / متوقف</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">السعر (د.ع)</label>
+          <input
+            type="number"
+            min={0}
+            step={5000}
+            aria-label={`سعر اشتراك ${supplier.name}`}
+            value={priceIQD}
+            onChange={(e) => setPriceIQD(e.target.value)}
+            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs tabular-nums"
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">فترة الاشتراك</label>
+          <select
+            aria-label={`فترة اشتراك ${supplier.name}`}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
+          >
+            <option value="شهرياً">شهرياً</option>
+            <option value="كل 3 أشهر">كل 3 أشهر</option>
+            <option value="نصف سنوي">نصف سنوي</option>
+            <option value="سنوياً">سنوياً</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">تاريخ الانتهاء</label>
+          <input
+            type="date"
+            aria-label={`تاريخ انتهاء اشتراك ${supplier.name}`}
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs tabular-nums"
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <span className="text-[11px] text-[#7A675C]">
+          القيمة المحددة: <strong className="text-[#2A1A14] tabular-nums">{formatIQD(Number(priceIQD) || 0)}</strong> / {label}
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            onSave(supplier.id, {
+              subscriptionStatus: status,
+              monthlyPlanIQD: Math.max(0, Number(priceIQD) || 0),
+              subscriptionLabel: label,
+              ...(status === 'trial'
+                ? { trialEndsAt: endDate || supplier.trialEndsAt }
+                : { subscriptionEndsAt: endDate || supplier.subscriptionEndsAt }),
+            })
+          }
+          className="min-h-[40px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold hover:bg-[#3d281f]"
+        >
+          حفظ الاشتراك
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const AdminScreen: React.FC = () => {
+  const {
+    roleMode,
+    setRoleMode,
+    members,
+    roasteries,
+    crops,
+    marketListings,
+    cafes,
+    suppliers,
+    consultations,
+    premiumRequests,
+    reports,
+    config,
+    adminSetMarketStatus,
+    adminSetRoasteryStatus,
+    adminSetCafeStatus,
+    adminSetSupplierStatus,
+    adminUpdateSupplierSubscription,
+    adminSetConsultationStatus,
+    adminApprovePremiumRequest,
+    adminResolveReport,
+    adminToggleVerified,
+    adminSetPremiumExpiry,
+    adminSetBaristaOfTheWeek,
+    updateRoastery,
+    addCrop,
+    updateCrop,
+    adminCreateEvent,
+    adminCreateContest,
+    adminCreateLesson,
+    showToast,
+  } = useApp();
+
+  const [tab, setTab] = useState<'members' | 'requests' | 'tonbon'>('members');
+
+  // Members filters
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('الكل');
+  const [govFilter, setGovFilter] = useState('الكل');
+
+  // TonBon & Content state
+  const tonbon = roasteries.find((r) => r.id === 'r-tonbon') || roasteries[0];
+  const [tbAbout, setTbAbout] = useState(tonbon?.about || '');
+  const [tbPhone, setTbPhone] = useState(tonbon?.phone || '');
+  const [tbAddr, setTbAddr] = useState(tonbon?.address || '');
+
+  // New TonBon Crop
+  const [cropName, setCropName] = useState('');
+  const [cropOrigin, setCropOrigin] = useState('إثيوبيا');
+  const [cropProcess, setCropProcess] = useState('مغسولة');
+  const [cropPrice, setCropPrice] = useState('19000');
+
+  // Barista of the week
+  const [botwId, setBotwId] = useState(config.baristaOfTheWeekId);
+  const [botwNote, setBotwNote] = useState(config.baristaOfTheWeekNote);
+
+  // Create Event / Contest / Lesson
+  const [evTitle, setEvTitle] = useState('');
+  const [evDate, setEvDate] = useState('2026-04-15');
+  const [evGov, setEvGov] = useState<IraqiGovernorate>('البصرة');
+  const [ctTitle, setCtTitle] = useState('');
+  const [ctPrize, setCtPrize] = useState('500,000 د.ع + محاصيل طن بن');
+  const [lesTitle, setLesTitle] = useState('');
+  const [lesLevel, setLesLevel] = useState<MemberLevel>('متمرس');
+
+  const filteredMembers = useMemo(
+    () =>
+      members.filter((m) => {
+        if (catFilter !== 'الكل' && m.category !== catFilter) return false;
+        if (govFilter !== 'الكل' && m.governorate !== govFilter) return false;
+        if (!search.trim()) return true;
+        const q = search.trim().toLowerCase();
+        return (
+          m.fullName.toLowerCase().includes(q) ||
+          m.memberNumber.toLowerCase().includes(q) ||
+          m.phone.includes(q) ||
+          m.workplace.toLowerCase().includes(q)
+        );
+      }),
+    [members, catFilter, govFilter, search]
+  );
+
+  const pendingMarket = marketListings.filter((u) => u.status === 'pending');
+  const pendingCafes = cafes.filter((c) => c.status === 'pending');
+  const pendingRoasteries = roasteries.filter((r) => r.status === 'pending');
+  const pendingSuppliers = suppliers.filter((s) => s.status === 'pending');
+  const approvedSuppliers = suppliers.filter((s) => s.status === 'approved');
+  const pendingPremium = premiumRequests.filter((p) => p.status === 'pending');
+  const pendingConsults = consultations.filter((c) => c.status === 'pending');
+  const pendingReports = reports.filter((r) => r.status === 'pending');
+
+  const totalPending =
+    pendingCafes.length +
+    pendingSuppliers.length +
+    pendingMarket.length +
+    pendingRoasteries.length +
+    pendingPremium.length +
+    pendingConsults.length +
+    pendingReports.length;
+
+  if (roleMode !== 'admin') {
+    return (
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-7 text-center space-y-4">
+        <ShieldCheck className="w-10 h-10 mx-auto text-[#8E1B1B]" />
+        <h2 className="font-heading text-lg font-bold">لوحة الإدارة مخصصة للمشرفين فقط</h2>
+        <p className="text-sm text-[#7A675C]">يمكنك تفعيل وضع الإدارة التجريبي لمعاينة صلاحيات المشرف.</p>
+        <button
+          type="button"
+          onClick={() => setRoleMode('admin')}
+          className="min-h-[48px] px-6 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold"
+        >
+          دخول كإدارة
+        </button>
+      </div>
+    );
+  }
+
+  const handleCopyExcel = async () => {
+    const tsv = generateMembersExcelTsv(filteredMembers);
+    try {
+      await navigator.clipboard.writeText(tsv);
+      showToast(`تم نسخ ${filteredMembers.length} عضواً بتنسيق جاهز للصق في Excel`);
+    } catch {
+      showToast('تعذر النسخ التلقائي — استخدم زر تصدير CSV');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csv = generateMembersCsv(filteredMembers);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `iqc-members-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`تم تصدير ملف CSV لـ ${filteredMembers.length} عضواً`);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Admin Tabs */}
+      <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#E6D8C6]/60 rounded-2xl">
+        <button
+          type="button"
+          onClick={() => setTab('members')}
+          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold ${
+            tab === 'members' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
+          }`}
+        >
+          الأعضاء ({members.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('requests')}
+          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold ${
+            tab === 'requests' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
+          }`}
+        >
+          الطلبات ({totalPending})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('tonbon')}
+          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold ${
+            tab === 'tonbon' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
+          }`}
+        >
+          طن بن والمحتوى
+        </button>
+      </div>
+
+      {/* TAB 1: MEMBERS TABLE + EXCEL COPY & CSV EXPORT */}
+      {tab === 'members' && (
+        <section className="space-y-3">
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+            <input
+              aria-label="بحث في جدول الأعضاء"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث بالاسم، رقم العضوية، الهاتف، أو مكان العمل..."
+              className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3.5 text-sm"
+            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <select
+                aria-label="تصفية الفئة"
+                value={catFilter}
+                onChange={(e) => setCatFilter(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
+              >
+                <option value="الكل">كل الفئات</option>
+                {MEMBER_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                aria-label="تصفية المحافظة"
+                value={govFilter}
+                onChange={(e) => setGovFilter(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
+              >
+                <option value="الكل">كل المحافظات</option>
+                {IRAQI_GOVERNORATES.map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleCopyExcel}
+                className="min-h-[44px] rounded-xl bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Copy className="w-4 h-4 text-[#8E1B1B]" />
+                <span>نسخ لإكسل (Excel)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-4 h-4" />
+                <span>تصدير CSV</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Responsive Members List (Zero Clipping on 390px and 720px) */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
+            {/* Compact Desktop Table */}
+            <div className="hidden sm:block">
+              <table className="w-full text-xs text-start table-fixed">
+                <thead className="bg-[#F6EDE0] text-[#2A1A14] border-b border-[#E6D8C6]">
+                  <tr>
+                    <th className="p-2.5 text-start w-[31%]">العضو والرقم</th>
+                    <th className="p-2.5 text-start w-[21%]">الفئة والمحافظة</th>
+                    <th className="p-2.5 text-start w-[22%]">الهاتف والموافقة</th>
+                    <th className="p-2.5 text-start w-[26%]">توثيق / عضوية مميزة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6D8C6]/70">
+                  {filteredMembers.map((m) => (
+                    <tr key={m.id} className="hover:bg-[#F6EDE0]/40 align-top">
+                      <td className="p-2.5">
+                        <div className="font-mono text-[11px] font-semibold text-[#8E1B1B]">{m.memberNumber}</div>
+                        <div className="font-bold text-[#2A1A14] truncate">{m.fullName}</div>
+                        <div className="text-[11px] text-[#7A675C] truncate">{m.workplace || '-'}</div>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="font-medium text-[#2A1A14] leading-snug">{m.category}</div>
+                        <div className="text-[11px] text-[#7A675C] mt-0.5">{m.governorate}</div>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="font-mono text-[11px] tabular-nums text-[#2A1A14]" dir="ltr">
+                          {m.phone}
+                        </div>
+                        <div className="text-[11px] text-[#2F6F4E] mt-0.5">
+                          {m.consentTonBonContact ? 'موافق على التواصل ✓' : 'غير موافق'}
+                        </div>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="flex flex-col gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => adminToggleVerified(m.id)}
+                            className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border inline-flex items-center justify-center gap-1 ${
+                              m.verified
+                                ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                                : 'bg-white text-[#7A675C] border-[#E6D8C6]'
+                            }`}
+                          >
+                            <BadgeCheck className="w-3.5 h-3.5" />
+                            <span>{m.verified ? 'موثّق' : 'توثيق'}</span>
+                          </button>
+                          <input
+                            type="date"
+                            aria-label={`تاريخ انتهاء عضوية ${m.fullName} المميزة`}
+                            value={m.premiumUntil || ''}
+                            onChange={(e) => adminSetPremiumExpiry(m.id, e.target.value)}
+                            className="w-full border border-[#E6D8C6] rounded-lg px-2 py-1 text-[11px] bg-white tabular-nums"
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card Rows */}
+            <div className="sm:hidden divide-y divide-[#E6D8C6]/70">
+              {filteredMembers.map((m) => (
+                <div key={m.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[11px] font-semibold text-[#8E1B1B]">{m.memberNumber}</div>
+                      <div className="font-bold text-sm text-[#2A1A14]">{m.fullName}</div>
+                      <div className="text-xs text-[#7A675C]">{m.category} · {m.governorate}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => adminToggleVerified(m.id)}
+                      className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1 ${
+                        m.verified
+                          ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                          : 'bg-white text-[#7A675C] border-[#E6D8C6]'
+                      }`}
+                    >
+                      <BadgeCheck className="w-3.5 h-3.5" />
+                      <span>{m.verified ? 'موثّق' : 'توثيق'}</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-xs bg-[#F6EDE0]/60 rounded-xl px-3 py-2">
+                    <span className="font-mono tabular-nums" dir="ltr">{m.phone}</span>
+                    <span className="text-[#2F6F4E] font-medium">
+                      {m.consentTonBonContact ? 'موافق ✓' : 'غير موافق'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#7A675C]">انتهاء المميزة:</span>
+                    <input
+                      type="date"
+                      aria-label={`تاريخ انتهاء عضوية ${m.fullName} المميزة`}
+                      value={m.premiumUntil || ''}
+                      onChange={(e) => adminSetPremiumExpiry(m.id, e.target.value)}
+                      className="border border-[#E6D8C6] rounded-lg px-2 py-1.5 text-xs bg-white tabular-nums"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: PENDING REQUESTS MODERATION QUEUE */}
+      {tab === 'requests' && (
+        <section className="space-y-4">
+          {/* Cafe Owner Verification Requests */}
+          <div
+            data-testid="admin-pending-cafes"
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
+          >
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+              <Coffee className="w-4 h-4 text-[#C49A3F]" />
+              طلبات تسجيل الكافيهات للتحقق ({pendingCafes.length})
+            </h3>
+            <p className="text-xs text-[#7A675C]">
+              تواصل مع صاحب الكافيه على الرقم الخاص للتحقق من ملكيته، وعند القبول يظهر الكافيه على خريطة التطبيق ويمكنه نشر عروضه ووظائفه.
+            </p>
+            {pendingCafes.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد طلبات كافيهات معلقة حالياً.</p>
+            ) : (
+              pendingCafes.map((cafe) => {
+                const owner = members.find((m) => m.id === cafe.ownerMemberId);
+                return (
+                  <div
+                    key={cafe.id}
+                    className="p-3.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-[#2A1A14]">
+                          {cafe.name} · {cafe.governorate}
+                        </div>
+                        <div className="text-xs text-[#7A675C]">
+                          {cafe.neighborhood} · {cafe.specialty}
+                        </div>
+                      </div>
+                      {owner && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-white border border-[#E6D8C6] text-[#2A1A14]">
+                          مقدم الطلب: {owner.fullName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs bg-white/80 border border-[#E6D8C6]/80 rounded-xl px-3 py-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#8E1B1B]">
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>رقم التحقق (خاص بالإدارة):</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {cafe.ownerPhone || owner?.phone || 'غير مرفق'}
+                        </span>
+                      </span>
+                      {typeof cafe.lat === 'number' && typeof cafe.lng === 'number' && (
+                        <span className="inline-flex items-center gap-1 text-[#7A675C] font-mono text-[11px]" dir="ltr">
+                          <MapPin className="w-3.5 h-3.5 text-[#C49A3F]" />
+                          {cafe.lat.toFixed(4)}, {cafe.lng.toFixed(4)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => adminSetCafeStatus(cafe.id, 'approved')}
+                        className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center justify-center gap-1"
+                      >
+                        <Check className="w-4 h-4" />
+                        قبول وتفعيل الكافيه
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adminSetCafeStatus(cafe.id, 'rejected')}
+                        className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#7A675C] flex items-center gap-1"
+                      >
+                        <X className="w-4 h-4" />
+                        رفض
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Pending Supplier Applications (3-Month Free Trial) */}
+          <div
+            data-testid="admin-pending-suppliers"
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
+          >
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+              <Truck className="w-4 h-4 text-[#C49A3F]" />
+              طلبات تسجيل المجهّزين ({pendingSuppliers.length})
+            </h3>
+            <p className="text-xs text-[#7A675C]">
+              عند قبول المجهّز يحصل تلقائياً على <strong>3 أشهر مجانية</strong> للظهور على الخريطة ونشر العروض والمنتجات الجديدة، وبعدها تحدد الإدارة الاشتراك المناسب.
+            </p>
+            {pendingSuppliers.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد طلبات مجهّزين معلقة.</p>
+            ) : (
+              pendingSuppliers.map((s) => (
+                <div key={s.id} className="p-3.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                  <div className="text-sm font-bold text-[#2A1A14]">
+                    {s.name} · {s.category} ({s.governorate})
+                  </div>
+                  {s.address && <p className="text-xs text-[#7A675C]">العنوان: {s.address}</p>}
+                  <p className="text-xs text-[#7A675C]">{s.about}</p>
+                  <div className="flex flex-wrap items-center gap-3 text-xs bg-white/80 border border-[#E6D8C6]/80 rounded-xl px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#8E1B1B]">
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>هاتف التحقق:</span>
+                      <span dir="ltr" className="font-mono tabular-nums">
+                        {s.ownerPhone || s.contact}
+                      </span>
+                    </span>
+                    {typeof s.lat === 'number' && typeof s.lng === 'number' && (
+                      <span className="inline-flex items-center gap-1 text-[#7A675C] font-mono text-[11px]" dir="ltr">
+                        <MapPin className="w-3.5 h-3.5 text-[#C49A3F]" />
+                        {s.lat.toFixed(4)}, {s.lng.toFixed(4)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => adminSetSupplierStatus(s.id, 'approved')}
+                      className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Check className="w-4 h-4" />
+                      قبول وتفعيل (3 أشهر مجاناً)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminSetSupplierStatus(s.id, 'rejected')}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                    >
+                      رفض
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Manage Approved Suppliers Subscriptions */}
+          <div
+            data-testid="admin-supplier-subscriptions"
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
+          >
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-[#C49A3F]" />
+              إدارة اشتراكات المجهّزين المعتمدين ({approvedSuppliers.length})
+            </h3>
+            <p className="text-xs text-[#7A675C]">
+              تحكم بقيمة الاشتراك وفترته وحالته لكل مجهّز بعد انتهاء الـ 3 أشهر المجانية.
+            </p>
+            {approvedSuppliers.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا يوجد مجهّزون معتمدون حالياً.</p>
+            ) : (
+              <div className="space-y-3">
+                {approvedSuppliers.map((sup) => (
+                  <SupplierSubscriptionRow
+                    key={sup.id}
+                    supplier={sup}
+                    onSave={adminUpdateSupplierSubscription}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Used Market Pending */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+              إعلانات المستعمل بانتظار الموافقة ({pendingMarket.length})
+            </h3>
+            {pendingMarket.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد إعلانات معلقة.</p>
+            ) : (
+              pendingMarket.map((u) => (
+                <div key={u.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                  <div className="flex justify-between gap-2 text-sm font-bold">
+                    <span>{u.title}</span>
+                    <span className="text-[#8E1B1B] tabular-nums">{formatIQD(u.priceIQD)}</span>
+                  </div>
+                  <p className="text-xs text-[#7A675C]">{u.governorate} · {u.description}</p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => adminSetMarketStatus(u.id, 'approved')}
+                      className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center justify-center gap-1"
+                    >
+                      <Check className="w-4 h-4" />
+                      موافقة ونشر
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminSetMarketStatus(u.id, 'rejected')}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#7A675C] flex items-center gap-1"
+                    >
+                      <X className="w-4 h-4" />
+                      رفض
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Premium Payment Requests */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+              طلبات دفع العضوية المميزة ({pendingPremium.length})
+            </h3>
+            {pendingPremium.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد طلبات معلقة.</p>
+            ) : (
+              pendingPremium.map((pr) => {
+                const m = members.find((x) => x.id === pr.memberId);
+                return (
+                  <div key={pr.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                    <div className="flex justify-between text-xs font-bold">
+                      <span>{m?.fullName || 'عضو'} ({m?.memberNumber})</span>
+                      <span className="text-[#8E1B1B] tabular-nums">{formatIQD(pr.amountIQD)}</span>
+                    </div>
+                    <p className="text-xs text-[#7A675C]">
+                      {pr.paymentMethod} · رقم المرجع: <strong dir="ltr">{pr.referenceCode}</strong> · {pr.governorate}
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => adminApprovePremiumRequest(pr.id, true)}
+                        className="flex-1 min-h-[44px] rounded-xl bg-[#C49A3F] text-[#2A1A14] text-xs font-bold"
+                      >
+                        تأكيد الدفع وتفعيل سنة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adminApprovePremiumRequest(pr.id, false)}
+                        className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                      >
+                        رفض
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Roastery Applications */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+              طلبات المحامص الجديدة ({pendingRoasteries.length})
+            </h3>
+            {pendingRoasteries.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد طلبات محامص معلقة.</p>
+            ) : (
+              pendingRoasteries.map((r) => (
+                <div key={r.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                  <div className="text-sm font-bold">{r.name} · {r.city}</div>
+                  <p className="text-xs text-[#7A675C]">{r.about} ({r.phone})</p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => adminSetRoasteryStatus(r.id, 'approved')}
+                      className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold"
+                    >
+                      اعتماد المحمصة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminSetRoasteryStatus(r.id, 'rejected')}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                    >
+                      رفض
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Consultations */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+              طلبات استشارات فتح كافيه ({pendingConsults.length})
+            </h3>
+            {pendingConsults.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد طلبات استشارة معلقة.</p>
+            ) : (
+              pendingConsults.map((c) => (
+                <div key={c.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                  <div className="text-sm font-bold">{c.applicantName} · {c.governorate} ({c.budgetRange})</div>
+                  <p className="text-xs text-[#7A675C]">{c.concept} · هاتف: {c.phone}</p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => adminSetConsultationStatus(c.id, 'approved')}
+                      className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold"
+                    >
+                      قبول وجدولة تواصل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminSetConsultationStatus(c.id, 'rejected')}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                    >
+                      إغلاق
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Reports */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+              البلاغات ({pendingReports.length})
+            </h3>
+            {pendingReports.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد بلاغات مفتوحة.</p>
+            ) : (
+              pendingReports.map((rep) => (
+                <div key={rep.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                  <div className="text-xs font-bold">{rep.targetLabel}</div>
+                  <p className="text-xs text-[#7A675C]">{rep.reason}</p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => adminResolveReport(rep.id, 'resolved')}
+                      className="flex-1 min-h-[44px] rounded-xl bg-[#2A1A14] text-white text-xs font-semibold"
+                    >
+                      تمت المعالجة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminResolveReport(rep.id, 'dismissed')}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                    >
+                      تجاهل
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: TONBON MANAGEMENT, BARISTA OF WEEK, CREATE CONTESTS/EVENTS/LESSONS */}
+      {tab === 'tonbon' && (
+        <section className="space-y-4">
+          {/* Barista of the Week Picker */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              adminSetBaristaOfTheWeek(botwId, botwNote);
+            }}
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
+          >
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-[#C49A3F]" />
+              اختيار باريستا الأسبوع
+            </h3>
+            <select
+              aria-label="اختر باريستا الأسبوع"
+              value={botwId}
+              onChange={(e) => setBotwId(e.target.value)}
+              className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.fullName} ({m.governorate} · {m.category})
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label="سبب الاختيار"
+              value={botwNote}
+              onChange={(e) => setBotwNote(e.target.value)}
+              className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+            />
+            <button type="submit" className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold">
+              حفظ باريستا الأسبوع
+            </button>
+          </form>
+
+          {/* Manage TonBon Info & Crops */}
+          {tonbon && (
+            <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
+              <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">إدارة محمصة طن بن ومحاصيلها</h3>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  updateRoastery(tonbon.id, { about: tbAbout, phone: tbPhone, address: tbAddr });
+                }}
+                className="space-y-2.5 pb-3 border-b border-[#E6D8C6]"
+              >
+                <input
+                  aria-label="عنوان محمصة طن بن"
+                  value={tbAddr}
+                  onChange={(e) => setTbAddr(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                />
+                <input
+                  aria-label="هاتف محمصة طن بن"
+                  dir="ltr"
+                  value={tbPhone}
+                  onChange={(e) => setTbPhone(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
+                />
+                <textarea
+                  aria-label="نبذة محمصة طن بن"
+                  rows={2}
+                  value={tbAbout}
+                  onChange={(e) => setTbAbout(e.target.value)}
+                  className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
+                />
+                <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
+                  تحديث بيانات طن بن
+                </button>
+              </form>
+
+              {/* Toggle availability on existing TonBon crops */}
+              <div className="space-y-2">
+                <span className="block text-xs font-bold text-[#2A1A14]">توفر محاصيل طن بن:</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {crops
+                    .filter((c) => c.roasteryId === tonbon.id)
+                    .map((c: Crop) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => updateCrop(c.id, { available: !c.available })}
+                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+                          c.available
+                            ? 'bg-[#F6EDE0] border-[#C49A3F] text-[#2A1A14]'
+                            : 'bg-white border-[#E6D8C6] text-[#7A675C]'
+                        }`}
+                      >
+                        <span>{c.name}</span>
+                        <span className={c.available ? 'text-[#8E1B1B]' : ''}>
+                          {c.available ? 'متوفر' : 'نفذ'}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+
+              {/* Quick Add Crop to TonBon */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!cropName.trim()) return;
+                  addCrop({
+                    roasteryId: tonbon.id,
+                    name: cropName.trim(),
+                    origin: cropOrigin.trim(),
+                    region: 'مختارة',
+                    process: cropProcess.trim(),
+                    variety: 'أرابيكا مختصة',
+                    altitude: '1850 م',
+                    roastLevel: 'متوسط فاتح',
+                    tastingNotes: ['كراميل', 'فاكهة ناضجة', 'شوكولاتة'],
+                    priceIQD: Number(cropPrice) || 19000,
+                    weightGrams: 250,
+                    photo: ASSETS.cropBag,
+                    available: true,
+                  });
+                  setCropName('');
+                }}
+                className="space-y-2 pt-2 border-t border-[#E6D8C6]"
+              >
+                <span className="block text-xs font-bold">إضافة محصول جديد لمحمصة طن بن</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    aria-label="اسم المحصول"
+                    value={cropName}
+                    onChange={(e) => setCropName(e.target.value)}
+                    placeholder="اسم المحصول (مثال: السيّاب)"
+                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                  />
+                  <input
+                    aria-label="الأصل"
+                    value={cropOrigin}
+                    onChange={(e) => setCropOrigin(e.target.value)}
+                    placeholder="الدولة"
+                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                  />
+                  <input
+                    aria-label="المعالجة"
+                    value={cropProcess}
+                    onChange={(e) => setCropProcess(e.target.value)}
+                    placeholder="مغسولة / مجففة"
+                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                  />
+                  <input
+                    aria-label="السعر د.ع"
+                    type="number"
+                    value={cropPrice}
+                    onChange={(e) => setCropPrice(e.target.value)}
+                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs tabular-nums"
+                  />
+                </div>
+                <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1">
+                  <Plus className="w-4 h-4" />
+                  إضافة المحصول
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Create Event / Contest / Lesson */}
+          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">إنشاء فعالية / مسابقة / درس جديد</h3>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!evTitle.trim()) return;
+                adminCreateEvent({
+                  title: evTitle.trim(),
+                  date: evDate,
+                  time: '5:00 مساءً',
+                  governorate: evGov,
+                  location: `مقر اللقاء – ${evGov}`,
+                  description: 'فعالية رسمية بتنظيم مجتمع القهوة العراقي.',
+                });
+                setEvTitle('');
+              }}
+              className="flex flex-wrap gap-2"
+            >
+              <input
+                aria-label="عنوان فعالية جديدة"
+                value={evTitle}
+                onChange={(e) => setEvTitle(e.target.value)}
+                placeholder="عنوان فعالية جديدة..."
+                className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+              />
+              <input
+                type="date"
+                aria-label="تاريخ الفعالية"
+                value={evDate}
+                onChange={(e) => setEvDate(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2 text-xs"
+              />
+              <select
+                aria-label="محافظة الفعالية"
+                value={evGov}
+                onChange={(e) => setEvGov(e.target.value as IraqiGovernorate)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2 text-xs"
+              >
+                {IRAQI_GOVERNORATES.map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </select>
+              <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold">
+                + فعالية
+              </button>
+            </form>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!ctTitle.trim()) return;
+                adminCreateContest({
+                  title: ctTitle.trim(),
+                  category: 'وصفات تقطير',
+                  prize: ctPrize,
+                  deadline: '2026-05-01',
+                  description: 'مسابقة جديدة لأعضاء مجتمع القهوة العراقي.',
+                  bannerImage: ASSETS.v60Brew,
+                  active: true,
+                });
+                setCtTitle('');
+              }}
+              className="flex flex-wrap gap-2 pt-2 border-t border-[#E6D8C6]"
+            >
+              <input
+                aria-label="عنوان مسابقة جديدة"
+                value={ctTitle}
+                onChange={(e) => setCtTitle(e.target.value)}
+                placeholder="عنوان مسابقة جديدة..."
+                className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+              />
+              <input
+                aria-label="الجائزة"
+                value={ctPrize}
+                onChange={(e) => setCtPrize(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+              />
+              <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#C49A3F] text-[#2A1A14] text-xs font-bold">
+                + مسابقة
+              </button>
+            </form>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!lesTitle.trim()) return;
+                adminCreateLesson({
+                  title: lesTitle.trim(),
+                  level: lesLevel,
+                  durationMin: 7,
+                  instructor: 'إدارة مجتمع القهوة العراقي',
+                  summary: 'درس تخصصي جديد لأعضاء المجتمع.',
+                  body: ['محتوى تعليمي عملي يساعدك على رفع جودة الاستخلاص اليومي.'],
+                });
+                setLesTitle('');
+              }}
+              className="flex flex-wrap gap-2 pt-2 border-t border-[#E6D8C6]"
+            >
+              <input
+                aria-label="عنوان درس جديد"
+                value={lesTitle}
+                onChange={(e) => setLesTitle(e.target.value)}
+                placeholder="عنوان درس تعليمي جديد..."
+                className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+              />
+              <select
+                aria-label="مستوى الدرس"
+                value={lesLevel}
+                onChange={(e) => setLesLevel(e.target.value as MemberLevel)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2 text-xs"
+              >
+                <option value="مبتدئ">مبتدئ</option>
+                <option value="متمرس">متمرس</option>
+                <option value="محترف">محترف</option>
+                <option value="خبير">خبير</option>
+              </select>
+              <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
+                + درس
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

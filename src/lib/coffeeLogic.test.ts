@@ -1,0 +1,294 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildBrewPourStages,
+  calculateBrewRatio,
+  calculateCupCost,
+  calculateSupplierTrialEndDate,
+  canViewMemberPhone,
+  computeCafeTriedMembersCount,
+  computeCafeWeightedScore,
+  diagnoseEspresso,
+  filterVisibleMarketListings,
+  formatIQD,
+  formatMemberNumber,
+  generateMembersCsv,
+  generateMembersExcelTsv,
+  getBeanRecipes,
+  getBrewCategory,
+  getLevelFromPoints,
+  getSupplierSubscriptionInfo,
+  haversineDistanceKm,
+  runGlobalSearch,
+  validateIraqiPhone,
+} from './coffeeLogic';
+import { Cafe, CafeRating, Member, PassportStamp, PersonalBean, Supplier, TastingJournalEntry, UsedListing } from '../types';
+
+test('validateIraqiPhone accepts valid 07XXXXXXXXX numbers including Arabic digits', () => {
+  const ok1 = validateIraqiPhone('07701234567');
+  assert.equal(ok1.valid, true);
+  assert.equal(ok1.normalized, '07701234567');
+
+  const ok2 = validateIraqiPhone('٠٧٨١٢٣٤٥٦٧٨');
+  assert.equal(ok2.valid, true);
+  assert.equal(ok2.normalized, '07812345678');
+
+  assert.equal(validateIraqiPhone('06701234567').valid, false);
+  assert.equal(validateIraqiPhone('077012345').valid, false);
+  assert.equal(validateIraqiPhone('').valid, false);
+});
+
+test('formatIQD formats numbers with commas and د.ع suffix', () => {
+  assert.equal(formatIQD(18000), '18,000 د.ع');
+  assert.equal(formatIQD(25000), '25,000 د.ع');
+  assert.equal(formatIQD(1250000), '1,250,000 د.ع');
+});
+
+test('formatMemberNumber produces sequential IQC-000001 identifiers', () => {
+  assert.equal(formatMemberNumber(1), 'IQC-000001');
+  assert.equal(formatMemberNumber(42), 'IQC-000042');
+  assert.equal(formatMemberNumber(123456), 'IQC-123456');
+});
+
+test('getLevelFromPoints progresses across all four Arabic levels', () => {
+  assert.equal(getLevelFromPoints(0).level, 'مبتدئ');
+  assert.equal(getLevelFromPoints(150).level, 'متمرس');
+  assert.equal(getLevelFromPoints(450).level, 'محترف');
+  assert.equal(getLevelFromPoints(800).level, 'خبير');
+});
+
+test('computeCafeWeightedScore rewards consistent high volume over single 5-star vote', () => {
+  const oneFiveStar: CafeRating[] = [
+    { id: 'r1', memberId: 'm1', coffee: 5, service: 5, place: 5, createdAt: '2026-01-01' },
+  ];
+  const fiveStrongVotes: CafeRating[] = Array.from({ length: 5 }, (_, i) => ({
+    id: `r-${i}`,
+    memberId: `m-${i}`,
+    coffee: 5,
+    service: 4.5,
+    place: 5,
+    createdAt: '2026-01-01',
+  }));
+  const scoreOne = computeCafeWeightedScore(oneFiveStar, 4.0, 3);
+  const scoreFive = computeCafeWeightedScore(fiveStrongVotes, 4.0, 3);
+  assert.ok(scoreFive.weightedScore > scoreOne.weightedScore);
+});
+
+test('calculateBrewRatio and calculateCupCost compute accurate values', () => {
+  const pour = calculateBrewRatio({ coffeeGrams: 18, ratio: 16, solveFor: 'water' });
+  assert.equal(pour.waterMl, 288);
+
+  const cup = calculateCupCost({
+    beanPricePerKgIQD: 40000,
+    doseGrams: 18,
+    milkCostIQD: 450,
+    cupPackagingCostIQD: 300,
+    overheadCostIQD: 500,
+    targetMarginPct: 60,
+  });
+  assert.equal(cup.coffeeCostIQD, 720);
+  assert.equal(cup.totalCostIQD, 1970);
+  assert.equal(cup.suggestedPriceIQD, 5000);
+});
+
+test('diagnoseEspresso identifies under-extraction and over-extraction', () => {
+  const sour = diagnoseEspresso({ doseGrams: 18, yieldGrams: 36, timeSec: 18, taste: 'حامض' });
+  assert.equal(sour.ratioText, '1:2.00');
+  assert.ok(sour.summary.includes('ناقص'));
+
+  const bitter = diagnoseEspresso({ doseGrams: 18, yieldGrams: 45, timeSec: 42, taste: 'مر' });
+  assert.ok(bitter.summary.includes('زائد'));
+});
+
+test('privacy rules enforce private phones, guest restrictions, and market moderation', () => {
+  assert.equal(canViewMemberPhone('guest', null, 'm1'), false);
+  assert.equal(canViewMemberPhone('member', 'm2', 'm1'), false);
+  assert.equal(canViewMemberPhone('member', 'm1', 'm1'), true);
+  assert.equal(canViewMemberPhone('admin', 'm99', 'm1'), true);
+
+  const listings: UsedListing[] = [
+    {
+      id: 'u1',
+      sellerId: 'm1',
+      title: 'مكينة معتمدة',
+      description: 'نظيفة',
+      priceIQD: 1500000,
+      governorate: 'بغداد',
+      photos: [],
+      contact: '07700000001',
+      status: 'approved',
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+    {
+      id: 'u2',
+      sellerId: 'm2',
+      title: 'طاحونة قيد المراجعة',
+      description: 'مستخدمة',
+      priceIQD: 400000,
+      governorate: 'البصرة',
+      photos: [],
+      contact: '07700000002',
+      status: 'pending',
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+  ];
+
+  assert.equal(filterVisibleMarketListings(listings, 'member', 'm3', []).length, 1);
+  assert.equal(filterVisibleMarketListings(listings, 'member', 'm2', []).length, 2);
+  assert.equal(filterVisibleMarketListings(listings, 'admin', 'm99', []).length, 2);
+  assert.equal(filterVisibleMarketListings(listings, 'member', 'm3', ['m1']).length, 0);
+});
+
+test('global search hides members, jobs, and posts from guests but shows crops and glossary', () => {
+  const sampleMember: Member = {
+    id: 'm1',
+    memberNumber: 'IQC-000001',
+    fullName: 'حيدر البصري',
+    category: 'باريستا',
+    governorate: 'البصرة',
+    workplace: 'طن بن',
+    bio: '',
+    phone: '07701234567',
+    consentTonBonContact: true,
+    portfolioPhotos: [],
+    lookingForWork: false,
+    gearList: [],
+    points: 200,
+    verified: true,
+    createdAt: '2026-01-01',
+  };
+
+  const guestRes = runGlobalSearch(
+    'حيدر',
+    { crops: [], recipes: [], members: [sampleMember], cafes: [], jobs: [], posts: [] },
+    'guest',
+    []
+  );
+  assert.equal(guestRes.members.length, 0);
+
+  const memberRes = runGlobalSearch(
+    'حيدر',
+    { crops: [], recipes: [], members: [sampleMember], cafes: [], jobs: [], posts: [] },
+    'member',
+    []
+  );
+  assert.equal(memberRes.members.length, 1);
+
+  const csv = generateMembersCsv([sampleMember]);
+  assert.ok(csv.includes('IQC-000001'));
+  assert.ok(csv.includes('07701234567'));
+
+  const tsv = generateMembersExcelTsv([sampleMember]);
+  assert.ok(tsv.includes('\t'));
+});
+
+test('getBrewCategory classifies Espresso vs Filter accurately', () => {
+  assert.equal(getBrewCategory('Espresso'), 'إسبريسو');
+  assert.equal(getBrewCategory('إسبريسو (Espresso)'), 'إسبريسو');
+  assert.equal(getBrewCategory('V60'), 'فلتر');
+  assert.equal(getBrewCategory('AeroPress'), 'فلتر');
+  assert.equal(getBrewCategory('Chemex'), 'فلتر');
+});
+
+test('getBeanRecipes supports multiple recipes per bean and legacy fallback', () => {
+  const legacyBean: PersonalBean = {
+    id: 'pb-legacy',
+    ownerId: 'm1',
+    beanName: 'برازيل',
+    roasteryName: 'طن بن',
+    grindSetting: '22 كليك',
+    method: 'V60',
+    rating: 4,
+    notes: 'جيد',
+    createdAt: '2026-01-01',
+  };
+  const fallbackList = getBeanRecipes(legacyBean);
+  assert.equal(fallbackList.length, 1);
+  assert.equal(fallbackList[0].method, 'V60');
+
+  const multiBean: PersonalBean = {
+    ...legacyBean,
+    recipes: [
+      { id: 'r1', method: 'V60', grindSetting: '23 كليك', rating: 5, notes: 'فلتر', createdAt: '2026-01-01' },
+      { id: 'r2', method: 'AeroPress', grindSetting: '19 كليك', rating: 4, notes: 'إيروبريس', createdAt: '2026-01-02' },
+    ],
+  };
+  assert.equal(getBeanRecipes(multiBean).length, 2);
+});
+
+test('buildBrewPourStages builds filter stages summing to waterMl and espresso stages', () => {
+  const filterStages = buildBrewPourStages({ method: 'V60 تقطير يدوي', coffeeGrams: 16, waterMl: 256 });
+  assert.equal(filterStages.length, 4);
+  assert.equal(filterStages[filterStages.length - 1].targetWaterMl, 256);
+
+  const espressoStages = buildBrewPourStages({ method: 'إسبريسو (Espresso)', coffeeGrams: 18, waterMl: 36 });
+  assert.equal(espressoStages.length, 3);
+  assert.equal(espressoStages[espressoStages.length - 1].targetWaterMl, 36);
+});
+
+test('computeCafeTriedMembersCount deduplicates members across ratings, stamps, and journals', () => {
+  const cafe: Cafe = {
+    id: 'cf-test',
+    name: 'كافيه تجريبي',
+    governorate: 'البصرة',
+    neighborhood: 'العشار',
+    about: '',
+    specialty: 'V60',
+    ratings: [
+      { id: 'r1', memberId: 'm1', coffee: 5, service: 5, place: 5, createdAt: '2026-01-01' },
+      { id: 'r2', memberId: 'm2', coffee: 4, service: 4, place: 4, createdAt: '2026-01-02' },
+    ],
+  };
+  const stamps: PassportStamp[] = [
+    { id: 's1', ownerId: 'm1', targetType: 'cafe', targetId: 'cf-test', targetName: 'كافيه تجريبي', governorate: 'البصرة', stampedAt: '2026-01-01' },
+    { id: 's2', ownerId: 'm3', targetType: 'cafe', targetId: 'cf-test', targetName: 'كافيه تجريبي', governorate: 'البصرة', stampedAt: '2026-01-03' },
+  ];
+  const journals: TastingJournalEntry[] = [
+    { id: 'j1', memberId: 'm4', cafeId: 'cf-test', coffeeName: 'عشار', roasterName: 'طن بن', method: 'V60', acidity: 4, sweetness: 5, body: 4, overall: 5, notes: '', createdAt: '2026-01-04' },
+  ];
+  const res = computeCafeTriedMembersCount(cafe, stamps, journals);
+  assert.equal(res.uniqueMembersCount, 4);
+  assert.equal(res.stampsCount, 2);
+  assert.equal(res.ratingsCount, 2);
+  assert.equal(res.journalCount, 1);
+});
+
+test('supplier 3-month free trial and custom subscription calculations work accurately', () => {
+  assert.equal(calculateSupplierTrialEndDate('2026-01-01'), '2026-04-01');
+
+  const trialSupplier: Supplier = {
+    id: 'sup-t',
+    name: 'مجهز تجريبي',
+    category: 'مكائن ومعدات',
+    governorate: 'بغداد',
+    about: 'تجربة',
+    contact: '07701234567',
+    monthlyPlanIQD: 0,
+    status: 'approved',
+    subscriptionStatus: 'trial',
+    trialEndsAt: '2026-06-01',
+    createdAt: '2026-03-03',
+  };
+  const info = getSupplierSubscriptionInfo(trialSupplier, '2026-05-01');
+  assert.equal(info.status, 'trial');
+  assert.equal(info.daysRemaining, 31);
+
+  const expiredTrial = getSupplierSubscriptionInfo(trialSupplier, '2026-07-01');
+  assert.equal(expiredTrial.status, 'expired');
+
+  const activePaid = getSupplierSubscriptionInfo(
+    { ...trialSupplier, subscriptionStatus: 'active', monthlyPlanIQD: 75000, subscriptionEndsAt: '2026-12-01' },
+    '2026-07-01'
+  );
+  assert.equal(activePaid.status, 'active');
+  assert.ok(activePaid.label.includes('75,000 د.ع'));
+});
+
+test('haversineDistanceKm computes accurate distance between Baghdad and Basra', () => {
+  const km = haversineDistanceKm({ lat: 33.3152, lng: 44.3661 }, { lat: 30.5085, lng: 47.7804 });
+  assert.ok(km > 430 && km < 470);
+});
+
+

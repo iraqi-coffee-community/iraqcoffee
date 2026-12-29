@@ -1,0 +1,45 @@
+<svg width="512" height="512" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="cg" cx="42%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#A62222" />
+      <stop offset="62%" stop-color="#861818" />
+      <stop offset="100%" stop-color="#5C0E0E" />
+    </radialGradient>
+    <linearGradient id="gg" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#F0D79A" />
+      <stop offset="48%" stop-color="#C89E44" />
+      <stop offset="100%" stop-color="#9D7524" />
+    </linearGradient>
+    <linearGradient id="bg" x1="25%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#FFFDF8" />
+      <stop offset="70%" stop-color="#F3E5CD" />
+      <stop offset="100%" stop-color="#DFC69B" />
+    </linearGradient>
+    <path id="t" d="M 16.5,60 A 43.5,43.5 0 1,1 103.5,60" />
+    <path id="b" d="M 103.5,60 A 43.5,43.5 0 1,1 16.5,60" />
+  </defs>
+  <rect width="120" height="120" rx="26" fill="url(#cg)" />
+  <circle cx="60" cy="60" r="53" fill="url(#cg)" stroke="url(#gg)" stroke-width="2.6" />
+  <circle cx="60" cy="60" r="48.5" fill="none" stroke="#E8CFA0" stroke-width="0.9" stroke-dasharray="1.3 2.5" stroke-linecap="round" stroke-opacity="0.85" />
+  <circle cx="60" cy="60" r="33.5" fill="#5D1010" stroke="url(#gg)" stroke-width="1.6" />
+  <circle cx="60" cy="60" r="30.5" fill="none" stroke="#E8CFA0" stroke-width="0.55" stroke-opacity="0.5" />
+  <path d="M 16 60 L 18 58 L 20 60 L 18 62 Z" fill="url(#gg)" />
+  <path d="M 100 60 L 102 58 L 104 60 L 102 62 Z" fill="url(#gg)" />
+  <text fill="#FFF8EC" font-size="6.8" font-weight="700" letter-spacing="1.3" font-family="Georgia, serif">
+    <textPath href="#t" startOffset="50%" text-anchor="middle">IRAQI COFFEE COMMUNITY</textPath>
+  </text>
+  <text fill="#EBD29D" font-size="7.1" font-weight="700" letter-spacing="2" font-family="Georgia, serif">
+    <textPath href="#b" startOffset="50%" text-anchor="middle">EST · 2026</textPath>
+  </text>
+  <g transform="translate(60 60)">
+    <rect x="-18.5" y="-18.5" width="37" height="37" rx="2" fill="#7A1414" stroke="url(#gg)" stroke-width="1.8" />
+    <rect x="-18.5" y="-18.5" width="37" height="37" rx="2" transform="rotate(45)" fill="#7A1414" stroke="url(#gg)" stroke-width="1.8" />
+    <rect x="-14.5" y="-14.5" width="29" height="29" rx="1.2" fill="none" stroke="#F0D79A" stroke-width="0.6" stroke-opacity="0.55" />
+    <rect x="-14.5" y="-14.5" width="29" height="29" rx="1.2" transform="rotate(45)" fill="none" stroke="#F0D79A" stroke-width="0.6" stroke-opacity="0.55" />
+    <g transform="rotate(-24)">
+      <ellipse cx="0" cy="0" rx="8.2" ry="12" fill="url(#bg)" />
+      <path d="M 0.2,-10.8 C 3.6,-4.2 -3.4,4 -0.2,10.8" stroke="#6D1212" stroke-width="2" stroke-linecap="round" fill="none" />
+      <path d="M -4,-6.8 C -5.5,-2.8 -5.5,2.8 -4,6.6" stroke="#FFFFFF" stroke-width="0.85" stroke-opacity="0.7" stroke-linecap="round" fill="none" />
+    </g>
+  </g>
+</svg>

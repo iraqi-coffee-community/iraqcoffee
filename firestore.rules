@@ -1,0 +1,434 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Hardened Primitives ===
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'coffeano.iq@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // === Entity Validation Blueprints ===
+    function isValidMemberPublic(data, memberUid) {
+      return data.keys().hasAll([
+          'uid', 'memberNumber', 'fullName', 'category', 'governorate',
+          'lookingForWork', 'verified', 'points', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'memberNumber', 'fullName', 'category', 'governorate',
+          'workplace', 'bio', 'lookingForWork', 'verified', 'points',
+          'premiumUntil', 'gearCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && isValidString(data.memberNumber, 4, 24)
+        && data.memberNumber.matches('^IQC-[0-9]{6}$')
+        && isValidString(data.fullName, 2, 100)
+        && isValidString(data.category, 2, 60)
+        && isValidString(data.governorate, 2, 40)
+        && isValidOptionalString(data, 'workplace', 120)
+        && isValidOptionalString(data, 'bio', 600)
+        && isValidOptionalString(data, 'premiumUntil', 30)
+        && data.lookingForWork is bool
+        && data.verified is bool
+        && data.points is number && data.points >= 0 && data.points <= 1000000
+        && (!('gearCount' in data) || (data.gearCount is number && data.gearCount >= 0 && data.gearCount <= 100))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPrivate(data, memberUid) {
+      return data.keys().hasAll(['uid', 'phone', 'consentTonBonContact', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'email', 'consentTonBonContact', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && isValidString(data.phone, 11, 15)
+        && data.phone.matches('^07[3-9][0-9]{8}$')
+        && isValidOptionalString(data, 'email', 160)
+        && data.consentTonBonContact is bool
+        && data.consentTonBonContact == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPersonalBean(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'name', 'roastery', 'rating', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'roastery', 'roastDate', 'preferredMethod',
+          'rating', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == ownerUid
+        && isValidString(data.name, 2, 120)
+        && isValidString(data.roastery, 2, 120)
+        && isValidOptionalString(data, 'roastDate', 20)
+        && isValidOptionalString(data, 'preferredMethod', 40)
+        && isValidOptionalString(data, 'notes', 500)
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecipe(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'title', 'method', 'doseGrams',
+          'waterMl', 'tempC', 'timeDisplay', 'grindSetting', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'title', 'method', 'cropId', 'customCoffeeName',
+          'doseGrams', 'waterMl', 'tempC', 'timeDisplay', 'grinderId',
+          'grindSetting', 'steps', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && isValidString(data.authorName, 2, 100)
+        && isValidString(data.title, 3, 140)
+        && isValidString(data.method, 2, 40)
+        && isValidOptionalString(data, 'cropId', 80)
+        && isValidOptionalString(data, 'customCoffeeName', 120)
+        && isValidOptionalString(data, 'grinderId', 80)
+        && data.doseGrams is number && data.doseGrams > 0 && data.doseGrams <= 500
+        && data.waterMl is number && data.waterMl > 0 && data.waterMl <= 5000
+        && data.tempC is number && data.tempC >= 1 && data.tempC <= 100
+        && isValidString(data.timeDisplay, 2, 20)
+        && isValidString(data.grindSetting, 1, 80)
+        && (!('steps' in data) || (data.steps is list && data.steps.size() <= 12 && (data.steps.size() == 0 || data.steps[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityPost(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'content', 'likesCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorUid', 'authorName', 'content', 'tags', 'likesCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.authorUid)
+        && isValidString(data.authorName, 2, 100)
+        && isValidString(data.content, 3, 2000)
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketListing(data) {
+      return data.keys().hasAll([
+          'sellerUid', 'sellerName', 'title', 'description', 'priceIQD',
+          'governorate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sellerUid', 'sellerName', 'title', 'description', 'priceIQD',
+          'governorate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.sellerUid)
+        && isValidString(data.sellerName, 2, 100)
+        && isValidString(data.title, 4, 140)
+        && isValidString(data.description, 8, 1200)
+        && data.priceIQD is number && data.priceIQD >= 5000 && data.priceIQD <= 100000000
+        && isValidString(data.governorate, 2, 40)
+        && data.status in ['pending', 'approved', 'sold', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPremiumRequest(data) {
+      return data.keys().hasAll(['memberUid', 'paymentMethod', 'reference', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberUid', 'paymentMethod', 'reference', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.memberUid)
+        && isValidString(data.paymentMethod, 3, 60)
+        && isValidString(data.reference, 3, 120)
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt'])
+        && data.keys().hasOnly(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt'])
+        && isValidId(data.reporterUid)
+        && data.targetType in ['post', 'member', 'listing', 'job', 'cafe']
+        && isValidId(data.targetId)
+        && isValidString(data.reason, 4, 500)
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'grantedAt'])
+        && data.keys().hasOnly(['email', 'grantedAt'])
+        && isValidString(data.email, 5, 160)
+        && data.grantedAt is timestamp;
+    }
+
+    // === Collection Rules ===
+
+    // 1. Public Member Directory (No phone PII; members-only reads)
+    match /members_public/{memberUid} {
+      allow get: if isValidId(memberUid) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || resource.data.verified == true || isAdmin());
+      allow create: if isValidId(memberUid)
+        && isOwner(memberUid)
+        && isValidMemberPublic(incoming(), memberUid)
+        && incoming().verified == false
+        && incoming().points == 0
+        && (!('premiumUntil' in incoming()) || incoming().premiumUntil == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(memberUid)
+        && isValidMemberPublic(incoming(), memberUid)
+        && incoming().uid == existing().uid
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(memberUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'category', 'governorate', 'workplace', 'bio', 'lookingForWork', 'gearCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(memberUid) && isAdmin();
+    }
+
+    // 2. Private Member PII (Strictly owner or admin only)
+    match /members_private/{memberUid} {
+      allow get: if isValidId(memberUid) && (isOwner(memberUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(memberUid)
+        && isOwner(memberUid)
+        && isValidMemberPrivate(incoming(), memberUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(memberUid)
+        && isValidMemberPrivate(incoming(), memberUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(memberUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'email', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(memberUid) && isAdmin();
+
+      // Master Gate Subcollection: Personal Beans
+      match /personal_beans/{beanId} {
+        allow get: if isValidId(memberUid) && isValidId(beanId) && isOwner(memberUid);
+        allow list: if isValidId(memberUid) && isOwner(memberUid) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(memberUid) && isValidId(beanId)
+          && isOwner(memberUid)
+          && isValidPersonalBean(incoming(), memberUid)
+          && exists(/databases/$(database)/documents/members_private/$(memberUid))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(memberUid) && isValidId(beanId)
+          && isOwner(memberUid)
+          && isValidPersonalBean(incoming(), memberUid)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'roastery', 'roastDate', 'preferredMethod', 'rating', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(memberUid) && isValidId(beanId) && isOwner(memberUid);
+      }
+    }
+
+    // 3. Recipes (Readable by all visitors; writable by author or admin)
+    match /recipes/{recipeId} {
+      allow get: if isValidId(recipeId);
+      allow list: if resource.data.doseGrams > 0;
+      allow create: if isValidId(recipeId)
+        && isVerifiedUser()
+        && isValidRecipe(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recipeId)
+        && isValidRecipe(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().authorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'method', 'cropId', 'customCoffeeName', 'doseGrams',
+              'waterMl', 'tempC', 'timeDisplay', 'grinderId', 'grindSetting', 'steps', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(recipeId) && (isAdmin() || (isVerifiedUser() && existing().authorUid == request.auth.uid));
+    }
+
+    // 4. Community Posts (Members only)
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.likesCount >= 0;
+      allow create: if isValidId(postId)
+        && isVerifiedUser()
+        && isValidCommunityPost(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(postId)
+        && isValidCommunityPost(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().authorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'tags', 'updatedAt'])
+          )
+          || (
+            isVerifiedUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)
+          )
+        );
+      allow delete: if isValidId(postId) && (isAdmin() || (isVerifiedUser() && existing().authorUid == request.auth.uid));
+    }
+
+    // 5. Used Market Listings (Mandatory Admin Approval + Terminal State Lock)
+    match /market_listings/{listingId} {
+      allow get: if isValidId(listingId) && (
+        existing().status == 'approved'
+        || existing().status == 'sold'
+        || (isVerifiedUser() && existing().sellerUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if resource.data.status == 'approved'
+        || resource.data.status == 'sold'
+        || (isVerifiedUser() && resource.data.sellerUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isValidId(listingId)
+        && isVerifiedUser()
+        && isValidMarketListing(incoming())
+        && incoming().sellerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listingId)
+        && isValidMarketListing(incoming())
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().sellerUid == request.auth.uid
+            && existing().status in ['pending', 'approved']
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'priceIQD', 'governorate', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            isVerifiedUser()
+            && existing().sellerUid == request.auth.uid
+            && existing().status == 'approved'
+            && incoming().status == 'sold'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(listingId) && isAdmin();
+    }
+
+    // 6. Premium Membership Requests (Owner + Admin; Terminal lock)
+    match /premium_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isVerifiedUser() && existing().memberUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidPremiumRequest(incoming())
+        && incoming().memberUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isValidPremiumRequest(incoming())
+        && isAdmin()
+        && incoming().memberUid == existing().memberUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // 7. Moderation Reports
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isVerifiedUser() && existing().reporterUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.reporterUid == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(reportId)
+        && isValidReport(incoming())
+        && isAdmin()
+        && existing().status == 'open'
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // 8. Admin Allowlist
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().grantedAt == request.time;
+      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().grantedAt == existing().grantedAt;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+  }
+}

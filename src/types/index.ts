@@ -1,0 +1,452 @@
+export type Language = 'ar' | 'ku' | 'en';
+
+export type UserRoleMode = 'guest' | 'member' | 'admin';
+
+export type MemberCategory =
+  | 'محب للقهوة'
+  | 'هوم باريستا'
+  | 'باريستا'
+  | 'حمّاص'
+  | 'صاحب كافيه أو مطعم'
+  | 'خبير أو مستشار';
+
+export type MemberLevel = 'مبتدئ' | 'متمرس' | 'محترف' | 'خبير';
+
+export type IraqiGovernorate =
+  | 'بغداد'
+  | 'البصرة'
+  | 'نينوى'
+  | 'أربيل'
+  | 'السليمانية'
+  | 'دهوك'
+  | 'كركوك'
+  | 'النجف'
+  | 'كربلاء'
+  | 'بابل'
+  | 'الأنبار'
+  | 'ديالى'
+  | 'ذي قار'
+  | 'ميسان'
+  | 'المثنى'
+  | 'القادسية'
+  | 'واسط'
+  | 'صلاح الدين'
+  | 'حلبجة';
+
+export interface Member {
+  id: string;
+  memberNumber: string; // IQC-000001
+  fullName: string;
+  category: MemberCategory;
+  governorate: IraqiGovernorate;
+  workplace: string;
+  bio: string;
+  phone: string; // PRIVATE: visible only to owner & admins
+  consentTonBonContact: boolean;
+  photo?: string;
+  portfolioPhotos: string[];
+  lookingForWork: boolean;
+  gearList: string[];
+  points: number;
+  verified: boolean;
+  premiumUntil?: string; // ISO date string YYYY-MM-DD
+  isAdmin?: boolean;
+  createdAt: string;
+}
+
+export interface Roastery {
+  id: string;
+  name: string;
+  city: IraqiGovernorate;
+  about: string;
+  phone: string;
+  instagram: string;
+  address: string;
+  logoText: string;
+  coverImage?: string;
+  isOfficialSponsor?: boolean;
+  status: 'approved' | 'pending' | 'rejected';
+  createdAt: string;
+}
+
+export interface Crop {
+  id: string;
+  roasteryId: string;
+  name: string;
+  origin: string;
+  region: string;
+  process: string;
+  variety: string;
+  altitude: string;
+  roastLevel: 'فاتح' | 'متوسط فاتح' | 'متوسط' | 'متوسط غامق' | 'غامق';
+  tastingNotes: string[];
+  priceIQD: number;
+  weightGrams: number;
+  photo?: string;
+  available: boolean;
+}
+
+export type GrinderType = 'يدوية' | 'كهربائية' | 'تجارية';
+
+export interface Grinder {
+  id: string;
+  name: string;
+  brand: string;
+  type: GrinderType;
+  photo?: string;
+  addedByMemberId: string;
+}
+
+export type BrewMethod =
+  | 'V60'
+  | 'Chemex'
+  | 'AeroPress'
+  | 'Espresso'
+  | 'French Press'
+  | 'Kalita'
+  | 'Moka'
+  | 'Cold Brew'
+  | 'قهوة عربية / تركية';
+
+export interface Recipe {
+  id: string;
+  authorId: string;
+  title: string;
+  cropId?: string;
+  customCoffeeName?: string;
+  method: BrewMethod;
+  doseGrams: number;
+  yieldGrams?: number;
+  waterMl: number;
+  tempC: number;
+  timeDisplay: string;
+  grinderId: string;
+  grindSetting: string;
+  steps: string[];
+  photo?: string;
+  createdAt: string;
+}
+
+export interface PostComment {
+  id: string;
+  authorId: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface CommunityPost {
+  id: string;
+  authorId: string;
+  content: string;
+  photo?: string;
+  likes: string[];
+  comments: PostComment[];
+  createdAt: string;
+}
+
+export interface ExpertAnswer {
+  id: string;
+  expertId: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface ExpertQuestion {
+  id: string;
+  authorId: string;
+  title: string;
+  details: string;
+  answers: ExpertAnswer[];
+  bestAnswerId?: string;
+  createdAt: string;
+}
+
+export interface JobPosting {
+  id: string;
+  authorId: string;
+  cafeId?: string;
+  type: 'opening' | 'shift';
+  title: string;
+  placeName: string;
+  governorate: IraqiGovernorate;
+  salaryText: string;
+  shiftDate?: string;
+  description: string;
+  contact: string;
+  createdAt: string;
+}
+
+export interface SalaryEntry {
+  id: string;
+  governorate: IraqiGovernorate;
+  role: string;
+  monthlyIQD: number;
+  experienceYears: number;
+  createdAt: string;
+}
+
+export type ListingStatus = 'pending' | 'approved' | 'rejected' | 'sold';
+
+export interface UsedListing {
+  id: string;
+  sellerId: string;
+  title: string;
+  description: string;
+  priceIQD: number;
+  governorate: IraqiGovernorate;
+  photos: string[];
+  contact: string;
+  status: ListingStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CafeRating {
+  id: string;
+  memberId: string;
+  coffee: number; // 1-5
+  service: number; // 1-5
+  place: number; // 1-5
+  note?: string;
+  createdAt: string;
+}
+
+export interface CafeOffer {
+  id: string;
+  title: string;
+  details: string;
+  discountLabel?: string;
+  memberCardRequired?: boolean;
+  validUntil?: string;
+  createdAt: string;
+}
+
+export interface Cafe {
+  id: string;
+  name: string;
+  governorate: IraqiGovernorate;
+  neighborhood: string;
+  about: string;
+  specialty: string;
+  photo?: string;
+  ratings: CafeRating[];
+  status?: 'approved' | 'pending' | 'rejected';
+  ownerMemberId?: string;
+  ownerPhone?: string; // PRIVATE: visible only to owner & admins for ownership verification
+  instagram?: string;
+  lat?: number;
+  lng?: number;
+  offers?: CafeOffer[];
+  createdAt?: string;
+}
+
+export type SupplierCategory = 'بن ومحاصيل' | 'تغليف وأكواب' | 'أثاث وديكور' | 'مكائن ومعدات';
+
+export type SupplierPostType = 'عرض خاص' | 'وصل حديثاً' | 'خدمة';
+
+export interface SupplierPost {
+  id: string;
+  type: SupplierPostType;
+  title: string;
+  details: string;
+  priceIQD?: number;
+  createdAt: string;
+}
+
+export type SupplierSubscriptionStatus = 'trial' | 'active' | 'expired';
+
+export interface Supplier {
+  id: string;
+  name: string;
+  category: SupplierCategory;
+  governorate: IraqiGovernorate;
+  address?: string;
+  about: string;
+  contact: string;
+  ownerMemberId?: string;
+  ownerPhone?: string; // PRIVATE: visible only to owner & admins for verification
+  lat?: number;
+  lng?: number;
+  monthlyPlanIQD: number;
+  subscriptionStatus?: SupplierSubscriptionStatus;
+  trialEndsAt?: string; // ISO YYYY-MM-DD (3 months free after approval)
+  subscriptionEndsAt?: string; // ISO YYYY-MM-DD (admin-configured paid plan)
+  subscriptionLabel?: string; // e.g. 'شهرياً' / 'ربع سنوي' / 'سنوياً'
+  posts?: SupplierPost[];
+  status: 'approved' | 'pending' | 'rejected';
+  createdAt: string;
+}
+
+export interface ConsultationRequest {
+  id: string;
+  memberId: string;
+  applicantName: string;
+  governorate: IraqiGovernorate;
+  budgetRange: string;
+  concept: string;
+  phone: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  date: string;
+  time: string;
+  governorate: IraqiGovernorate;
+  location: string;
+  description: string;
+  attendeeIds: string[];
+}
+
+export interface ContestEntry {
+  id: string;
+  memberId: string;
+  title: string;
+  note: string;
+  photo?: string;
+  voterIds: string[];
+}
+
+export interface Contest {
+  id: string;
+  title: string;
+  category: 'لاتيه آرت' | 'وصفات تقطير' | 'إسبريسو';
+  prize: string;
+  deadline: string;
+  description: string;
+  bannerImage?: string;
+  active: boolean;
+  entries: ContestEntry[];
+}
+
+export interface Lesson {
+  id: string;
+  title: string;
+  level: MemberLevel;
+  durationMin: number;
+  instructor: string;
+  summary: string;
+  body: string[];
+}
+
+export interface PersonalBeanRecipe {
+  id: string;
+  method: BrewMethod;
+  grindSetting: string;
+  doseGrams?: number;
+  waterMl?: number;
+  tempC?: number;
+  timeDisplay?: string;
+  rating: number;
+  notes: string;
+  createdAt: string;
+}
+
+export interface PersonalBean {
+  id: string;
+  ownerId: string;
+  beanName: string;
+  roasteryName: string;
+  grindSetting: string;
+  method: BrewMethod;
+  rating: number;
+  notes: string;
+  recipes?: PersonalBeanRecipe[];
+  createdAt: string;
+}
+
+export interface PassportStamp {
+  id: string;
+  ownerId: string;
+  targetType: 'cafe' | 'roastery';
+  targetId: string;
+  targetName: string;
+  governorate: IraqiGovernorate;
+  stampedAt: string;
+}
+
+export interface TastingJournalEntry {
+  id: string;
+  memberId: string;
+  cafeId?: string;
+  cafeName?: string;
+  coffeeName: string;
+  roasterName: string;
+  method: BrewMethod;
+  acidity: number; // 1-5
+  sweetness: number; // 1-5
+  body: number; // 1-5
+  overall: number; // 1-5
+  notes: string;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  recipientId: string;
+  type: 'comment' | 'answer' | 'job' | 'approval' | 'system';
+  title: string;
+  body: string;
+  read: boolean;
+  targetScreen?: ScreenRoute;
+  createdAt: string;
+}
+
+export interface ReportItem {
+  id: string;
+  reporterId: string;
+  targetType: 'member' | 'post' | 'comment' | 'listing';
+  targetId: string;
+  targetLabel: string;
+  reason: string;
+  status: 'pending' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
+export interface PremiumPaymentRequest {
+  id: string;
+  memberId: string;
+  paymentMethod: 'تحويل ماستركارد' | 'نقدي في نقطة استلام';
+  referenceCode: string;
+  governorate: IraqiGovernorate;
+  amountIQD: number;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface AppConfig {
+  baristaOfTheWeekId: string;
+  baristaOfTheWeekNote: string;
+  nextMemberSeq: number;
+}
+
+export type MainTab = 'home' | 'recipes' | 'community' | 'jobs' | 'tools';
+
+export type ScreenRoute =
+  | { name: 'home' }
+  | { name: 'recipes'; cropId?: string }
+  | { name: 'community'; subTab?: 'posts' | 'ask' }
+  | { name: 'jobs'; subTab?: 'openings' | 'shifts' | 'seekers' | 'baristas' | 'salaries' }
+  | { name: 'tools'; subTab?: 'ratio' | 'cost' | 'timer' | 'dialin' | 'water' | 'mybeans'; recipeId?: string }
+  | { name: 'roasteries'; roasteryId?: string; cropId?: string }
+  | { name: 'market' }
+  | { name: 'cafes'; cafeId?: string }
+  | { name: 'suppliers' }
+  | { name: 'consultations' }
+  | { name: 'events' }
+  | { name: 'contests' }
+  | { name: 'lessons' }
+  | { name: 'leaderboard' }
+  | { name: 'premium' }
+  | { name: 'passport' }
+  | { name: 'journal' }
+  | { name: 'glossary' }
+  | { name: 'templates' }
+  | { name: 'invite' }
+  | { name: 'notifications' }
+  | { name: 'profile'; memberId?: string }
+  | { name: 'privacy' }
+  | { name: 'blocked' }
+  | { name: 'admin' };

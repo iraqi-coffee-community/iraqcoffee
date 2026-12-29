@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "MemberPublic": {
+      "title": "MemberPublic",
+      "description": "Public profile for an Iraqi Coffee Community member (no PII such as phone number).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberNumber": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^IQC-[0-9]{6}$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "workplace": { "type": "string", "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "lookingForWork": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "points": { "type": "number" },
+        "premiumUntil": { "type": "string", "maxLength": 30 },
+        "gearCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "memberNumber", "fullName", "category", "governorate", "lookingForWork", "verified", "points", "createdAt", "updatedAt"]
+    },
+    "MemberPrivate": {
+      "title": "MemberPrivate",
+      "description": "Strictly isolated PII document containing private phone number and TonBon contact consent.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^07[3-9][0-9]{8}$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "consentTonBonContact": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "phone", "consentTonBonContact", "createdAt", "updatedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Specialty coffee brewing recipe published by a community member.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "method": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "cropId": { "type": "string", "maxLength": 80 },
+        "customCoffeeName": { "type": "string", "maxLength": 120 },
+        "doseGrams": { "type": "number" },
+        "waterMl": { "type": "number" },
+        "tempC": { "type": "number" },
+        "timeDisplay": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "grinderId": { "type": "string", "maxLength": 80 },
+        "grindSetting": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "steps": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "title", "method", "doseGrams", "waterMl", "tempC", "timeDisplay", "grindSetting", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Community feed post restricted to authenticated members.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "content": { "type": "string", "minLength": 3, "maxLength": 2000 },
+        "tags": { "type": "array" },
+        "likesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "content", "likesCount", "createdAt", "updatedAt"]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Used coffee gear listing subject to mandatory admin approval.",
+      "type": "object",
+      "properties": {
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 4, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 8, "maxLength": 1200 },
+        "priceIQD": { "type": "number" },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "sold", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerUid", "sellerName", "title", "description", "priceIQD", "governorate", "status", "createdAt", "updatedAt"]
+    },
+    "PremiumRequest": {
+      "title": "PremiumRequest",
+      "description": "Off-app payment verification request for 25,000 IQD/year premium membership.",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentMethod": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "reference": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "paymentMethod", "reference", "status", "createdAt", "updatedAt"]
+    },
+    "ReportItem": {
+      "title": "ReportItem",
+      "description": "Moderation report submitted by a verified community member.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "member", "listing", "job", "cafe"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "PersonalBean": {
+      "title": "PersonalBean",
+      "description": "Private personal coffee bag inventory stored under a member's user document.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roastery": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roastDate": { "type": "string", "maxLength": 20 },
+        "preferredMethod": { "type": "string", "maxLength": 40 },
+        "rating": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "roastery", "rating", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Admin role assignment document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/members_public/{memberUid}": {
+      "schema": { "$ref": "#/entities/MemberPublic" },
+      "description": "Public member directory without private phone numbers."
+    },
+    "/members_private/{memberUid}": {
+      "schema": { "$ref": "#/entities/MemberPrivate" },
+      "description": "Strictly private PII (Iraqi phone number and TonBon consent), readable only by owner or admin."
+    },
+    "/members_private/{memberUid}/personal_beans/{beanId}": {
+      "schema": { "$ref": "#/entities/PersonalBean" },
+      "description": "Owner-only personal coffee bean inventory subcollection."
+    },
+    "/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Publicly readable coffee recipes; writable only by verified authors or admins."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Member-only community feed posts."
+    },
+    "/market_listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketListing" },
+      "description": "Used coffee gear listings with mandatory pending -> approved moderation workflow."
+    },
+    "/premium_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PremiumRequest" },
+      "description": "Private premium payment verification requests."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReportItem" },
+      "description": "Moderation reports visible only to reporter and admins."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin allowlist documents."
+    }
+  }
+}

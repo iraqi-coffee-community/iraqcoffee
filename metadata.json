@@ -1,0 +1,6 @@
+{
+  "name": "مجتمع القهوة العراقي",
+  "description": "المنصة العراقية الأولى لكل باريستا وحمّاص ومحب للقهوة المختصة وصاحب كافيه في العراق، برعاية محمصة طن بن – البصرة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
