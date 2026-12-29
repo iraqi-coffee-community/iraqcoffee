@@ -162,6 +162,76 @@ export interface Translations {
     water: string;
     mybeans: string;
   };
+  cafeRatings: {
+    sectionTitle: string;
+    rateThisCafe: string;
+    updateMyRating: string;
+    deleteMyRating: string;
+    coffeeAxis: string;
+    serviceAxis: string;
+    placeAxis: string;
+    overallAvg: string;
+    ratersCount: string;
+    experiencePlaceholder: string;
+    experienceLabel: string;
+    selectAllAxesError: string;
+    ownerCannotRate: string;
+    sortNewest: string;
+    sortHighest: string;
+    sortLowest: string;
+    showMore: string;
+    noExperiencesYet: string;
+    ownerReplyLabel: string;
+    ownerReplyButton: string;
+    ownerReplyPlaceholder: string;
+    ownerReplyOnceNote: string;
+    reportExperience: string;
+    hideExperience: string;
+    unhideExperience: string;
+    hiddenBadge: string;
+    saveRatingButton: string;
+    memberFallback: string;
+    charCountSuffix: string;
+  };
+  cafeOffers: {
+    sectionTitle: string;
+    sectionSubtitle: string;
+    allGovernorates: string;
+    noOffersYet: string;
+    validUntilLabel: string;
+    expiredBadge: string;
+    renewButton: string;
+    renewDateLabel: string;
+    saveRenew: string;
+    openCafe: string;
+    guestCta: string;
+    showMyCard: string;
+    maxActiveLimit: string;
+    validUntilRequired: string;
+    onlyApprovedNote: string;
+    cardModalTitle: string;
+    cardModalHint: string;
+  };
+  top10: {
+    sectionTitle: string;
+    tabIraq: string;
+    tabByGovernorate: string;
+    emptyGovernorate: string;
+    footerNote: string;
+    ratingsUnit: string;
+    selectGovernorate: string;
+  };
+  notFound: {
+    title: string;
+    description: string;
+    backHome: string;
+  };
+  notices: {
+    publicPhoneNotice: string;
+    customGrinderOption: string;
+    customGrinderPlaceholder: string;
+    customGrinderLabel: string;
+  };
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -331,6 +401,76 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       water: 'الماي',
       mybeans: 'محاصيلي',
     },
+    cafeRatings: {
+      sectionTitle: 'تجارب الأعضاء',
+      rateThisCafe: 'قيّم هذا الكافيه',
+      updateMyRating: 'تحديث تقييمي',
+      deleteMyRating: 'حذف تقييمي',
+      coffeeAxis: 'القهوة',
+      serviceAxis: 'الخدمة',
+      placeAxis: 'المكان',
+      overallAvg: 'المعدل العام',
+      ratersCount: 'مقيّم',
+      experiencePlaceholder: 'احكيلنا عن تجربتك مع القهوة، الخدمة، وأجواء المكان... (حتى 500 حرف)',
+      experienceLabel: 'احكيلنا عن تجربتك',
+      selectAllAxesError: 'يرجى اختيار تقييمك للقهوة والخدمة والمكان (من 1 إلى 5) قبل الإرسال.',
+      ownerCannotRate: 'بصفتك صاحب الكافيه، لا يمكنك تقييم كافيهك، ويمكنك الرد مرة واحدة على كل تجربة.',
+      sortNewest: 'الأحدث',
+      sortHighest: 'الأعلى',
+      sortLowest: 'الأقل',
+      showMore: 'عرض المزيد',
+      noExperiencesYet: 'لا توجد تجارب أعضاء لهذا الكافيه بعد. كن أول من يشارك تجربته!',
+      ownerReplyLabel: 'رد صاحب الكافيه',
+      ownerReplyButton: 'إرسال الرد',
+      ownerReplyPlaceholder: 'اكتب ردك الرسمي على تجربة العضو (يُسمح برد واحد فقط)...',
+      ownerReplyOnceNote: 'رد واحد لكل تجربة',
+      reportExperience: 'إبلاغ',
+      hideExperience: 'إخفاء التجربة',
+      unhideExperience: 'إظهار التجربة',
+      hiddenBadge: 'مخفية من الإدارة',
+      saveRatingButton: 'إرسال التقييم',
+      memberFallback: 'عضو',
+      charCountSuffix: 'حرف',
+    },
+    cafeOffers: {
+      sectionTitle: 'عروض الأعضاء',
+      sectionSubtitle: 'خصومات ومزايا حصرية من الكافيهات المعتمدة لحاملي بطاقة مجتمع القهوة العراقي',
+      allGovernorates: 'كل المحافظات',
+      noOffersYet: 'لا توجد عروض فعّالة للأعضاء حالياً في هذه المحافظة.',
+      validUntilLabel: 'ينتهي في',
+      expiredBadge: 'منتهي الصلاحية',
+      renewButton: 'تجديد',
+      renewDateLabel: 'تاريخ الانتهاء الجديد',
+      saveRenew: 'حفظ التجديد',
+      openCafe: 'فتح الكافيه',
+      guestCta: 'سجّل عضويتك للاستفادة',
+      showMyCard: 'أظهر بطاقتي',
+      maxActiveLimit: 'الحد الأقصى 5 عروض فعّالة لكل كافيه. احذف أو انتظر انتهاء أحد العروض أولاً.',
+      validUntilRequired: 'تاريخ انتهاء العرض إلزامي ويجب أن يكون اليوم أو لاحقاً.',
+      onlyApprovedNote: 'يمكن نشر العروض فقط بعد اعتماد الكافيه من الإدارة (بحد أقصى 5 عروض فعّالة).',
+      cardModalTitle: 'بطاقة عضويتك الرقمية',
+      cardModalHint: 'أظهر هذه البطاقة للكاشير في الكافيه للاستفادة من العرض',
+    },
+    top10: {
+      sectionTitle: 'أفضل 10 كافيهات',
+      tabIraq: 'العراق',
+      tabByGovernorate: 'حسب المحافظة',
+      emptyGovernorate: 'كن أول من يقيّم كافيهات هذه المحافظة',
+      footerNote: 'الترتيب حسب تقييم الأعضاء فقط',
+      ratingsUnit: 'تقييم',
+      selectGovernorate: 'اختر المحافظة',
+    },
+    notFound: {
+      title: 'الصفحة غير موجودة',
+      description: 'عذراً، الرابط الذي فتحته غير موجود أو تم نقله. يمكنك العودة إلى الصفحة الرئيسية لتصفح مجتمع القهوة العراقي.',
+      backHome: 'العودة إلى الرئيسية',
+    },
+    notices: {
+      publicPhoneNotice: 'هذا الرقم سيظهر لمن يرى الإعلان',
+      customGrinderOption: 'طاحونة أخرى (اكتب اسمها)',
+      customGrinderPlaceholder: 'مثال: Baratza Encore أو Timemore C3',
+      customGrinderLabel: 'اسم الطاحونة (اختياري)',
+    },
   },
   ku: {
     appName: 'کۆمەڵگای قاوەی عێراقی',
@@ -498,6 +638,76 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       water: 'ئاو',
       mybeans: 'قاوەکانم',
     },
+    cafeRatings: {
+      sectionTitle: 'ئەزموونەکانی ئەندامان',
+      rateThisCafe: 'ئەم کافێیە هەڵبسەنگێنە',
+      updateMyRating: 'نوێکردنەوەی هەڵسەنگاندنم',
+      deleteMyRating: 'سڕینەوەی هەڵسەنگاندنم',
+      coffeeAxis: 'قاوە',
+      serviceAxis: 'خزمەتگوزاری',
+      placeAxis: 'شوێن',
+      overallAvg: 'تێکڕای گشتی',
+      ratersCount: 'هەڵسەنگێنەر',
+      experiencePlaceholder: 'باسی ئەزموونەکەت لەگەڵ قاوە، خزمەتگوزاری و شوێنەکە بکە... (تا ٥٠٠ پیت)',
+      experienceLabel: 'باسی ئەزموونەکەت بکە',
+      selectAllAxesError: 'تکایە هەڵسەنگاندن بۆ قاوە و خزمەتگوزاری و شوێن هەڵبژێرە (١ تا ٥).',
+      ownerCannotRate: 'وەک خاوەنی کافێ ناتوانیت کافێی خۆت هەڵبسەنگێنیت، تەنها دەتوانیت یەک جار وەڵامی هەر ئەزموونێک بدەیتەوە.',
+      sortNewest: 'نوێترین',
+      sortHighest: 'بەرزترین',
+      sortLowest: 'نزمترین',
+      showMore: 'بینینی زیاتر',
+      noExperiencesYet: 'تا ئێستا هیچ ئەزموونێکی ئەندامان بۆ ئەم کافێیە نییە.',
+      ownerReplyLabel: 'وەڵامی خاوەنی کافێ',
+      ownerReplyButton: 'ناردنی وەڵام',
+      ownerReplyPlaceholder: 'وەڵامی فەرمیت بنووسە (تەنها یەک وەڵام ڕێگەپێدراوە)...',
+      ownerReplyOnceNote: 'یەک وەڵام بۆ هەر ئەزموونێک',
+      reportExperience: 'سکاڵا',
+      hideExperience: 'شاردنەوەی ئەزموون',
+      unhideExperience: 'پیشاندانی ئەزموون',
+      hiddenBadge: 'شاردراوەتەوە لەلایەن بەڕێوەبەر',
+      saveRatingButton: 'ناردنی هەڵسەنگاندن',
+      memberFallback: 'ئەندام',
+      charCountSuffix: 'پیت',
+    },
+    cafeOffers: {
+      sectionTitle: 'ئۆفەرەکانی ئەندامان',
+      sectionSubtitle: 'داشکاندن و تایبەتمەندییەکانی کافێ پەسەندکراوەکان بۆ هەڵگرانی کارتی ئەندامێتی',
+      allGovernorates: 'هەموو پارێزگاکان',
+      noOffersYet: 'هیچ ئۆفەرێکی چالاک بۆ ئەندامان لەم پارێزگایەدا نییە.',
+      validUntilLabel: 'کۆتایی دێت لە',
+      expiredBadge: 'بەسەرچووە',
+      renewButton: 'نوێکردنەوە',
+      renewDateLabel: 'بەرواری نوێی کۆتایی',
+      saveRenew: 'پاشەکەوتکردن',
+      openCafe: 'کردنەوەی کافێ',
+      guestCta: 'تۆمار بکە بۆ سوودوەرگرتن',
+      showMyCard: 'پیشاندانی کارتەکەم',
+      maxActiveLimit: 'زۆرترین ژمارە ٥ ئۆفەری چالاکە بۆ هەر کافێیەک.',
+      validUntilRequired: 'بەرواری کۆتایی ئۆفەر پێویستە.',
+      onlyApprovedNote: 'ئۆفەرەکان تەنها دوای پەسەندکردنی کافێ بڵاودەکرێنەوە (زۆرترین ٥ ئۆفەری چالاک).',
+      cardModalTitle: 'کارتی ئەندامێتی دیجیتاڵیت',
+      cardModalHint: 'ئەم کارتە پیشانی کاشێری کافێ بدە بۆ وەرگرتنی داشکاندنەکە',
+    },
+    top10: {
+      sectionTitle: 'باشترین ١٠ کافێ',
+      tabIraq: 'عێراق',
+      tabByGovernorate: 'بەپێی پارێزگا',
+      emptyGovernorate: 'ببە بە یەکەم کەس کە کافێکانی ئەم پارێزگایە هەڵدەسەنگێنێت',
+      footerNote: 'ڕیزبەندی تەنها بەپێی هەڵسەنگاندنی ئەندامانە',
+      ratingsUnit: 'هەڵسەنگاندن',
+      selectGovernorate: 'پارێزگا هەڵبژێرە',
+    },
+    notFound: {
+      title: 'پەڕەکە نەدۆزرایەوە',
+      description: 'ببورە، ئەم بەستەرە بوونی نییە یان گوازراوەتەوە. دەتوانیت بگەڕێیتەوە بۆ پەڕەی سەرەکی.',
+      backHome: 'گەڕانەوە بۆ سەرەکی',
+    },
+    notices: {
+      publicPhoneNotice: 'ئەم ژمارەیە بۆ هەر کەسێک دەردەکەوێت کە ڕیکلامەکە دەبینێت',
+      customGrinderOption: 'ئاشێکی تر (ناوەکەی بنووسە)',
+      customGrinderPlaceholder: 'نموونە: Baratza Encore یان Timemore C3',
+      customGrinderLabel: 'ناوی ئاشی قاوە (ئارەزوومەندانە)',
+    },
   },
   en: {
     appName: 'Iraqi Coffee Community',
@@ -664,6 +874,76 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       dialin: 'Dial-In',
       water: 'Water',
       mybeans: 'My Beans',
+    },
+    cafeRatings: {
+      sectionTitle: 'Member Experiences',
+      rateThisCafe: 'Rate this Cafe',
+      updateMyRating: 'Update My Rating',
+      deleteMyRating: 'Delete Rating',
+      coffeeAxis: 'Coffee',
+      serviceAxis: 'Service',
+      placeAxis: 'Atmosphere',
+      overallAvg: 'Overall Rating',
+      ratersCount: 'ratings',
+      experiencePlaceholder: 'Tell us about your experience with the coffee, service, and space... (up to 500 chars)',
+      experienceLabel: 'Tell us about your experience',
+      selectAllAxesError: 'Please select a score (1–5) for Coffee, Service, and Atmosphere before submitting.',
+      ownerCannotRate: 'As the cafe owner, you cannot rate your own cafe. You may post one official reply per experience.',
+      sortNewest: 'Newest',
+      sortHighest: 'Highest',
+      sortLowest: 'Lowest',
+      showMore: 'Show More',
+      noExperiencesYet: 'No member experiences yet for this cafe. Be the first to share!',
+      ownerReplyLabel: 'Cafe Owner Reply',
+      ownerReplyButton: 'Send Reply',
+      ownerReplyPlaceholder: 'Write your official reply (one reply allowed per review)...',
+      ownerReplyOnceNote: 'One reply per review',
+      reportExperience: 'Report',
+      hideExperience: 'Hide Review',
+      unhideExperience: 'Unhide Review',
+      hiddenBadge: 'Hidden by Admin',
+      saveRatingButton: 'Submit Rating',
+      memberFallback: 'Member',
+      charCountSuffix: 'chars',
+    },
+    cafeOffers: {
+      sectionTitle: 'Member Offers',
+      sectionSubtitle: 'Exclusive discounts from approved cafes for Iraqi Coffee Community cardholders',
+      allGovernorates: 'All Governorates',
+      noOffersYet: 'No active member offers in this governorate right now.',
+      validUntilLabel: 'Expires',
+      expiredBadge: 'Expired',
+      renewButton: 'Renew',
+      renewDateLabel: 'New Expiry Date',
+      saveRenew: 'Save Renewal',
+      openCafe: 'Open Cafe',
+      guestCta: 'Join Free to Claim',
+      showMyCard: 'Show My Card',
+      maxActiveLimit: 'Maximum 5 active offers per cafe. Remove or wait for an offer to expire first.',
+      validUntilRequired: 'Expiry date is required and must be today or in the future.',
+      onlyApprovedNote: 'Offers can only be published for approved cafes (up to 5 active offers).',
+      cardModalTitle: 'Your Digital Membership Card',
+      cardModalHint: 'Show this card at the cafe cashier to redeem the member offer',
+    },
+    top10: {
+      sectionTitle: 'Top 10 Cafes',
+      tabIraq: 'Iraq',
+      tabByGovernorate: 'By Governorate',
+      emptyGovernorate: 'Be the first to rate cafes in this governorate',
+      footerNote: 'Ranked by member ratings only',
+      ratingsUnit: 'ratings',
+      selectGovernorate: 'Select Governorate',
+    },
+    notFound: {
+      title: 'Page Not Found',
+      description: 'Sorry, the page you requested does not exist or has been moved. Return to the home page to explore Iraqi Coffee Community.',
+      backHome: 'Back to Home',
+    },
+    notices: {
+      publicPhoneNotice: 'This number will be visible to anyone who sees the listing',
+      customGrinderOption: 'Other grinder (type its name)',
+      customGrinderPlaceholder: 'e.g. Baratza Encore or Timemore C3',
+      customGrinderLabel: 'Grinder Name (optional)',
     },
   },
 };

@@ -45,6 +45,7 @@ import {
   adminDeleteCafeInCloud,
   adminDeleteMemberInCloud,
   adminDeleteSupplierInCloud,
+  adminSetCafeRatingHiddenInCloud,
   adminSetCafeStatusInCloud,
   adminSetConsultationStatusInCloud,
   adminSetPremiumRequestStatusInCloud,
@@ -56,7 +57,6 @@ import {
   confirmPhoneOtpFirebase,
   createCafeInCloud,
   createCafeOfferInCloud,
-  createCafeRatingInCloud,
   createConsultationInCloud,
   createContestEntryInCloud,
   createContestInCloud,
@@ -83,6 +83,7 @@ import {
   createSupplierInCloud,
   createSupplierPostInCloud,
   deleteCafeOfferInCloud,
+  deleteCafeRatingInCloud,
   deleteContestInCloud,
   deleteCropInCloud,
   deleteEventInCloud,
@@ -97,11 +98,13 @@ import {
   deleteSupplierPostInCloud,
   fetchAuthenticatedData,
   fetchPublicDirectoryData,
+  getCafeRatingDocId,
   markBestAnswerInCloud,
   markNotificationsReadInCloud,
   proposeCafeLocationInCloud,
   proposeSupplierLocationInCloud,
   removeAdminStaffInCloud,
+  replyToCafeRatingInCloud,
   resolveAdminProfile,
   resolveCafeLocationProposalInCloud,
   resolveSupplierLocationProposalInCloud,
@@ -114,6 +117,7 @@ import {
   signOutFirebase,
   updateBaristaOfTheWeekInCloud,
   updateBlockedUsersInCloud,
+  updateCafeOfferInCloud,
   updateContestInCloud,
   updateCropInCloud,
   updateEventInCloud,
@@ -126,14 +130,17 @@ import {
   updateRecipeInCloud,
   updateRoasteryInCloud,
   upsertAdminStaffInCloud,
+  upsertCafeRatingInCloud,
 } from '../data/firebaseSync';
 import { SEED_CONFIG } from '../data/seed';
 import {
   ALL_ADMIN_PERMISSIONS,
   calculateSupplierTrialEndDate,
   EMPTY_ADMIN_PROFILE,
+  getActiveCafeOffers,
   getBeanRecipes,
   hasAdminPermission,
+  isCafeOfferExpired,
   isContestClosed,
 } from '../lib/coffeeLogic';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
@@ -172,6 +179,8 @@ interface AppContextValue {
   showToast: (msg: string, tone?: 'success' | 'error') => void;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
+  memberCardModalOpen: boolean;
+  setMemberCardModalOpen: (open: boolean) => void;
   firebaseUser: User | null;
   authReady: boolean;
   dataLoading: boolean;
@@ -257,8 +266,12 @@ interface AppContextValue {
   applyCafe: (input: Omit<Cafe, 'id' | 'ratings' | 'status' | 'offers' | 'createdAt'>) => Promise<boolean>;
   proposeCafeLocation: (cafeId: string, lat: number, lng: number) => Promise<boolean>;
   addCafeOffer: (cafeId: string, offer: Omit<CafeOffer, 'id' | 'createdAt'>) => Promise<boolean>;
+  renewCafeOffer: (cafeId: string, offerId: string, validUntil: string) => Promise<boolean>;
   deleteCafeOffer: (cafeId: string, offerId: string) => Promise<boolean>;
   addCafeRating: (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>) => Promise<boolean>;
+  deleteCafeRating: (cafeId: string, ratingId: string) => Promise<boolean>;
+  replyToCafeRating: (cafeId: string, ratingId: string, replyText: string) => Promise<boolean>;
+  adminToggleHideCafeRating: (ratingId: string, hidden: boolean) => Promise<boolean>;
   addJournalEntry: (entry: Omit<TastingJournalEntry, 'id' | 'createdAt'>) => Promise<boolean>;
   addPersonalBean: (bean: Omit<PersonalBean, 'id' | 'createdAt'>) => Promise<boolean>;
   addRecipeToPersonalBean: (beanId: string, recipe: Omit<PersonalBeanRecipe, 'id' | 'createdAt'>) => Promise<boolean>;
@@ -399,6 +412,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [memberCardModalOpen, setMemberCardModalOpen] = useState(false);
   const [reportDraft, setReportDraft] = useState<ReportDraft | null>(null);
 
   // 100% Firestore-backed entity states (initially empty — zero demo/seed data)
@@ -856,7 +870,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const user = requireSignedIn();
     if (!user) return false;
     const authorName = currentMember?.fullName || user.displayName || 'عضو';
-    const item: Recipe = { ...recipe, authorId: user.uid, id: uid('rec'), createdAt: todayIso() };
+    const item: Recipe = { ...recipe, authorId: user.uid, authorName, id: uid('rec'), createdAt: todayIso() };
     try {
       await createRecipeInCloud(user.uid, authorName, item);
       setRecipes((prev) => [item, ...prev]);
@@ -1270,7 +1284,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCafeOffer: AppContextValue['addCafeOffer'] = async (cafeId, offer) => {
     const user = requireSignedIn();
     if (!user) return false;
-    const newOffer: CafeOffer = { ...offer, id: uid('co'), createdAt: todayIso() };
+    const targetCafe = cafes.find((c) => c.id === cafeId);
+    if (!targetCafe) return false;
+    const isCafeAdmin = hasAdminPerm('manage_cafes');
+    if (targetCafe.status !== 'approved' && !isCafeAdmin) {
+      showToast(TRANSLATIONS[lang].cafeOffers.onlyApprovedNote, 'error');
+      return false;
+    }
+    const validUntil = (offer.validUntil || '').trim();
+    const today = todayIso();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(validUntil) || validUntil < today) {
+      showToast(TRANSLATIONS[lang].cafeOffers.validUntilRequired, 'error');
+      return false;
+    }
+    const activeCount = getActiveCafeOffers(targetCafe.offers, today).length;
+    if (activeCount >= 5) {
+      showToast(TRANSLATIONS[lang].cafeOffers.maxActiveLimit, 'error');
+      return false;
+    }
+    const newOffer: CafeOffer = {
+      ...offer,
+      validUntil,
+      id: uid('co'),
+      createdAt: today,
+    };
     try {
       await createCafeOfferInCloud(user.uid, cafeId, newOffer);
       setCafes((prev) =>
@@ -1280,6 +1317,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err) {
       console.error('addCafeOffer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const renewCafeOffer: AppContextValue['renewCafeOffer'] = async (cafeId, offerId, validUntil) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const targetCafe = cafes.find((c) => c.id === cafeId);
+    if (!targetCafe) return false;
+    const cleanDate = validUntil.trim();
+    const today = todayIso();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || cleanDate < today) {
+      showToast(TRANSLATIONS[lang].cafeOffers.validUntilRequired, 'error');
+      return false;
+    }
+    const existingOffer = (targetCafe.offers || []).find((o) => o.id === offerId);
+    if (!existingOffer) return false;
+    const wasExpired = isCafeOfferExpired(existingOffer.validUntil, today);
+    const activeCount = getActiveCafeOffers(targetCafe.offers, today).length;
+    if (wasExpired && activeCount >= 5) {
+      showToast(TRANSLATIONS[lang].cafeOffers.maxActiveLimit, 'error');
+      return false;
+    }
+    try {
+      await updateCafeOfferInCloud(offerId, { validUntil: cleanDate });
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId
+            ? {
+                ...c,
+                offers: (c.offers || []).map((o) =>
+                  o.id === offerId ? { ...o, validUntil: cleanDate } : o
+                ),
+              }
+            : c
+        )
+      );
+      showToast('تم تجديد العرض بنجاح');
+      return true;
+    } catch (err) {
+      console.error('renewCafeOffer failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -1307,14 +1386,156 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCafeRating = async (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>): Promise<boolean> => {
     const user = requireSignedIn();
     if (!user) return false;
-    const item: CafeRating = { ...rating, memberId: user.uid, id: uid('cr'), createdAt: todayIso() };
+    const targetCafe = cafes.find((c) => c.id === cafeId);
+    if (!targetCafe) return false;
+    if (targetCafe.ownerMemberId && targetCafe.ownerMemberId === user.uid) {
+      showToast(TRANSLATIONS[lang].cafeRatings.ownerCannotRate, 'error');
+      return false;
+    }
+    if (
+      !Number.isFinite(rating.coffee) ||
+      !Number.isFinite(rating.service) ||
+      !Number.isFinite(rating.place) ||
+      rating.coffee < 1 ||
+      rating.service < 1 ||
+      rating.place < 1
+    ) {
+      showToast(TRANSLATIONS[lang].cafeRatings.selectAllAxesError, 'error');
+      return false;
+    }
+    const deterministicId = getCafeRatingDocId(cafeId, user.uid);
+    const existingRating = targetCafe.ratings.find(
+      (r) => r.id === deterministicId || r.memberId === user.uid
+    );
+    const authorName = (rating.authorName || currentMember?.fullName || user.displayName || 'عضو').trim();
+    const authorGovernorate = (rating.authorGovernorate || currentMember?.governorate || '').trim();
+    const isUpdate = Boolean(existingRating && existingRating.id === deterministicId);
     try {
-      await createCafeRatingInCloud(user.uid, cafeId, item);
-      setCafes((prev) => prev.map((c) => (c.id === cafeId ? { ...c, ratings: [item, ...c.ratings] } : c)));
-      showToast('شكراً لتقييمك! تم حفظه وتحديث الترتيب');
+      const savedId = await upsertCafeRatingInCloud(
+        user.uid,
+        cafeId,
+        {
+          authorName,
+          authorGovernorate,
+          coffee: rating.coffee,
+          service: rating.service,
+          place: rating.place,
+          note: (rating.note || '').trim().slice(0, 500),
+        },
+        isUpdate
+      );
+      const today = todayIso();
+      const updatedItem: CafeRating = {
+        ...(existingRating || {}),
+        id: savedId,
+        cafeId,
+        memberId: user.uid,
+        authorName,
+        authorGovernorate,
+        coffee: Math.round(rating.coffee),
+        service: Math.round(rating.service),
+        place: Math.round(rating.place),
+        note: (rating.note || '').trim().slice(0, 500) || undefined,
+        hidden: existingRating?.hidden || false,
+        createdAt: existingRating?.createdAt || today,
+        updatedAt: today,
+      };
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId
+            ? {
+                ...c,
+                ratings: [
+                  updatedItem,
+                  ...c.ratings.filter((r) => r.id !== savedId && r.memberId !== user.uid),
+                ],
+              }
+            : c
+        )
+      );
+      showToast(isUpdate ? 'تم تحديث تقييمك بنجاح' : 'شكراً لتقييمك! تم حفظه وتحديث الترتيب');
       return true;
     } catch (err) {
       console.error('addCafeRating failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const deleteCafeRating = async (cafeId: string, ratingId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deleteCafeRatingInCloud(ratingId);
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId ? { ...c, ratings: c.ratings.filter((r) => r.id !== ratingId) } : c
+        )
+      );
+      showToast('تم حذف التقييم بنجاح');
+      return true;
+    } catch (err) {
+      console.error('deleteCafeRating failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const replyToCafeRating = async (
+    cafeId: string,
+    ratingId: string,
+    replyText: string
+  ): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const clean = replyText.trim();
+    if (clean.length < 2) {
+      showToast('يرجى كتابة رد واضح لا يقل عن حرفين', 'error');
+      return false;
+    }
+    const replyDate = todayIso();
+    try {
+      await replyToCafeRatingInCloud(ratingId, clean, replyDate);
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId
+            ? {
+                ...c,
+                ratings: c.ratings.map((r) =>
+                  r.id === ratingId
+                    ? { ...r, ownerReply: clean.slice(0, 500), ownerReplyAt: replyDate, updatedAt: replyDate }
+                    : r
+                ),
+              }
+            : c
+        )
+      );
+      showToast('تم نشر رد صاحب الكافيه بنجاح');
+      return true;
+    } catch (err) {
+      console.error('replyToCafeRating failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminToggleHideCafeRating = async (ratingId: string, hidden: boolean): Promise<boolean> => {
+    if (!hasAdminPerm('manage_cafes') && !hasAdminPerm('manage_consultations_reports')) {
+      showToast('لا تملك صلاحية إدارة تجارب الكافيهات', 'error');
+      return false;
+    }
+    try {
+      await adminSetCafeRatingHiddenInCloud(ratingId, hidden);
+      setCafes((prev) =>
+        prev.map((c) => ({
+          ...c,
+          ratings: c.ratings.map((r) => (r.id === ratingId ? { ...r, hidden } : r)),
+        }))
+      );
+      showToast(hidden ? 'تم إخفاء التجربة من الصفحة العامة والترتيب' : 'تمت إعادة إظهار التجربة');
+      return true;
+    } catch (err) {
+      console.error('adminToggleHideCafeRating failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -2573,6 +2794,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast,
     authModalOpen,
     setAuthModalOpen,
+    memberCardModalOpen,
+    setMemberCardModalOpen,
     firebaseUser,
     authReady,
     dataLoading,
@@ -2635,8 +2858,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     applyCafe,
     proposeCafeLocation,
     addCafeOffer,
+    renewCafeOffer,
     deleteCafeOffer,
     addCafeRating,
+    deleteCafeRating,
+    replyToCafeRating,
+    adminToggleHideCafeRating,
     addJournalEntry,
     addPersonalBean,
     addRecipeToPersonalBean,

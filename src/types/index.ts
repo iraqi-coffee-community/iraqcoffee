@@ -112,6 +112,7 @@ export type BrewMethod =
 export interface Recipe {
   id: string;
   authorId: string;
+  authorName?: string;
   title: string;
   cropId?: string;
   customCoffeeName?: string;
@@ -122,6 +123,7 @@ export interface Recipe {
   tempC: number;
   timeDisplay: string;
   grinderId: string;
+  customGrinderName?: string;
   grindSetting: string;
   steps: string[];
   photo?: string;
@@ -204,12 +206,19 @@ export interface UsedListing {
 
 export interface CafeRating {
   id: string;
+  cafeId?: string;
   memberId: string;
+  authorName?: string;
+  authorGovernorate?: string;
   coffee: number; // 1-5
   service: number; // 1-5
   place: number; // 1-5
   note?: string;
+  ownerReply?: string;
+  ownerReplyAt?: string;
+  hidden?: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CafeOffer {
@@ -404,7 +413,7 @@ export interface NotificationItem {
 export interface ReportItem {
   id: string;
   reporterId: string;
-  targetType: 'member' | 'post' | 'comment' | 'listing';
+  targetType: 'member' | 'post' | 'comment' | 'listing' | 'cafe_rating';
   targetId: string;
   targetLabel: string;
   reason: string;
@@ -488,4 +497,5 @@ export type ScreenRoute =
   | { name: 'profile'; memberId?: string }
   | { name: 'privacy' }
   | { name: 'blocked' }
-  | { name: 'admin' };
+  | { name: 'admin' }
+  | { name: 'not_found'; path?: string };

@@ -30,6 +30,7 @@ export const MarketScreen: React.FC = () => {
     markListingSold,
     openReportModal,
     setAuthModalOpen,
+    t,
   } = useApp();
 
   const [govFilter, setGovFilter] = useState<string>('الكل');
@@ -236,6 +237,7 @@ export const MarketScreen: React.FC = () => {
               onChange={(e) => setContact(e.target.value)}
               className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left tabular-nums"
             />
+            <p className="text-[11px] text-[#7A675C] mt-1">{t.notices.publicPhoneNotice}</p>
           </div>
 
           <div>

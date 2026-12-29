@@ -27,6 +27,8 @@ export function routeToPath(route: ScreenRoute): string {
       return route.cafeId ? `/cafes/${encodeURIComponent(route.cafeId)}` : '/cafes';
     case 'profile':
       return route.memberId ? `/profile/${encodeURIComponent(route.memberId)}` : '/profile';
+    case 'not_found':
+      return route.path && route.path.startsWith('/') ? route.path : '/404';
     default:
       return `/${route.name}`;
   }
@@ -100,6 +102,6 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
     case 'admin':
       return { name: first };
     default:
-      return { name: 'home' };
+      return { name: 'not_found', path: `/${pathPart.replace(/^\/+/, '')}` };
   }
 }

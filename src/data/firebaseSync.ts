@@ -11,13 +11,20 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  DocumentData,
+  documentId,
   getDoc,
   getDocs,
   limit,
+  orderBy,
+  Query,
   query,
+  QueryDocumentSnapshot,
+  QuerySnapshot,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -312,6 +319,7 @@ const mapGrinder = (id: string, d: Record<string, unknown>): Grinder => ({
 const mapRecipe = (id: string, d: Record<string, unknown>): Recipe => ({
   id,
   authorId: String(d.authorUid || ''),
+  authorName: d.authorName ? String(d.authorName) : undefined,
   title: String(d.title || ''),
   cropId: d.cropId ? String(d.cropId) : undefined,
   customCoffeeName: d.customCoffeeName ? String(d.customCoffeeName) : undefined,
@@ -322,6 +330,7 @@ const mapRecipe = (id: string, d: Record<string, unknown>): Recipe => ({
   tempC: Number(d.tempC || 92),
   timeDisplay: String(d.timeDisplay || '2:45'),
   grinderId: String(d.grinderId || ''),
+  customGrinderName: d.customGrinderName ? String(d.customGrinderName) : undefined,
   grindSetting: String(d.grindSetting || ''),
   steps: Array.isArray(d.steps) ? d.steps.map(String) : [],
   photo: d.photo ? String(d.photo) : undefined,
@@ -387,6 +396,40 @@ const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => ({
   createdAt: toIsoDate(d.createdAt),
 });
 
+/**
+ * Paginates across the entire `cafe_ratings` collection in batches of 500
+ * so Top 10 rankings and cafe averages never suffer from the old 400-doc cap.
+ */
+async function fetchAllCafeRatingsDocs(): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  const allDocs: QueryDocumentSnapshot<DocumentData>[] = [];
+  const batchSize = 500;
+  let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+  // Cap iterations safely to avoid infinite loops while supporting tens of thousands of ratings
+  for (let page = 0; page < 40; page++) {
+    const q: Query<DocumentData> = cursor
+      ? query(
+          collection(db, 'cafe_ratings'),
+          where('coffee', '>=', 1),
+          orderBy('coffee'),
+          orderBy(documentId()),
+          startAfter(cursor),
+          limit(batchSize)
+        )
+      : query(
+          collection(db, 'cafe_ratings'),
+          where('coffee', '>=', 1),
+          orderBy('coffee'),
+          orderBy(documentId()),
+          limit(batchSize)
+        );
+    const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+    allDocs.push(...snap.docs);
+    if (snap.docs.length < batchSize) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  return allDocs;
+}
+
 export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload> {
   const [
     roasteriesSnap,
@@ -395,7 +438,7 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
     recipesSnap,
     marketSnap,
     cafesSnap,
-    cafeRatingsSnap,
+    cafeRatingsDocs,
     cafeOffersSnap,
     suppliersSnap,
     supplierPostsSnap,
@@ -412,9 +455,9 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
     getDocs(query(collection(db, 'grinders'), where('type', 'in', ['يدوية', 'كهربائية', 'تجارية']), limit(100))),
     getDocs(query(collection(db, 'recipes'), where('doseGrams', '>', 0), limit(150))),
     getDocs(query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150))),
-    getDocs(query(collection(db, 'cafes'), where('status', '==', 'approved'), limit(150))),
-    getDocs(query(collection(db, 'cafe_ratings'), where('coffee', '>=', 1), limit(400))),
-    getDocs(query(collection(db, 'cafe_offers'), where('title', '>', ''), limit(200))),
+    getDocs(query(collection(db, 'cafes'), where('status', '==', 'approved'), limit(200))),
+    fetchAllCafeRatingsDocs(),
+    getDocs(query(collection(db, 'cafe_offers'), where('title', '>', ''), limit(300))),
     getDocs(query(collection(db, 'suppliers'), where('status', '==', 'approved'), limit(150))),
     getDocs(query(collection(db, 'supplier_posts'), where('title', '>', ''), limit(200))),
     getDocs(query(collection(db, 'events'), where('date', '>=', '2000-01-01'), limit(100))),
@@ -427,18 +470,25 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
   ]);
 
   const ratingsByCafe = new Map<string, CafeRating[]>();
-  cafeRatingsSnap.docs.forEach((docSnap) => {
+  cafeRatingsDocs.forEach((docSnap) => {
     const d = docSnap.data();
     const cafeId = String(d.cafeId || '');
     if (!cafeId) return;
     const item: CafeRating = {
       id: docSnap.id,
+      cafeId,
       memberId: String(d.memberUid || ''),
+      authorName: d.authorName ? String(d.authorName) : undefined,
+      authorGovernorate: d.authorGovernorate ? String(d.authorGovernorate) : undefined,
       coffee: Number(d.coffee || 5),
       service: Number(d.service || 5),
       place: Number(d.place || 5),
       note: d.note ? String(d.note) : undefined,
+      ownerReply: d.ownerReply ? String(d.ownerReply) : undefined,
+      ownerReplyAt: d.ownerReplyAt ? String(d.ownerReplyAt) : undefined,
+      hidden: Boolean(d.hidden),
       createdAt: toIsoDate(d.createdAt),
+      updatedAt: d.updatedAt ? toIsoDate(d.updatedAt) : toIsoDate(d.createdAt),
     };
     const arr = ratingsByCafe.get(cafeId) || [];
     arr.push(item);
@@ -1264,6 +1314,7 @@ export async function createRecipeInCloud(uid: string, authorName: string, recip
         tempC: Math.max(1, Math.min(100, Number(recipe.tempC) || 92)),
         timeDisplay: (recipe.timeDisplay || '2:45').slice(0, 20),
         grinderId: (recipe.grinderId || '').slice(0, 128),
+        customGrinderName: (recipe.customGrinderName || '').trim().slice(0, 100),
         grindSetting: (recipe.grindSetting || 'متوسط').slice(0, 80),
         steps: (recipe.steps || []).slice(0, 12).map((s) => s.slice(0, 250)),
         photo: recipe.photo ? recipe.photo.slice(0, 210000) : '',
@@ -1290,6 +1341,7 @@ export async function updateRecipeInCloud(id: string, patch: Partial<Recipe>): P
     if (patch.tempC !== undefined) update.tempC = Math.max(1, Math.min(100, Number(patch.tempC) || 92));
     if (patch.timeDisplay !== undefined) update.timeDisplay = patch.timeDisplay.slice(0, 20);
     if (patch.grinderId !== undefined) update.grinderId = (patch.grinderId || '').slice(0, 128);
+    if (patch.customGrinderName !== undefined) update.customGrinderName = (patch.customGrinderName || '').trim().slice(0, 100);
     if (patch.grindSetting !== undefined) update.grindSetting = patch.grindSetting.slice(0, 80);
     if (patch.steps !== undefined) update.steps = patch.steps.slice(0, 12).map((s) => s.slice(0, 250));
     if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
@@ -1563,23 +1615,102 @@ export async function adminSetCafeStatusInCloud(cafeId: string, status: NonNulla
   }
 }
 
-export async function createCafeRatingInCloud(uid: string, cafeId: string, rating: CafeRating): Promise<void> {
-  const safeId = sanitizeId(rating.id);
+export function getCafeRatingDocId(cafeId: string, uid: string): string {
+  return `${sanitizeId(cafeId)}_${sanitizeId(uid)}`;
+}
+
+export async function upsertCafeRatingInCloud(
+  uid: string,
+  cafeId: string,
+  rating: {
+    authorName: string;
+    authorGovernorate?: string;
+    coffee: number;
+    service: number;
+    place: number;
+    note?: string;
+  },
+  isUpdate: boolean
+): Promise<string> {
+  const safeCafeId = sanitizeId(cafeId);
+  const ratingId = getCafeRatingDocId(safeCafeId, uid);
+  const ref = doc(db, 'cafe_ratings', ratingId);
   try {
-    await setDoc(
-      doc(db, 'cafe_ratings', safeId),
-      stripUndefined({
-        cafeId: sanitizeId(cafeId),
-        memberUid: uid,
-        coffee: Math.max(1, Math.min(5, Number(rating.coffee) || 5)),
-        service: Math.max(1, Math.min(5, Number(rating.service) || 5)),
-        place: Math.max(1, Math.min(5, Number(rating.place) || 5)),
-        note: rating.note ? rating.note.trim().slice(0, 500) : '',
-        createdAt: serverTimestamp(),
-      })
-    );
+    if (isUpdate) {
+      await updateDoc(
+        ref,
+        stripUndefined({
+          authorName: rating.authorName.trim().slice(0, 100),
+          authorGovernorate: (rating.authorGovernorate || '').trim().slice(0, 40),
+          coffee: Math.max(1, Math.min(5, Math.round(Number(rating.coffee)))),
+          service: Math.max(1, Math.min(5, Math.round(Number(rating.service)))),
+          place: Math.max(1, Math.min(5, Math.round(Number(rating.place)))),
+          note: (rating.note || '').trim().slice(0, 500),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      await setDoc(
+        ref,
+        stripUndefined({
+          cafeId: safeCafeId,
+          memberUid: uid,
+          authorName: rating.authorName.trim().slice(0, 100),
+          authorGovernorate: (rating.authorGovernorate || '').trim().slice(0, 40),
+          coffee: Math.max(1, Math.min(5, Math.round(Number(rating.coffee)))),
+          service: Math.max(1, Math.min(5, Math.round(Number(rating.service)))),
+          place: Math.max(1, Math.min(5, Math.round(Number(rating.place)))),
+          note: (rating.note || '').trim().slice(0, 500),
+          hidden: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return ratingId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `cafe_ratings/${safeId}`);
+    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, `cafe_ratings/${ratingId}`);
+  }
+}
+
+export async function deleteCafeRatingInCloud(ratingId: string): Promise<void> {
+  const safeId = sanitizeId(ratingId);
+  try {
+    await deleteDoc(doc(db, 'cafe_ratings', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafe_ratings/${safeId}`);
+  }
+}
+
+export async function replyToCafeRatingInCloud(
+  ratingId: string,
+  replyText: string,
+  replyDateIso: string
+): Promise<void> {
+  const safeId = sanitizeId(ratingId);
+  try {
+    await updateDoc(doc(db, 'cafe_ratings', safeId), {
+      ownerReply: replyText.trim().slice(0, 500),
+      ownerReplyAt: replyDateIso.slice(0, 30),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_ratings/${safeId}`);
+  }
+}
+
+export async function adminSetCafeRatingHiddenInCloud(
+  ratingId: string,
+  hidden: boolean
+): Promise<void> {
+  const safeId = sanitizeId(ratingId);
+  try {
+    await updateDoc(doc(db, 'cafe_ratings', safeId), {
+      hidden: Boolean(hidden),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_ratings/${safeId}`);
   }
 }
 
@@ -1595,12 +1726,31 @@ export async function createCafeOfferInCloud(uid: string, cafeId: string, offer:
         details: (offer.details || '').trim().slice(0, 600),
         discountLabel: (offer.discountLabel || '').trim().slice(0, 60),
         memberCardRequired: offer.memberCardRequired !== false,
-        validUntil: (offer.validUntil || '').slice(0, 30),
+        validUntil: (offer.validUntil || '').slice(0, 10),
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       })
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `cafe_offers/${safeId}`);
+  }
+}
+
+export async function updateCafeOfferInCloud(
+  offerId: string,
+  patch: Partial<Pick<CafeOffer, 'title' | 'details' | 'discountLabel' | 'memberCardRequired' | 'validUntil'>>
+): Promise<void> {
+  const safeId = sanitizeId(offerId);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
+    if (patch.details !== undefined) update.details = patch.details.trim().slice(0, 600);
+    if (patch.discountLabel !== undefined) update.discountLabel = patch.discountLabel.trim().slice(0, 60);
+    if (patch.memberCardRequired !== undefined) update.memberCardRequired = Boolean(patch.memberCardRequired);
+    if (patch.validUntil !== undefined) update.validUntil = patch.validUntil.slice(0, 10);
+    await updateDoc(doc(db, 'cafe_offers', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_offers/${safeId}`);
   }
 }
 

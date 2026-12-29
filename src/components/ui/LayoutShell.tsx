@@ -16,6 +16,7 @@ import { MainTab } from '../../types';
 import { BrandLogo } from './BrandLogo';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallUI';
 import { AuthModal, ReportModal, ToastBanner } from './StateViews';
+import { MemberCardModal } from './MemberCardModal';
 
 interface LayoutShellProps {
   pageTitle: string;
@@ -150,6 +151,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
       <ToastBanner />
       <ReportModal />
       <AuthModal />
+      <MemberCardModal />
     </div>
   );
 };

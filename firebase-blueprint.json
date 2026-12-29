@@ -183,6 +183,7 @@
         "tempC": { "type": "number" },
         "timeDisplay": { "type": "string", "minLength": 2, "maxLength": 20 },
         "grinderId": { "type": "string", "maxLength": 128 },
+        "customGrinderName": { "type": "string", "maxLength": 100 },
         "grindSetting": { "type": "string", "minLength": 1, "maxLength": 80 },
         "steps": { "type": "array" },
         "photo": { "type": "string", "maxLength": 210000 },
@@ -351,22 +352,28 @@
     },
     "CafeRating": {
       "title": "CafeRating",
-      "description": "Member rating for a specialty cafe.",
+      "description": "Member rating and experience for an approved specialty cafe, keyed deterministically as {cafeId}_{memberUid}.",
       "type": "object",
       "properties": {
         "cafeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "authorGovernorate": { "type": "string", "maxLength": 40 },
         "coffee": { "type": "number" },
         "service": { "type": "number" },
         "place": { "type": "number" },
         "note": { "type": "string", "maxLength": 500 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "ownerReply": { "type": "string", "maxLength": 500 },
+        "ownerReplyAt": { "type": "string", "maxLength": 30 },
+        "hidden": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["cafeId", "memberUid", "coffee", "service", "place", "createdAt"]
+      "required": ["cafeId", "memberUid", "authorName", "coffee", "service", "place", "createdAt", "updatedAt"]
     },
     "CafeOffer": {
       "title": "CafeOffer",
-      "description": "Exclusive offer posted by an approved cafe owner.",
+      "description": "Exclusive member offer posted by an approved cafe owner with mandatory expiry date.",
       "type": "object",
       "properties": {
         "cafeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -375,10 +382,11 @@
         "details": { "type": "string", "maxLength": 600 },
         "discountLabel": { "type": "string", "maxLength": 60 },
         "memberCardRequired": { "type": "boolean" },
-        "validUntil": { "type": "string", "maxLength": 30 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "validUntil": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["cafeId", "ownerUid", "title", "createdAt"]
+      "required": ["cafeId", "ownerUid", "title", "validUntil", "createdAt", "updatedAt"]
     },
     "Supplier": {
       "title": "Supplier",
@@ -554,7 +562,7 @@
       "type": "object",
       "properties": {
         "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetType": { "type": "string", "enum": ["post", "member", "listing", "comment", "job", "cafe"] },
+        "targetType": { "type": "string", "enum": ["post", "member", "listing", "comment", "job", "cafe", "cafe_rating"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetLabel": { "type": "string", "maxLength": 160 },
         "reason": { "type": "string", "minLength": 4, "maxLength": 500 },

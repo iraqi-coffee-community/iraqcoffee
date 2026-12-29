@@ -8,11 +8,14 @@ import {
   calculateSupplierTrialEndDate,
   canAccessAdminPanel,
   canViewMemberPhone,
+  computeCafeRatingBreakdown,
   computeCafeTriedMembersCount,
   computeCafeWeightedScore,
+  computeTop10Cafes,
   diagnoseEspresso,
   EMPTY_ADMIN_PROFILE,
   filterVisibleMarketListings,
+  getActiveCafeOffers,
   formatIQD,
   formatIraqiPhoneE164,
   formatMemberNumber,
@@ -26,6 +29,7 @@ import {
   getUpcomingEvents,
   hasAdminPermission,
   haversineDistanceKm,
+  isCafeOfferExpired,
   isContestClosed,
   isEventExpired,
   runGlobalSearch,
@@ -381,6 +385,141 @@ test('granular admin RBAC enforces super-admin bypass, scoped moderators, and ze
   assert.equal(canAccessAdminPanel(EMPTY_ADMIN_PROFILE), false);
   assert.equal(hasAdminPermission(EMPTY_ADMIN_PROFILE, 'manage_cafes'), false);
   assert.deepEqual(getAllowedAdminTabs(null), []);
+});
+
+test('computeCafeRatingBreakdown ignores hidden reviews and computes exact axis averages', () => {
+  const ratings: CafeRating[] = [
+    { id: 'r1', memberId: 'm1', coffee: 5, service: 4, place: 3, createdAt: '2026-05-01' },
+    { id: 'r2', memberId: 'm2', coffee: 3, service: 4, place: 5, createdAt: '2026-05-02' },
+    { id: 'r3', memberId: 'm3', coffee: 1, service: 1, place: 1, hidden: true, createdAt: '2026-05-03' },
+  ];
+  const br = computeCafeRatingBreakdown(ratings);
+  assert.equal(br.count, 2);
+  assert.equal(br.uniqueRaters, 2);
+  assert.equal(br.coffeeAvg, 4);
+  assert.equal(br.serviceAvg, 4);
+  assert.equal(br.placeAvg, 4);
+  assert.equal(br.overallAvg, 4);
+});
+
+test('computeTop10Cafes requires >=3 distinct raters, excludes hidden/pending, applies tie-breakers & cap 10', () => {
+  const makeRatings = (count: number, score: number, date: string, prefix: string): CafeRating[] =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `${prefix}-${idx}`,
+      memberId: `${prefix}-m-${idx}`,
+      coffee: score,
+      service: score,
+      place: score,
+      createdAt: date,
+    }));
+
+  const cafes: Cafe[] = [
+    // Only 2 distinct raters (3rd is duplicate memberId) -> must be excluded
+    {
+      id: 'cf-under3',
+      name: 'تحت الحد',
+      governorate: 'بغداد',
+      neighborhood: 'الكرادة',
+      about: '',
+      specialty: 'V60',
+      status: 'approved',
+      ratings: [
+        { id: 'u1', memberId: 'dup1', coffee: 5, service: 5, place: 5, createdAt: '2026-05-01' },
+        { id: 'u2', memberId: 'dup1', coffee: 5, service: 5, place: 5, createdAt: '2026-05-02' },
+        { id: 'u3', memberId: 'dup2', coffee: 5, service: 5, place: 5, createdAt: '2026-05-03' },
+      ],
+    },
+    // Pending cafe with 5 ratings -> must be excluded
+    {
+      id: 'cf-pending',
+      name: 'قيد المراجعة',
+      governorate: 'بغداد',
+      neighborhood: 'المنصور',
+      about: '',
+      specialty: 'V60',
+      status: 'pending',
+      ratings: makeRatings(5, 5, '2026-05-10', 'pend'),
+    },
+    // Cafe A: 4 raters at 5.0 (older)
+    {
+      id: 'cf-a',
+      name: 'كافيه أ',
+      governorate: 'بغداد',
+      neighborhood: 'المنصور',
+      about: '',
+      specialty: 'V60',
+      status: 'approved',
+      ratings: makeRatings(4, 5, '2026-05-01', 'a'),
+    },
+    // Cafe B: 4 raters at 5.0 (newer -> beats A on latestRatedAt tie-breaker)
+    {
+      id: 'cf-b',
+      name: 'كافيه ب',
+      governorate: 'البصرة',
+      neighborhood: 'العشار',
+      about: '',
+      specialty: 'V60',
+      status: 'approved',
+      ratings: makeRatings(4, 5, '2026-05-20', 'b'),
+    },
+    // Cafe C: 6 raters at 5.0 -> highest Bayesian weighted score
+    {
+      id: 'cf-c',
+      name: 'كافيه ج',
+      governorate: 'البصرة',
+      neighborhood: 'الجزائر',
+      about: '',
+      specialty: 'V60',
+      status: 'approved',
+      ratings: makeRatings(6, 5, '2026-05-02', 'c'),
+    },
+  ];
+
+  const allTop = computeTop10Cafes(cafes);
+  assert.deepEqual(
+    allTop.map((e) => e.cafe.id),
+    ['cf-c', 'cf-b', 'cf-a']
+  );
+
+  const basraTop = computeTop10Cafes(cafes, 'البصرة');
+  assert.deepEqual(
+    basraTop.map((e) => e.cafe.id),
+    ['cf-c', 'cf-b']
+  );
+
+  // Cap at max 10
+  const twelveCafes: Cafe[] = Array.from({ length: 12 }, (_, idx) => ({
+    id: `cf-many-${idx}`,
+    name: `كافيه ${idx}`,
+    governorate: 'بغداد',
+    neighborhood: 'الكرادة',
+    about: '',
+    specialty: 'V60',
+    status: 'approved',
+    ratings: makeRatings(3 + (idx % 4), 4.5, `2026-05-${String(idx + 1).padStart(2, '0')}`, `many-${idx}`),
+  }));
+  assert.equal(computeTop10Cafes(twelveCafes).length, 10);
+});
+
+test('isCafeOfferExpired and getActiveCafeOffers filter out expired or missing-date offers', () => {
+  assert.equal(isCafeOfferExpired('2026-05-01', '2026-05-02'), true);
+  assert.equal(isCafeOfferExpired('2026-05-02', '2026-05-02'), false);
+  assert.equal(isCafeOfferExpired('2026-05-10', '2026-05-02'), false);
+  assert.equal(isCafeOfferExpired('', '2026-05-02'), true);
+  assert.equal(isCafeOfferExpired(undefined, '2026-05-02'), true);
+
+  const offers = [
+    { id: 'o-active', title: 'خصم 15%', details: '', discountLabel: '15%', validUntil: '2026-06-01', createdAt: '2026-05-01' },
+    { id: 'o-today', title: 'خصم اليوم', details: '', discountLabel: '10%', validUntil: '2026-05-02', createdAt: '2026-05-01' },
+    { id: 'o-expired', title: 'خصم قديم', details: '', discountLabel: '20%', validUntil: '2026-04-30', createdAt: '2026-04-01' },
+    { id: 'o-nodate', title: 'بلا تاريخ', details: '', discountLabel: '5%', validUntil: '', createdAt: '2026-04-01' },
+  ];
+
+  const active = getActiveCafeOffers(offers, '2026-05-02');
+  assert.deepEqual(
+    active.map((o) => o.id),
+    ['o-active', 'o-today']
+  );
 });
 
 

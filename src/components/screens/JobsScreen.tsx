@@ -31,6 +31,7 @@ export const JobsScreen: React.FC<{ initialSubTab?: JobsTab }> = ({ initialSubTa
     addSalaryEntry,
     navigate,
     showToast,
+    t,
   } = useApp();
 
   const [tab, setTab] = useState<JobsTab>(initialSubTab || 'openings');
@@ -330,6 +331,7 @@ export const JobsScreen: React.FC<{ initialSubTab?: JobsTab }> = ({ initialSubTa
               placeholder="0770XXXXXXX أو حساب إنستغرام الكافيه"
               className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
             />
+            <p className="text-[11px] text-[#7A675C] mt-1">{t.notices.publicPhoneNotice}</p>
           </div>
 
           {jError && <p className="text-xs text-[#8E1B1B]">{jError}</p>}

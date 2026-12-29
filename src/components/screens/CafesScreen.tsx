@@ -4,6 +4,10 @@ import {
   BadgeCheck,
   Briefcase,
   Clock,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Flag,
   Gift,
   ImagePlus,
   List,
@@ -11,15 +15,18 @@ import {
   LocateFixed,
   Map as MapIcon,
   MapPin,
+  MessageSquare,
   Navigation,
   NotebookPen,
   Phone,
   Plus,
+  RefreshCw,
   Stamp,
   Star,
   Store,
   Tag,
   Trash2,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -33,8 +40,13 @@ import {
 } from '../../config/mapConfig';
 import { ASSETS, BREW_METHODS, IRAQI_GOVERNORATES, IRAQ_TILE_MAP } from '../../lib/constants';
 import {
+  computeCafeRatingBreakdown,
   computeCafeTriedMembersCount,
   computeCafeWeightedScore,
+  getActiveCafeOffers,
+  getRatingAverage,
+  getVisibleCafeRatings,
+  isCafeOfferExpired,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
 import { compressImageFile } from '../../lib/imageUpload';
@@ -46,6 +58,8 @@ import {
   RegisteredPlacesMap,
 } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
+import { MemberOffersSection } from '../cafes/MemberOffersSection';
+import { Top10CafesSection } from '../cafes/Top10CafesSection';
 
 export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeId }) => {
   const {
@@ -56,16 +70,24 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     passportStamps,
     currentMember,
     roleMode,
+    hasAdminPerm,
     applyCafe,
     proposeCafeLocation,
     addCafeOffer,
+    renewCafeOffer,
     deleteCafeOffer,
     addCafeRating,
+    deleteCafeRating,
+    replyToCafeRating,
+    adminToggleHideCafeRating,
     addJournalEntry,
     addJob,
     togglePassportStamp,
+    openReportModal,
     setAuthModalOpen,
+    setMemberCardModalOpen,
     navigate,
+    t,
   } = useApp();
 
   const [selectedGov, setSelectedGov] = useState<IraqiGovernorate | 'الكل'>('الكل');
@@ -93,24 +115,36 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
   const [regCoords, setRegCoords] = useState<GeoCoords | null>(null);
   const [regErr, setRegErr] = useState('');
 
-  // Rating form
-  const [coffeeScore, setCoffeeScore] = useState(5);
-  const [serviceScore, setServiceScore] = useState(5);
-  const [placeScore, setPlaceScore] = useState(5);
+  // Rating form (unselected by default — never submit default values without user selection)
+  const [coffeeScore, setCoffeeScore] = useState<number | null>(null);
+  const [serviceScore, setServiceScore] = useState<number | null>(null);
+  const [placeScore, setPlaceScore] = useState<number | null>(null);
   const [ratingNote, setRatingNote] = useState('');
+  const [ratingError, setRatingError] = useState('');
+  const [savingRating, setSavingRating] = useState(false);
+
+  // Member experiences list state (sort + pagination + owner 1-time reply)
+  const [ratingsSort, setRatingsSort] = useState<'newest' | 'highest' | 'lowest'>('newest');
+  const [ratingsVisibleCount, setRatingsVisibleCount] = useState(5);
+  const [openReplyForId, setOpenReplyForId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [savingReplyId, setSavingReplyId] = useState<string | null>(null);
 
   // Cafe journal form
   const [jCoffee, setJCoffee] = useState('');
   const [jMethod, setJMethod] = useState<BrewMethod>('V60');
   const [jNotes, setJNotes] = useState('');
 
-  // Owner Offer Form
+  // Owner Offer Form + Renew state
   const [showOfferForm, setShowOfferForm] = useState(false);
   const [offerTitle, setOfferTitle] = useState('');
   const [offerDiscount, setOfferDiscount] = useState('خصم 15%');
   const [offerDetails, setOfferDetails] = useState('');
   const [offerValidUntil, setOfferValidUntil] = useState('');
   const [offerCardOnly, setOfferCardOnly] = useState(true);
+  const [offerFormError, setOfferFormError] = useState('');
+  const [renewingOfferId, setRenewingOfferId] = useState<string | null>(null);
+  const [renewDateInput, setRenewDateInput] = useState('');
 
   // Owner Job Form
   const [showJobForm, setShowJobForm] = useState(false);
@@ -188,7 +222,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
   const mapPlaces: RegisteredMapPlace[] = useMemo(() => {
     return proximityData.items.map(({ item: { cafe, stats, tried }, distanceLabel }) => {
-      const offersCount = (cafe.offers || []).length;
+      const offersCount = getActiveCafeOffers(cafe.offers).length;
       return {
         id: cafe.id,
         name: cafe.name,
@@ -209,6 +243,28 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     [cafes, selectedCafeId]
   );
 
+  const existingMyRating = useMemo(() => {
+    if (!selectedCafe || !currentMember) return undefined;
+    return selectedCafe.ratings.find((r) => r.memberId === currentMember.id);
+  }, [selectedCafe, currentMember]);
+
+  useEffect(() => {
+    setRatingError('');
+    setRatingsVisibleCount(5);
+    setOpenReplyForId(null);
+    if (existingMyRating) {
+      setCoffeeScore(existingMyRating.coffee);
+      setServiceScore(existingMyRating.service);
+      setPlaceScore(existingMyRating.place);
+      setRatingNote(existingMyRating.note || '');
+    } else {
+      setCoffeeScore(null);
+      setServiceScore(null);
+      setPlaceScore(null);
+      setRatingNote('');
+    }
+  }, [selectedCafeId, existingMyRating?.id, existingMyRating?.coffee, existingMyRating?.service, existingMyRating?.place, existingMyRating?.note]);
+
   const handleCafePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -218,10 +274,13 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
   // ================= CAFE DETAIL PAGE =================
   if (selectedCafe) {
+    const todayIso = new Date().toISOString().slice(0, 10);
     const stats = computeCafeWeightedScore(selectedCafe.ratings);
+    const breakdown = computeCafeRatingBreakdown(selectedCafe.ratings);
     const triedStats = computeCafeTriedMembersCount(selectedCafe, passportStamps, journalEntries);
     const cafeJournal = journalEntries.filter((e) => e.cafeId === selectedCafe.id);
-    const cafeOffers = selectedCafe.offers || [];
+    const allCafeOffers = selectedCafe.offers || [];
+    const activeCafeOffers = getActiveCafeOffers(allCafeOffers, todayIso);
     const cafeJobs = jobs.filter(
       (j) =>
         j.cafeId === selectedCafe.id ||
@@ -232,8 +291,29 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           (s) => s.ownerId === currentMember.id && s.targetType === 'cafe' && s.targetId === selectedCafe.id
         )
       : false;
-    const isCafeOwnerOrAdmin =
-      roleMode === 'admin' || (Boolean(currentMember) && selectedCafe.ownerMemberId === currentMember?.id);
+    const isCafeOwner = Boolean(currentMember && selectedCafe.ownerMemberId === currentMember.id);
+    const isCafeAdmin = hasAdminPerm('manage_cafes');
+    const isCafeOwnerOrAdmin = isCafeOwner || isCafeAdmin;
+    const canModerateRatings =
+      hasAdminPerm('manage_cafes') || hasAdminPerm('manage_consultations_reports');
+    const displayedOffers = isCafeOwnerOrAdmin ? allCafeOffers : activeCafeOffers;
+    const isApprovedCafe = !selectedCafe.status || selectedCafe.status === 'approved';
+    const canPublishOffer = isCafeOwnerOrAdmin && isApprovedCafe && activeCafeOffers.length < 5;
+
+    const visibleExperiences = canModerateRatings
+      ? selectedCafe.ratings
+      : getVisibleCafeRatings(selectedCafe.ratings);
+    const sortedExperiences = [...visibleExperiences].sort((a, b) => {
+      if (ratingsSort === 'highest') {
+        const diff = getRatingAverage(b) - getRatingAverage(a);
+        if (diff !== 0) return diff;
+      } else if (ratingsSort === 'lowest') {
+        const diff = getRatingAverage(a) - getRatingAverage(b);
+        if (diff !== 0) return diff;
+      }
+      return (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '');
+    });
+    const paginatedExperiences = sortedExperiences.slice(0, ratingsVisibleCount);
 
     const focusedMapPlace: RegisteredMapPlace = {
       id: selectedCafe.id,
@@ -243,7 +323,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
       lat: selectedCafe.lat,
       lng: selectedCafe.lng,
       rating: stats.weightedScore,
-      badgeText: cafeOffers.length > 0 ? `${cafeOffers.length} عرض للأعضاء` : undefined,
+      badgeText: activeCafeOffers.length > 0 ? `${activeCafeOffers.length} عرض للأعضاء` : undefined,
       secondaryMeta: `${triedStats.uniqueMembersCount} عضو جرّب الكافيه`,
     };
 
@@ -262,7 +342,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           <AppImage src={selectedCafe.photo} alt={selectedCafe.name} className="w-full h-48 object-cover" />
           <div className="p-5 space-y-3.5">
             <div className="flex items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedCafe.name}</h2>
                   {selectedCafe.status !== 'pending' && (
@@ -273,16 +353,43 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                   )}
                 </div>
                 <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
-                  <MapPin className="w-3.5 h-3.5" />
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
                   {selectedCafe.governorate} – {selectedCafe.neighborhood}
                 </p>
               </div>
               <div className="text-end shrink-0">
                 <div className="font-heading text-lg font-bold text-[#8E1B1B] flex items-center justify-end gap-1 tabular-nums">
                   <Star className="w-4 h-4 fill-[#C49A3F] text-[#C49A3F]" />
-                  {stats.weightedScore || 'جديد'}
+                  {breakdown.count > 0 ? breakdown.overallAvg.toFixed(2) : 'جديد'}
                 </div>
-                <span className="text-[11px] text-[#7A675C] tabular-nums">{stats.count} تقييم</span>
+                <span className="text-[11px] text-[#7A675C] tabular-nums">
+                  {breakdown.count} {t.cafeRatings.ratersCount}
+                </span>
+              </div>
+            </div>
+
+            {/* Per-Axis Rating Breakdown Summary (Top of Cafe Page) */}
+            <div
+              data-testid="cafe-rating-breakdown"
+              className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/45 text-center"
+            >
+              <div>
+                <div className="text-[11px] text-[#7A675C]">{t.cafeRatings.coffeeAxis}</div>
+                <div className="font-heading text-base font-bold text-[#8E1B1B] tabular-nums">
+                  {breakdown.count > 0 ? `${breakdown.coffeeAvg.toFixed(1)} / 5` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[#7A675C]">{t.cafeRatings.serviceAxis}</div>
+                <div className="font-heading text-base font-bold text-[#8E1B1B] tabular-nums">
+                  {breakdown.count > 0 ? `${breakdown.serviceAvg.toFixed(1)} / 5` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[#7A675C]">{t.cafeRatings.placeAxis}</div>
+                <div className="font-heading text-base font-bold text-[#8E1B1B] tabular-nums">
+                  {breakdown.count > 0 ? `${breakdown.placeAvg.toFixed(1)} / 5` : '—'}
+                </div>
               </div>
             </div>
 
@@ -301,7 +408,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               </div>
               <div>
                 <div className="font-heading text-lg font-bold text-[#2A1A14] tabular-nums">
-                  {cafeOffers.length}
+                  {activeCafeOffers.length}
                 </div>
                 <div className="text-[11px] text-[#7A675C]">عروض للأعضاء</div>
               </div>
@@ -460,24 +567,58 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             {/* Publish Member Offer Form */}
             {showOfferForm && (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!offerTitle.trim() || !offerDetails.trim()) return;
-                  addCafeOffer(selectedCafe.id, {
+                  setOfferFormError('');
+                  if (!isApprovedCafe) {
+                    setOfferFormError(t.cafeOffers.onlyApprovedNote);
+                    return;
+                  }
+                  if (activeCafeOffers.length >= 5) {
+                    setOfferFormError(t.cafeOffers.maxActiveLimit);
+                    return;
+                  }
+                  if (!offerTitle.trim() || !offerDetails.trim()) {
+                    setOfferFormError('يرجى إدخال عنوان العرض وتفاصيله.');
+                    return;
+                  }
+                  if (!offerValidUntil || isCafeOfferExpired(offerValidUntil, todayIso)) {
+                    setOfferFormError(t.cafeOffers.validUntilRequired);
+                    return;
+                  }
+                  const ok = await addCafeOffer(selectedCafe.id, {
                     title: offerTitle.trim(),
                     discountLabel: offerDiscount.trim() || 'عرض للأعضاء',
                     details: offerDetails.trim(),
-                    validUntil: offerValidUntil || undefined,
+                    validUntil: offerValidUntil,
                     memberCardRequired: offerCardOnly,
                   });
-                  setOfferTitle('');
-                  setOfferDetails('');
-                  setOfferValidUntil('');
-                  setShowOfferForm(false);
+                  if (ok) {
+                    setOfferTitle('');
+                    setOfferDetails('');
+                    setOfferValidUntil('');
+                    setOfferFormError('');
+                    setShowOfferForm(false);
+                  }
                 }}
                 className="bg-white border border-[#E6D8C6] rounded-xl p-3.5 space-y-2.5"
               >
-                <div className="text-xs font-bold text-[#8E1B1B]">تفاصيل العرض للأعضاء</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-[#8E1B1B]">تفاصيل العرض للأعضاء</div>
+                  <span className="text-[11px] font-semibold text-[#7A675C] tabular-nums">
+                    {activeCafeOffers.length} / 5
+                  </span>
+                </div>
+                {!isApprovedCafe && (
+                  <p className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 rounded-lg px-2.5 py-1.5">
+                    {t.cafeOffers.onlyApprovedNote}
+                  </p>
+                )}
+                {isApprovedCafe && activeCafeOffers.length >= 5 && (
+                  <p className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 rounded-lg px-2.5 py-1.5">
+                    {t.cafeOffers.maxActiveLimit}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     aria-label="عنوان العرض"
@@ -512,17 +653,31 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                     />
                     <span>يتطلب إبراز بطاقة العضوية (IQC)</span>
                   </label>
-                  <input
-                    type="date"
-                    aria-label="تاريخ انتهاء العرض"
-                    value={offerValidUntil}
-                    onChange={(e) => setOfferValidUntil(e.target.value)}
-                    className="min-h-[40px] rounded-lg border border-[#E6D8C6] px-2 text-xs tabular-nums"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="offer-valid-until" className="text-[11px] font-semibold text-[#5A463B]">
+                      {t.cafeOffers.validUntilLabel} *
+                    </label>
+                    <input
+                      id="offer-valid-until"
+                      type="date"
+                      required
+                      min={todayIso}
+                      aria-label="تاريخ انتهاء العرض"
+                      value={offerValidUntil}
+                      onChange={(e) => setOfferValidUntil(e.target.value)}
+                      className="min-h-[40px] rounded-lg border border-[#E6D8C6] px-2 text-xs tabular-nums"
+                    />
+                  </div>
                 </div>
+                {offerFormError && (
+                  <p role="alert" className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 rounded-lg px-2.5 py-1.5">
+                    {offerFormError}
+                  </p>
+                )}
                 <button
                   type="submit"
-                  className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
+                  disabled={!canPublishOffer}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
                 >
                   نشر العرض الآن في صفحة الكافيه
                 </button>
@@ -596,14 +751,17 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                     className="min-h-[44px] rounded-xl border border-[#E6D8C6] px-3 text-xs"
                   />
                 </div>
-                <input
-                  aria-label="رقم التواصل للتقديم"
-                  dir="ltr"
-                  value={jobContact}
-                  onChange={(e) => setJobContact(e.target.value)}
-                  placeholder="رقم التقديم 0770XXXXXXX"
-                  className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] px-3 text-xs text-left tabular-nums"
-                />
+                <div>
+                  <input
+                    aria-label="رقم التواصل للتقديم"
+                    dir="ltr"
+                    value={jobContact}
+                    onChange={(e) => setJobContact(e.target.value)}
+                    placeholder="رقم التقديم 0770XXXXXXX"
+                    className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] px-3 text-xs text-left tabular-nums"
+                  />
+                  <p className="text-[11px] text-[#7A675C] mt-1">{t.notices.publicPhoneNotice}</p>
+                </div>
                 <textarea
                   aria-label="وصف الوظيفة"
                   rows={2}
@@ -625,59 +783,143 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
         {/* MEMBER OFFERS SECTION */}
         <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h3 className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1.5">
               <Gift className="w-4 h-4 text-[#C49A3F]" />
-              <span>عروض {selectedCafe.name} لأعضاء المجتمع ({cafeOffers.length})</span>
+              <span>
+                عروض {selectedCafe.name} لأعضاء المجتمع ({activeCafeOffers.length})
+              </span>
             </h3>
           </div>
-          {cafeOffers.length === 0 ? (
+          {displayedOffers.length === 0 ? (
             <p className="text-xs text-[#7A675C]">لا توجد عروض نشطة حالياً من هذا الكافيه.</p>
           ) : (
             <div className="space-y-2.5">
-              {cafeOffers.map((offer) => (
-                <div
-                  key={offer.id}
-                  data-testid={`cafe-offer-${offer.id}`}
-                  className="p-3.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/70 space-y-1.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {offer.discountLabel && (
-                        <span className="px-2 py-0.5 rounded-lg bg-[#8E1B1B] text-white text-[11px] font-bold">
-                          {offer.discountLabel}
-                        </span>
+              {displayedOffers.map((offer) => {
+                const expired = isCafeOfferExpired(offer.validUntil, todayIso);
+                return (
+                  <div
+                    key={offer.id}
+                    data-testid={`cafe-offer-${offer.id}`}
+                    className={`p-3.5 rounded-xl border space-y-2 ${
+                      expired
+                        ? 'bg-[#F6EDE0]/60 border-[#E6D8C6] opacity-85'
+                        : 'bg-[#FDF6E7] border-[#C49A3F]/70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {offer.discountLabel && (
+                          <span className="px-2 py-0.5 rounded-lg bg-[#8E1B1B] text-white text-[11px] font-bold">
+                            {offer.discountLabel}
+                          </span>
+                        )}
+                        {expired && (
+                          <span className="px-2 py-0.5 rounded-lg bg-[#7A675C] text-white text-[11px] font-bold">
+                            {t.cafeOffers.expiredBadge}
+                          </span>
+                        )}
+                        <h4 className="font-heading text-sm font-bold text-[#2A1A14]">{offer.title}</h4>
+                      </div>
+                      {isCafeOwnerOrAdmin && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          {expired && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenewingOfferId(renewingOfferId === offer.id ? null : offer.id);
+                                setRenewDateInput(
+                                  new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+                                );
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-lg bg-[#2A1A14] text-white text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#3f2920]"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>{t.cafeOffers.renewButton}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => deleteCafeOffer(selectedCafe.id, offer.id)}
+                            aria-label={`حذف العرض ${offer.title}`}
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[#7A675C] hover:text-[#8E1B1B]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
-                      <h4 className="font-heading text-sm font-bold text-[#2A1A14]">{offer.title}</h4>
                     </div>
-                    {isCafeOwnerOrAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => deleteCafeOffer(selectedCafe.id, offer.id)}
-                        aria-label={`حذف العرض ${offer.title}`}
-                        className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[#7A675C] hover:text-[#8E1B1B]"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    <p className="text-xs text-[#2A1A14]/90 leading-relaxed">{offer.details}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#7A675C]">
+                        {offer.memberCardRequired && (
+                          <span className="inline-flex items-center gap-1 text-[#8E1B1B] font-semibold">
+                            <Tag className="w-3 h-3" />
+                            لحاملي بطاقة العضوية الرقمية IQC
+                          </span>
+                        )}
+                        {offer.validUntil && (
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="w-3 h-3" />
+                            {t.cafeOffers.validUntilLabel}: {offer.validUntil}
+                          </span>
+                        )}
+                      </div>
+
+                      {!expired && (
+                        roleMode === 'guest' || !currentMember ? (
+                          <button
+                            type="button"
+                            onClick={() => setAuthModalOpen(true)}
+                            className="min-h-[36px] px-3 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#6F1414]"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>{t.cafeOffers.guestCta}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setMemberCardModalOpen(true)}
+                            className="min-h-[36px] px-3 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#6F1414]"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>{t.cafeOffers.showMyCard}</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+
+                    {isCafeOwnerOrAdmin && renewingOfferId === offer.id && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E6D8C6]">
+                        <label
+                          htmlFor={`renew-offer-${offer.id}`}
+                          className="text-xs font-semibold text-[#5A463B]"
+                        >
+                          {t.cafeOffers.renewDateLabel}:
+                        </label>
+                        <input
+                          id={`renew-offer-${offer.id}`}
+                          type="date"
+                          min={todayIso}
+                          value={renewDateInput}
+                          onChange={(e) => setRenewDateInput(e.target.value)}
+                          className="min-h-[38px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await renewCafeOffer(selectedCafe.id, offer.id, renewDateInput);
+                            if (ok) setRenewingOfferId(null);
+                          }}
+                          className="min-h-[38px] px-3.5 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold"
+                        >
+                          {t.cafeOffers.saveRenew}
+                        </button>
+                      </div>
                     )}
                   </div>
-                  <p className="text-xs text-[#2A1A14]/90 leading-relaxed">{offer.details}</p>
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#7A675C] pt-1">
-                    {offer.memberCardRequired && (
-                      <span className="inline-flex items-center gap-1 text-[#8E1B1B] font-semibold">
-                        <Tag className="w-3 h-3" />
-                        لحاملي بطاقة العضوية الرقمية IQC
-                      </span>
-                    )}
-                    {offer.validUntil && (
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Clock className="w-3 h-3" />
-                        ساري حتى {offer.validUntil}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -734,59 +976,387 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           focusedPlaceId={selectedCafe.id}
         />
 
-        {/* Rate Cafe Form */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!currentMember) {
-              setAuthModalOpen(true);
-              return;
-            }
-            addCafeRating(selectedCafe.id, {
-              memberId: currentMember.id,
-              coffee: coffeeScore,
-              service: serviceScore,
-              place: placeScore,
-              note: ratingNote.trim() || undefined,
-            });
-            setRatingNote('');
-          }}
-          className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
-        >
-          <h3 className="font-heading text-sm font-bold text-[#2A1A14]">قيّم هذا الكافيه (يدخل في ترتيب Top 10)</h3>
-          <div className="grid grid-cols-3 gap-2.5 text-center">
-            {[
-              { label: 'القهوة', val: coffeeScore, set: setCoffeeScore },
-              { label: 'الخدمة', val: serviceScore, set: setServiceScore },
-              { label: 'المكان', val: placeScore, set: setPlaceScore },
-            ].map((axis) => (
-              <div key={axis.label} className="p-2.5 rounded-xl bg-[#F6EDE0]">
-                <label className="block text-xs text-[#7A675C] mb-1">
-                  {axis.label}: <strong className="text-[#8E1B1B]">{axis.val}/5</strong>
-                </label>
-                <input
-                  type="range"
-                  min="1"
-                  max="5"
-                  step="0.5"
-                  value={axis.val}
-                  onChange={(e) => axis.set(Number(e.target.value))}
-                  className="w-full accent-[#8E1B1B]"
-                />
-              </div>
-            ))}
+        {/* Rate Cafe Form (1 rating per member per cafe; cafe owner cannot rate own cafe) */}
+        {isCafeOwner ? (
+          <div className="bg-[#FDF6E7] border border-[#C49A3F]/60 rounded-2xl p-4 text-xs text-[#5A463B]">
+            {t.cafeRatings.ownerCannotRate}
           </div>
-          <input
-            aria-label="ملاحظة التقييم"
-            value={ratingNote}
-            onChange={(e) => setRatingNote(e.target.value)}
-            placeholder="ملاحظة سريعة عن زيارتك (اختياري)..."
-            className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
-          />
-          <button type="submit" className="min-h-[48px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold">
-            إرسال التقييم
-          </button>
-        </form>
+        ) : (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setRatingError('');
+              if (!currentMember) {
+                setAuthModalOpen(true);
+                return;
+              }
+              if (coffeeScore === null || serviceScore === null || placeScore === null) {
+                setRatingError(t.cafeRatings.selectAllAxesError);
+                return;
+              }
+              setSavingRating(true);
+              const ok = await addCafeRating(selectedCafe.id, {
+                memberId: currentMember.id,
+                coffee: coffeeScore,
+                service: serviceScore,
+                place: placeScore,
+                note: ratingNote.trim().slice(0, 500) || undefined,
+              });
+              setSavingRating(false);
+              if (ok && !existingMyRating) {
+                setRatingError('');
+              }
+            }}
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
+                {existingMyRating ? t.cafeRatings.updateMyRating : t.cafeRatings.rateThisCafe}
+              </h3>
+              {existingMyRating && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await deleteCafeRating(selectedCafe.id, existingMyRating.id);
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl border border-[#8E1B1B]/30 text-[#8E1B1B] text-xs font-semibold hover:bg-[#8E1B1B]/5 inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{t.cafeRatings.deleteMyRating}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              {[
+                { key: 'coffee', label: t.cafeRatings.coffeeAxis, val: coffeeScore, set: setCoffeeScore },
+                { key: 'service', label: t.cafeRatings.serviceAxis, val: serviceScore, set: setServiceScore },
+                { key: 'place', label: t.cafeRatings.placeAxis, val: placeScore, set: setPlaceScore },
+              ].map((axis) => (
+                <div
+                  key={axis.key}
+                  className="p-3 rounded-xl bg-[#F6EDE0]/80 border border-[#E6D8C6] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="text-xs font-bold text-[#2A1A14]">
+                    {axis.label}{' '}
+                    <span className="text-[#8E1B1B] tabular-nums">
+                      {axis.val !== null ? `(${axis.val}/5)` : ''}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-1.5" role="radiogroup" aria-label={axis.label}>
+                    {[1, 2, 3, 4, 5].map((score) => {
+                      const active = axis.val === score;
+                      const filled = axis.val !== null && score <= axis.val;
+                      return (
+                        <button
+                          key={score}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          aria-label={`${axis.label} ${score}`}
+                          onClick={() => {
+                            axis.set(score);
+                            setRatingError('');
+                          }}
+                          className={`min-w-[38px] min-h-[38px] rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-0.5 transition-colors tabular-nums ${
+                            active
+                              ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                              : filled
+                              ? 'bg-[#FDF6E7] text-[#8E1B1B] border-[#C49A3F]'
+                              : 'bg-white text-[#5A463B] border-[#E6D8C6] hover:border-[#C49A3F]'
+                          }`}
+                        >
+                          <Star
+                            className={`w-3 h-3 ${
+                              active
+                                ? 'fill-[#E8CFA0] text-[#E8CFA0]'
+                                : filled
+                                ? 'fill-[#C49A3F] text-[#C49A3F]'
+                                : 'text-[#C49A3F]/60'
+                            }`}
+                          />
+                          <span>{score}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="cafe-rating-experience" className="font-semibold text-[#2A1A14]">
+                  {t.cafeRatings.experienceLabel}
+                </label>
+                <span className="text-[11px] text-[#7A675C] tabular-nums">
+                  {ratingNote.length} / 500
+                </span>
+              </div>
+              <textarea
+                id="cafe-rating-experience"
+                rows={3}
+                maxLength={500}
+                value={ratingNote}
+                onChange={(e) => setRatingNote(e.target.value.slice(0, 500))}
+                placeholder={t.cafeRatings.experiencePlaceholder}
+                className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2.5 text-sm leading-relaxed"
+              />
+            </div>
+
+            {ratingError && (
+              <p role="alert" className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 rounded-xl px-3 py-2">
+                {ratingError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingRating}
+              className="min-h-[48px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60"
+            >
+              {savingRating
+                ? t.common.loading
+                : existingMyRating
+                ? t.cafeRatings.updateMyRating
+                : t.cafeRatings.saveRatingButton}
+            </button>
+          </form>
+        )}
+
+        {/* MEMBER EXPERIENCES SECTION ("تجارب الأعضاء") */}
+        <section
+          aria-label={t.cafeRatings.sectionTitle}
+          className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1.5">
+              <MessageSquare className="w-4 h-4 text-[#8E1B1B]" />
+              <span>
+                {t.cafeRatings.sectionTitle} ({sortedExperiences.length})
+              </span>
+            </h3>
+
+            <div className="inline-flex rounded-xl bg-[#F6EDE0] p-1 border border-[#E6D8C6]">
+              {(
+                [
+                  { id: 'newest', label: t.cafeRatings.sortNewest },
+                  { id: 'highest', label: t.cafeRatings.sortHighest },
+                  { id: 'lowest', label: t.cafeRatings.sortLowest },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setRatingsSort(s.id);
+                    setRatingsVisibleCount(5);
+                  }}
+                  className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold transition-colors ${
+                    ratingsSort === s.id
+                      ? 'bg-[#8E1B1B] text-white'
+                      : 'text-[#5A463B] hover:text-[#2A1A14]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {sortedExperiences.length === 0 ? (
+            <p className="text-xs text-[#7A675C] text-center py-4">{t.cafeRatings.noExperiencesYet}</p>
+          ) : (
+            <div className="space-y-3">
+              {paginatedExperiences.map((rating) => {
+                const authorDisplay =
+                  rating.authorName ||
+                  members.find((m) => m.id === rating.memberId)?.fullName ||
+                  t.cafeRatings.memberFallback;
+                const avg = getRatingAverage(rating);
+                const draftText = replyDrafts[rating.id] || '';
+                return (
+                  <article
+                    key={rating.id}
+                    className={`rounded-xl border p-3.5 space-y-2.5 ${
+                      rating.hidden
+                        ? 'bg-[#F6EDE0]/50 border-[#8E1B1B]/30 opacity-75'
+                        : 'bg-white border-[#E6D8C6]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-heading text-sm font-bold text-[#2A1A14]">
+                            {authorDisplay}
+                          </span>
+                          {rating.authorGovernorate && (
+                            <span className="text-[11px] text-[#7A675C]">
+                              · {rating.authorGovernorate}
+                            </span>
+                          )}
+                          {rating.hidden && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold">
+                              {t.cafeRatings.hiddenBadge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#7A675C] tabular-nums">
+                          {rating.updatedAt || rating.createdAt}
+                        </div>
+                      </div>
+                      <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/40 text-xs font-extrabold text-[#2A1A14] tabular-nums shrink-0">
+                        <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
+                        <span>{avg.toFixed(1)}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#5A463B] tabular-nums">
+                      <span className="px-2 py-0.5 rounded-md bg-[#F6EDE0]">
+                        {t.cafeRatings.coffeeAxis}: <strong>{rating.coffee}/5</strong>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-[#F6EDE0]">
+                        {t.cafeRatings.serviceAxis}: <strong>{rating.service}/5</strong>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-[#F6EDE0]">
+                        {t.cafeRatings.placeAxis}: <strong>{rating.place}/5</strong>
+                      </span>
+                    </div>
+
+                    {rating.note && (
+                      <p className="text-sm text-[#2A1A14]/90 leading-relaxed whitespace-pre-line break-words">
+                        {rating.note}
+                      </p>
+                    )}
+
+                    {/* Official Cafe Owner One-Time Reply */}
+                    {rating.ownerReply && (
+                      <div className="rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/50 p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#8E1B1B]">
+                          <span>{t.cafeRatings.ownerReplyLabel}</span>
+                          {rating.ownerReplyAt && (
+                            <span className="text-[#7A675C] font-normal tabular-nums">
+                              {rating.ownerReplyAt}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#2A1A14] leading-relaxed whitespace-pre-line break-words">
+                          {rating.ownerReply}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Owner One-Time Reply Composer */}
+                    {isCafeOwner && !rating.ownerReply && !rating.hidden && openReplyForId === rating.id && (
+                      <div className="space-y-2 pt-2 border-t border-[#E6D8C6]">
+                        <textarea
+                          rows={2}
+                          maxLength={500}
+                          aria-label={t.cafeRatings.ownerReplyLabel}
+                          value={draftText}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({
+                              ...prev,
+                              [rating.id]: e.target.value.slice(0, 500),
+                            }))
+                          }
+                          placeholder={t.cafeRatings.ownerReplyPlaceholder}
+                          className="w-full rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] px-3 py-2 text-xs"
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={savingReplyId === rating.id || draftText.trim().length < 2}
+                            onClick={async () => {
+                              setSavingReplyId(rating.id);
+                              const ok = await replyToCafeRating(selectedCafe.id, rating.id, draftText);
+                              setSavingReplyId(null);
+                              if (ok) {
+                                setOpenReplyForId(null);
+                                setReplyDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[rating.id];
+                                  return next;
+                                });
+                              }
+                            }}
+                            className="min-h-[38px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
+                          >
+                            {t.cafeRatings.ownerReplyButton}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOpenReplyForId(null)}
+                            className="min-h-[38px] px-3 rounded-xl border border-[#E6D8C6] text-xs text-[#7A675C]"
+                          >
+                            {t.common.cancel}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Action Row: Owner Reply (once), Report, Admin Hide/Unhide */}
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1.5 border-t border-[#F0E4D3]">
+                      {isCafeOwner && !rating.ownerReply && !rating.hidden && openReplyForId !== rating.id && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenReplyForId(rating.id)}
+                          className="min-h-[34px] px-3 rounded-lg border border-[#C49A3F] bg-[#FDF6E7] text-[11px] font-bold text-[#2A1A14] hover:bg-[#f7ebd1]"
+                        >
+                          {t.cafeRatings.ownerReplyLabel} ({t.cafeRatings.ownerReplyOnceNote})
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!currentMember) {
+                            setAuthModalOpen(true);
+                            return;
+                          }
+                          openReportModal({
+                            targetType: 'cafe_rating',
+                            targetId: rating.id,
+                            targetLabel: `${selectedCafe.name} — ${authorDisplay}`,
+                          });
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold text-[#7A675C] hover:text-[#8E1B1B] inline-flex items-center gap-1"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                        <span>{t.cafeRatings.reportExperience}</span>
+                      </button>
+
+                      {canModerateRatings && (
+                        <button
+                          type="button"
+                          onClick={() => adminToggleHideCafeRating(rating.id, !rating.hidden)}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-[#8E1B1B]/30 text-[11px] font-semibold text-[#8E1B1B] hover:bg-[#8E1B1B]/5 inline-flex items-center gap-1"
+                        >
+                          {rating.hidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span>
+                            {rating.hidden
+                              ? t.cafeRatings.unhideExperience
+                              : t.cafeRatings.hideExperience}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+
+              {sortedExperiences.length > ratingsVisibleCount && (
+                <button
+                  type="button"
+                  onClick={() => setRatingsVisibleCount((c) => c + 5)}
+                  className="w-full min-h-[44px] rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-xs font-bold text-[#2A1A14] hover:bg-[#f6e8cb]"
+                >
+                  {t.cafeRatings.showMore} ({sortedExperiences.length - ratingsVisibleCount})
+                </button>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* Members Tasting Journal inside Cafe */}
         <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
@@ -1376,7 +1946,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           ) : (
             <div className="space-y-3">
               {proximityData.items.map(({ item: { cafe, stats, tried }, hasValidLocation, distanceLabel }, idx) => {
-                const offersCount = (cafe.offers || []).length;
+                const offersCount = getActiveCafeOffers(cafe.offers).length;
                 return (
                   <div
                     key={cafe.id}
@@ -1456,6 +2026,15 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           )}
         </section>
       )}
+
+      {/* Member Offers Section */}
+      <MemberOffersSection
+        onOpenCafe={(id) => setSelectedCafeId(id)}
+        defaultGovernorate={selectedGov}
+      />
+
+      {/* Top 10 Cafes Section */}
+      <Top10CafesSection onOpenCafe={(id) => setSelectedCafeId(id)} />
     </div>
   );
 };

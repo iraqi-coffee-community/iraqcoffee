@@ -196,6 +196,7 @@ export const AdminScreen: React.FC = () => {
     adminSetConsultationStatus,
     adminApprovePremiumRequest,
     adminResolveReport,
+    adminToggleHideCafeRating,
     adminToggleVerified,
     adminSetPremiumExpiry,
     adminUpdateMemberPoints,
@@ -209,6 +210,7 @@ export const AdminScreen: React.FC = () => {
     adminCreateContest,
     adminCreateLesson,
     showToast,
+    t,
   } = useApp();
 
   const allowedTabs = useMemo(() => getAllowedAdminTabs(adminProfile), [adminProfile]);
@@ -1155,28 +1157,58 @@ export const AdminScreen: React.FC = () => {
             {pendingReports.length === 0 ? (
               <p className="text-xs text-[#7A675C]">لا توجد بلاغات مفتوحة.</p>
             ) : (
-              pendingReports.map((rep) => (
-                <div key={rep.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
-                  <div className="text-xs font-bold">{rep.targetLabel}</div>
-                  <p className="text-xs text-[#7A675C]">{rep.reason}</p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => adminResolveReport(rep.id, 'resolved')}
-                      className="flex-1 min-h-[44px] rounded-xl bg-[#2A1A14] text-white text-xs font-semibold"
-                    >
-                      تمت المعالجة
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adminResolveReport(rep.id, 'dismissed')}
-                      className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
-                    >
-                      تجاهل
-                    </button>
+              pendingReports.map((rep) => {
+                const matchedRating =
+                  rep.targetType === 'cafe_rating'
+                    ? cafes.flatMap((c) => c.ratings).find((r) => r.id === rep.targetId)
+                    : undefined;
+                const isHiddenRating = Boolean(matchedRating?.hidden);
+                return (
+                  <div key={rep.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-xs font-bold">{rep.targetLabel}</div>
+                      {rep.targetType === 'cafe_rating' && isHiddenRating && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold">
+                          {t.cafeRatings.hiddenBadge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#7A675C]">{rep.reason}</p>
+                    {matchedRating?.note && (
+                      <p className="text-xs text-[#2A1A14] bg-white/80 rounded-lg p-2 border border-[#E6D8C6]">
+                        «{matchedRating.note}»
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {rep.targetType === 'cafe_rating' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await adminToggleHideCafeRating(rep.targetId, !isHiddenRating);
+                          }}
+                          className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414]"
+                        >
+                          {isHiddenRating ? t.cafeRatings.unhideExperience : t.cafeRatings.hideExperience}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => adminResolveReport(rep.id, 'resolved')}
+                        className="flex-1 min-h-[44px] rounded-xl bg-[#2A1A14] text-white text-xs font-semibold"
+                      >
+                        تمت المعالجة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adminResolveReport(rep.id, 'dismissed')}
+                        className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                      >
+                        تجاهل
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
           )}

@@ -37,6 +37,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
     addGrinder,
     setAuthModalOpen,
     navigate,
+    t,
   } = useApp();
 
   const [view, setView] = useState<'recipes' | 'grinders'>('recipes');
@@ -56,7 +57,8 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
   const [waterMl, setWaterMl] = useState('256');
   const [tempC, setTempC] = useState('92');
   const [timeDisplay, setTimeDisplay] = useState('2:45');
-  const [grinderId, setGrinderId] = useState(grinders[0]?.id || '');
+  const [grinderId, setGrinderId] = useState(grinders[0]?.id || '__custom__');
+  const [customGrinderName, setCustomGrinderName] = useState('');
   const [grindSetting, setGrindSetting] = useState('');
   const [stepsText, setStepsText] = useState('');
   const [recipePhoto, setRecipePhoto] = useState<string>(ASSETS.v60Brew);
@@ -97,7 +99,8 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
     setWaterMl('256');
     setTempC('92');
     setTimeDisplay('2:45');
-    setGrinderId(preselectedGrinderId || grinders[0]?.id || '');
+    setGrinderId(preselectedGrinderId || grinders[0]?.id || '__custom__');
+    setCustomGrinderName('');
     setGrindSetting('');
     setStepsText('');
     setRecipePhoto(ASSETS.v60Brew);
@@ -118,7 +121,9 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
     setWaterMl(String(rec.waterMl));
     setTempC(String(rec.tempC));
     setTimeDisplay(rec.timeDisplay);
-    setGrinderId(rec.grinderId);
+    const hasCatalogGrinder = Boolean(rec.grinderId && grinders.some((g) => g.id === rec.grinderId));
+    setGrinderId(hasCatalogGrinder ? rec.grinderId : '__custom__');
+    setCustomGrinderName(rec.customGrinderName || '');
     setGrindSetting(rec.grindSetting);
     setStepsText(rec.steps.join('\n'));
     setRecipePhoto(rec.photo || ASSETS.v60Brew);
@@ -167,6 +172,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
 
     const payload = {
       authorId: editingRecipe ? editingRecipe.authorId : currentMember.id,
+      authorName: editingRecipe ? (editingRecipe.authorName || currentMember.fullName) : currentMember.fullName,
       title: title.trim(),
       cropId: cropId === 'custom' ? undefined : cropId,
       customCoffeeName: cropId === 'custom' ? customCoffeeName.trim() : undefined,
@@ -176,7 +182,8 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
       waterMl: Number(waterMl) || 250,
       tempC: Number(tempC) || 92,
       timeDisplay: timeDisplay.trim() || '2:45',
-      grinderId,
+      grinderId: grinderId === '__custom__' ? '' : grinderId,
+      customGrinderName: grinderId === '__custom__' ? (customGrinderName.trim() || undefined) : undefined,
       grindSetting: grindSetting.trim(),
       steps,
       photo: recipePhoto || ASSETS.v60Brew,
@@ -267,7 +274,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                       {selectedRecipe.title}
                     </h2>
                     <p className="text-xs text-[#7A675C] mt-1">
-                      بقلم: {members.find((m) => m.id === selectedRecipe.authorId)?.fullName || 'عضو'} ·{' '}
+                      بقلم: {selectedRecipe.authorName || members.find((m) => m.id === selectedRecipe.authorId)?.fullName || t.cafeRatings.memberFallback} ·{' '}
                       {selectedRecipe.createdAt}
                     </p>
                   </div>
@@ -316,7 +323,9 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                     <Settings2 className="w-4 h-4 text-[#C49A3F]" aria-hidden="true" />
                     <span className="text-[#7A675C]">الطاحونة:</span>
                     <strong className="text-[#2A1A14]">
-                      {grinders.find((g) => g.id === selectedRecipe.grinderId)?.name || 'غير محدد'}
+                      {grinders.find((g) => g.id === selectedRecipe.grinderId)?.name ||
+                        selectedRecipe.customGrinderName ||
+                        'غير محدد'}
                     </strong>
                   </div>
                   <span className="text-sm font-bold text-[#8E1B1B]">{selectedRecipe.grindSetting}</span>
@@ -542,6 +551,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                         {g.name} ({g.type})
                       </option>
                     ))}
+                    <option value="__custom__">{t.notices.customGrinderOption}</option>
                   </select>
                 </div>
                 <div>
@@ -557,6 +567,21 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                   />
                 </div>
               </div>
+
+              {grinderId === '__custom__' && (
+                <div>
+                  <label htmlFor="rec-custom-grinder" className="block text-sm font-medium mb-1">
+                    {t.notices.customGrinderLabel}
+                  </label>
+                  <input
+                    id="rec-custom-grinder"
+                    value={customGrinderName}
+                    onChange={(e) => setCustomGrinderName(e.target.value)}
+                    placeholder={t.notices.customGrinderPlaceholder}
+                    className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3.5 text-sm"
+                  />
+                </div>
+              )}
 
               <div>
                 <label htmlFor="rec-steps" className="block text-sm font-medium mb-1">
@@ -686,9 +711,11 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                             {rec.tempC}°C · {rec.timeDisplay}
                           </p>
                           <p className="text-xs text-[#2A1A14]/80">
-                            {grinder?.name || 'طاحونة'}: <strong className="text-[#8E1B1B]">{rec.grindSetting}</strong>
+                            {grinder?.name || rec.customGrinderName || 'طاحونة'}: <strong className="text-[#8E1B1B]">{rec.grindSetting}</strong>
                           </p>
-                          <p className="text-[11px] text-[#7A675C]">بواسطة {author?.fullName || 'عضو'}</p>
+                          <p className="text-[11px] text-[#7A675C]">
+                            بواسطة {rec.authorName || author?.fullName || t.cafeRatings.memberFallback}
+                          </p>
                         </div>
                       </button>
                     );
@@ -836,7 +863,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                             </div>
                             <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{rec.title}</h3>
                             <p className="text-[11px] text-[#7A675C] mt-0.5">
-                              بواسطة {author?.fullName || 'عضو'} · {rec.doseGrams}g /{' '}
+                              بواسطة {rec.authorName || author?.fullName || t.cafeRatings.memberFallback} · {rec.doseGrams}g /{' '}
                               {rec.yieldGrams ? `${rec.yieldGrams}g ناتج` : `${rec.waterMl}ml`} · {rec.tempC}°C ·{' '}
                               {rec.timeDisplay}
                             </p>

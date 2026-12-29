@@ -40,6 +40,8 @@ import { Language, ScreenRoute } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { BrandLogo } from '../ui/BrandLogo';
 import { PWAInstallCard } from '../ui/PWAInstallUI';
+import { MemberOffersSection } from '../cafes/MemberOffersSection';
+import { Top10CafesSection } from '../cafes/Top10CafesSection';
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -662,6 +664,12 @@ export const HomeScreen: React.FC = () => {
           </button>
         </div>
       </section>
+
+      {/* Member Offers from Approved Cafes */}
+      <MemberOffersSection />
+
+      {/* Top 10 Cafes in Iraq / By Governorate */}
+      <Top10CafesSection />
     </div>
   );
 };

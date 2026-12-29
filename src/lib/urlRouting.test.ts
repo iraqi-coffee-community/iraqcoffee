@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { pathToRoute, routeToPath } from './urlRouting';
+import { buildPageSeo, CANONICAL_ORIGIN } from './seo';
+import { Cafe } from '../types';
 
 describe('urlRouting', () => {
   it('encodes and decodes clean path routes without hash fragments', () => {
@@ -41,10 +43,42 @@ describe('urlRouting', () => {
     assert.deepEqual(pathToRoute('/cafes/cf-1'), { name: 'cafes', cafeId: 'cf-1' });
   });
 
-  it('supports legacy #/ hash URLs gracefully and falls back safely to home', () => {
+  it('supports legacy #/ hash URLs and returns not_found for unknown paths', () => {
     assert.deepEqual(pathToRoute('/', '', '#/events'), { name: 'events' });
     assert.deepEqual(pathToRoute('/', '', '#/tools/dialin'), { name: 'tools', subTab: 'dialin' });
     assert.deepEqual(pathToRoute(''), { name: 'home' });
-    assert.deepEqual(pathToRoute('/nonexistent/route'), { name: 'home' });
+    assert.deepEqual(pathToRoute('/nonexistent/route'), {
+      name: 'not_found',
+      path: '/nonexistent/route',
+    });
+  });
+
+  it('builds per-page SEO canonical, title, description, and robots metadata', () => {
+    const homeSeo = buildPageSeo({ name: 'home' });
+    assert.equal(homeSeo.canonical, `${CANONICAL_ORIGIN}/`);
+    assert.equal(homeSeo.robots, 'index, follow');
+
+    const cafesSeo = buildPageSeo({ name: 'cafes' });
+    assert.equal(cafesSeo.canonical, `${CANONICAL_ORIGIN}/cafes`);
+    assert.equal(cafesSeo.robots, 'index, follow');
+
+    const sampleCafe: Cafe = {
+      id: 'cf-basra',
+      name: 'مقهى العشار',
+      governorate: 'البصرة',
+      neighborhood: 'العشار',
+      about: 'قهوة مختصة في قلب البصرة',
+      specialty: 'V60',
+      ratings: [],
+      status: 'approved',
+    };
+    const cafeDetailSeo = buildPageSeo({ name: 'cafes', cafeId: 'cf-basra' }, { cafes: [sampleCafe] });
+    assert.ok(cafeDetailSeo.title.includes('مقهى العشار'));
+    assert.equal(cafeDetailSeo.canonical, `${CANONICAL_ORIGIN}/cafes/cf-basra`);
+    assert.equal(cafeDetailSeo.robots, 'index, follow');
+
+    const notFoundSeo = buildPageSeo({ name: 'not_found', path: '/does-not-exist' });
+    assert.equal(notFoundSeo.robots, 'noindex, nofollow');
+    assert.ok(notFoundSeo.title.includes('404'));
   });
 });

@@ -13,6 +13,8 @@ import { CafesScreen } from './components/screens/CafesScreen';
 import { SuppliersScreen } from './components/screens/SuppliersScreen';
 import { ProfileScreen } from './components/screens/ProfileScreen';
 import { AdminScreen } from './components/screens/AdminScreen';
+import { NotFoundScreen } from './components/screens/NotFoundScreen';
+import { applyPageSeo } from './lib/seo';
 import {
   BlockedUsersScreen,
   ConsultationsScreen,
@@ -31,7 +33,11 @@ import {
 } from './components/screens/ExtrasScreen';
 
 const AppRouter: React.FC = () => {
-  const { route, t } = useApp();
+  const { route, t, cafes, roasteries, lang } = useApp();
+
+  useEffect(() => {
+    applyPageSeo(route, { cafes, roasteries, lang });
+  }, [route, cafes, roasteries, lang]);
 
   const getTitle = (): string => {
     switch (route.name) {
@@ -85,6 +91,8 @@ const AppRouter: React.FC = () => {
         return t.home.blockedUsers;
       case 'admin':
         return t.sections.admin;
+      case 'not_found':
+        return t.notFound.title;
     }
   };
 
@@ -140,6 +148,8 @@ const AppRouter: React.FC = () => {
         return <BlockedUsersScreen />;
       case 'admin':
         return <AdminScreen />;
+      case 'not_found':
+        return <NotFoundScreen />;
     }
   };
 

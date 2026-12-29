@@ -49,6 +49,7 @@ export const SuppliersScreen: React.FC = () => {
     addSupplierPost,
     deleteSupplierPost,
     setAuthModalOpen,
+    t,
   } = useApp();
 
   const [catFilter, setCatFilter] = useState<string>('الكل');
@@ -635,14 +636,17 @@ export const SuppliersScreen: React.FC = () => {
                 </option>
               ))}
             </select>
-            <input
-              aria-label="رقم الهاتف العراقي للتواصل والتحقق"
-              dir="ltr"
-              value={contact}
-              onChange={(e) => setContact(e.target.value)}
-              placeholder="0770XXXXXXX *"
-              className="min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left tabular-nums"
-            />
+            <div>
+              <input
+                aria-label="رقم الهاتف العراقي للتواصل والتحقق"
+                dir="ltr"
+                value={contact}
+                onChange={(e) => setContact(e.target.value)}
+                placeholder="0770XXXXXXX *"
+                className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left tabular-nums"
+              />
+              <p className="text-[11px] text-[#7A675C] mt-1">{t.notices.publicPhoneNotice}</p>
+            </div>
           </div>
           <input
             aria-label="العنوان التفصيلي للمعرض أو المكتب"

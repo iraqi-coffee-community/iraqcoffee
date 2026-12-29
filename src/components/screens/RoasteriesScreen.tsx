@@ -33,6 +33,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     togglePassportStamp,
     applyRoastery,
     navigate,
+    t,
   } = useApp();
 
   const [selectedRoasteryId, setSelectedRoasteryId] = useState<string | null>(initialRoasteryId || null);
@@ -402,6 +403,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                 placeholder="07701234567"
                 className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left tabular-nums"
               />
+              <p className="text-[11px] text-[#7A675C] mt-1">{t.notices.publicPhoneNotice}</p>
             </div>
             <div>
               <label htmlFor="r-insta" className="block text-xs font-medium mb-1">حساب إنستغرام</label>

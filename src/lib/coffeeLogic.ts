@@ -105,26 +105,179 @@ export function getRatingAverage(rating: CafeRating): number {
 }
 
 /**
- * Fair Bayesian weighted score for Top 10 cafes per governorate:
+ * Filters out admin-hidden ratings so they never affect public displays or rankings.
+ */
+export function getVisibleCafeRatings(ratings: CafeRating[]): CafeRating[] {
+  return ratings.filter((r) => !r.hidden);
+}
+
+/**
+ * Counts distinct members among visible ratings (one rating per member per cafe).
+ */
+export function countDistinctRaters(ratings: CafeRating[]): number {
+  const unique = new Set<string>();
+  for (const r of getVisibleCafeRatings(ratings)) {
+    if (r.memberId) unique.add(r.memberId);
+  }
+  return unique.size;
+}
+
+/**
+ * Per-axis breakdown (coffee, service, place) + overall average for cafe header display.
+ */
+export function computeCafeRatingBreakdown(ratings: CafeRating[]): {
+  count: number;
+  uniqueRaters: number;
+  overallAvg: number;
+  coffeeAvg: number;
+  serviceAvg: number;
+  placeAvg: number;
+  latestRatedAt: string;
+} {
+  const visible = getVisibleCafeRatings(ratings);
+  const count = visible.length;
+  if (count === 0) {
+    return {
+      count: 0,
+      uniqueRaters: 0,
+      overallAvg: 0,
+      coffeeAvg: 0,
+      serviceAvg: 0,
+      placeAvg: 0,
+      latestRatedAt: '',
+    };
+  }
+  let coffeeSum = 0;
+  let serviceSum = 0;
+  let placeSum = 0;
+  let latestRatedAt = '';
+  const unique = new Set<string>();
+  for (const r of visible) {
+    coffeeSum += r.coffee;
+    serviceSum += r.service;
+    placeSum += r.place;
+    if (r.memberId) unique.add(r.memberId);
+    const ts = r.updatedAt || r.createdAt || '';
+    if (ts > latestRatedAt) latestRatedAt = ts;
+  }
+  const coffeeAvg = coffeeSum / count;
+  const serviceAvg = serviceSum / count;
+  const placeAvg = placeSum / count;
+  const overallAvg = (coffeeAvg + serviceAvg + placeAvg) / 3;
+  return {
+    count,
+    uniqueRaters: unique.size,
+    overallAvg: Number(overallAvg.toFixed(2)),
+    coffeeAvg: Number(coffeeAvg.toFixed(2)),
+    serviceAvg: Number(serviceAvg.toFixed(2)),
+    placeAvg: Number(placeAvg.toFixed(2)),
+    latestRatedAt,
+  };
+}
+
+/**
+ * Fair Bayesian weighted score for Top 10 cafes:
  * WR = (v / (v + m)) * R + (m / (v + m)) * C
+ * Automatically ignores admin-hidden ratings.
  */
 export function computeCafeWeightedScore(
   ratings: CafeRating[],
   globalMean = 4.0,
   minVotes = 3
-): { rawAverage: number; weightedScore: number; count: number } {
-  const v = ratings.length;
+): { rawAverage: number; weightedScore: number; count: number; uniqueRaters: number; latestRatedAt: string } {
+  const visible = getVisibleCafeRatings(ratings);
+  const v = visible.length;
   if (v === 0) {
-    return { rawAverage: 0, weightedScore: 0, count: 0 };
+    return { rawAverage: 0, weightedScore: 0, count: 0, uniqueRaters: 0, latestRatedAt: '' };
   }
-  const sum = ratings.reduce((acc, r) => acc + getRatingAverage(r), 0);
+  const unique = new Set<string>();
+  let latestRatedAt = '';
+  const sum = visible.reduce((acc, r) => {
+    if (r.memberId) unique.add(r.memberId);
+    const ts = r.updatedAt || r.createdAt || '';
+    if (ts > latestRatedAt) latestRatedAt = ts;
+    return acc + getRatingAverage(r);
+  }, 0);
   const R = sum / v;
   const weighted = (v / (v + minVotes)) * R + (minVotes / (v + minVotes)) * globalMean;
   return {
     rawAverage: Number(R.toFixed(2)),
     weightedScore: Number(weighted.toFixed(2)),
     count: v,
+    uniqueRaters: unique.size,
+    latestRatedAt,
   };
+}
+
+export interface RankedCafeEntry {
+  cafe: Cafe;
+  rank: number;
+  weightedScore: number;
+  rawAverage: number;
+  count: number;
+  uniqueRaters: number;
+  latestRatedAt: string;
+}
+
+/**
+ * Computes Top 10 cafes (all Iraq or filtered by governorate) strictly from member ratings:
+ * - Approved cafes only
+ * - Minimum 3 visible ratings from distinct members
+ * - Sorted by: (1) weightedScore desc, (2) rating count desc, (3) most recently rated desc
+ */
+export function computeTop10Cafes(
+  cafes: Cafe[],
+  governorate?: string,
+  minUniqueRaters = 3
+): RankedCafeEntry[] {
+  const eligible = cafes
+    .filter((c) => {
+      if (c.status && c.status !== 'approved') return false;
+      if (governorate && governorate !== 'الكل' && c.governorate !== governorate) return false;
+      return true;
+    })
+    .map((cafe) => {
+      const score = computeCafeWeightedScore(cafe.ratings);
+      return { cafe, ...score };
+    })
+    .filter((entry) => entry.uniqueRaters >= minUniqueRaters);
+
+  eligible.sort((a, b) => {
+    if (b.weightedScore !== a.weightedScore) return b.weightedScore - a.weightedScore;
+    if (b.count !== a.count) return b.count - a.count;
+    return b.latestRatedAt.localeCompare(a.latestRatedAt);
+  });
+
+  return eligible.slice(0, 10).map((entry, idx) => ({
+    cafe: entry.cafe,
+    rank: idx + 1,
+    weightedScore: entry.weightedScore,
+    rawAverage: entry.rawAverage,
+    count: entry.count,
+    uniqueRaters: entry.uniqueRaters,
+    latestRatedAt: entry.latestRatedAt,
+  }));
+}
+
+/**
+ * Returns true if a cafe offer's validUntil date (YYYY-MM-DD) has passed or is missing.
+ */
+export function isCafeOfferExpired(
+  validUntil?: string,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): boolean {
+  if (!validUntil || !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) return true;
+  return validUntil < todayIso;
+}
+
+/**
+ * Returns only active (non-expired) offers for a cafe.
+ */
+export function getActiveCafeOffers<T extends { validUntil?: string }>(
+  offers: T[] | undefined,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): T[] {
+  return (offers || []).filter((o) => !isCafeOfferExpired(o.validUntil, todayIso));
 }
 
 /**
