@@ -1136,7 +1136,10 @@ export const NotificationsScreen: React.FC = () => {
 
 /* ================= PRIVACY POLICY ================= */
 export const PrivacyPolicyScreen: React.FC = () => (
-  <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-4 text-sm text-[#2A1A14] leading-relaxed">
+  <article
+    data-testid="privacy-policy-article"
+    className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-4 text-sm text-[#2A1A14] leading-relaxed"
+  >
     <div className="flex items-center gap-2 text-[#8E1B1B]">
       <Shield className="w-5 h-5" />
       <h2 className="font-heading text-lg font-bold">سياسة الخصوصية وحماية البيانات</h2>
@@ -1147,15 +1150,19 @@ export const PrivacyPolicyScreen: React.FC = () => (
     <div className="space-y-2.5 text-xs sm:text-sm">
       <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
         <strong className="text-[#8E1B1B] block mb-1">1. سرية رقم الهاتف:</strong>
-        رقم هاتفك العراقي يُستخدم للتحقق من الهوية والتواصل الرسمي مع إدارة المجتمع ومحمصة طن بن فقط وفق موافقتك الصريحة، ولا يُعرض أبداً لأي عضو آخر في التطبيق.
+        رقم هاتف ملفك الشخصي سري، ولا تراه إلا إدارة المجتمع ومحمصة طن بن وفق موافقتك. أما رقم التواصل الذي تكتبه في إعلان وظيفة أو بيع أو صفحة نشاطك التجاري فيظهر لمن يرى الإعلان.
       </div>
       <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
         <strong className="text-[#8E1B1B] block mb-1">2. ضوابط الظهور للزوار:</strong>
-        يمكن للزوار غير المسجلين تصفح المحامص العراقية والمحاصيل والوصفات فقط، بينما تبقى ملفات الباريستات والمنشورات والوظائف محمية ومتاحة للأعضاء المسجلين فقط.
+        يمكن للزوار تصفح المحامص والمحاصيل والوصفات والكافيهات والمجهّزين وسوق المستعمل والدروس والفعاليات والمسابقات وقاموس القهوة والأدوات، بينما تبقى ملفات الأعضاء والمنشورات والوظائف والنشر والتقييم مخصصة للأعضاء المسجلين فقط.
       </div>
       <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
         <strong className="text-[#8E1B1B] block mb-1">3. الأمان والحظر والإبلاغ:</strong>
         يمكنك الإبلاغ عن أي محتوى مخالف أو حظر أي مستخدم فوراً لإخفاء كافة منشوراته وتعليقاته وإعلاناته من حسابك.
+      </div>
+      <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
+        <strong className="text-[#8E1B1B] block mb-1">4. الموقع الجغرافي (الأقرب لي):</strong>
+        عند الضغط على زر «الأقرب لي» يُستخدم موقعك محلياً داخل متصفحك فقط لحساب المسافات وعرض أقرب الكافيهات والمجهّزين، ولا يتم حفظه في قاعدة البيانات أو إرساله لأي جهة.
       </div>
     </div>
   </article>

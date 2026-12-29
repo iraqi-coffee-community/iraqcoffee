@@ -88,6 +88,11 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              // Never cache or precache OpenStreetMap map tiles in the Service Worker
+              urlPattern: /^https:\/\/(?:[a-z0-9-]+\.)?tile\.openstreetmap\.org\/.*/i,
+              handler: 'NetworkOnly',
+            },
           ],
         },
         devOptions: {

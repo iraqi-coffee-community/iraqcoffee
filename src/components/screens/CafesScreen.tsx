@@ -6,7 +6,12 @@ import {
   Clock,
   Gift,
   ImagePlus,
+  List,
+  Loader2,
+  LocateFixed,
+  Map as MapIcon,
   MapPin,
+  Navigation,
   NotebookPen,
   Phone,
   Plus,
@@ -16,8 +21,16 @@ import {
   Tag,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import {
+  buildGoogleDirectionsUrl,
+  filterAndSortByProximity,
+  GeoCoords,
+  isValidIraqCoords,
+  PROXIMITY_RADIUS_OPTIONS,
+} from '../../config/mapConfig';
 import { ASSETS, BREW_METHODS, IRAQI_GOVERNORATES, IRAQ_TILE_MAP } from '../../lib/constants';
 import {
   computeCafeTriedMembersCount,
@@ -28,7 +41,6 @@ import { compressImageFile } from '../../lib/imageUpload';
 import { BrewMethod, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import {
-  GOVERNORATE_CENTERS,
   MapLocationPicker,
   RegisteredMapPlace,
   RegisteredPlacesMap,
@@ -45,6 +57,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     currentMember,
     roleMode,
     applyCafe,
+    proposeCafeLocation,
     addCafeOffer,
     deleteCafeOffer,
     addCafeRating,
@@ -57,6 +70,11 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
   const [selectedGov, setSelectedGov] = useState<IraqiGovernorate | 'الكل'>('الكل');
   const [selectedCafeId, setSelectedCafeId] = useState<string | null>(initialCafeId || null);
+  const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
+  const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
+  const [locatingUser, setLocatingUser] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [radiusKm, setRadiusKm] = useState<number | 'all'>('all');
 
   useEffect(() => {
     setSelectedCafeId(initialCafeId || null);
@@ -72,9 +90,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
   const [regOwnerPhone, setRegOwnerPhone] = useState(currentMember?.phone || '');
   const [regInstagram, setRegInstagram] = useState('');
   const [regPhoto, setRegPhoto] = useState<string>(ASSETS.iraqiCafe);
-  const [regCoords, setRegCoords] = useState<{ lat: number; lng: number }>(
-    GOVERNORATE_CENTERS[currentMember?.governorate || 'بغداد']
-  );
+  const [regCoords, setRegCoords] = useState<GeoCoords | null>(null);
   const [regErr, setRegErr] = useState('');
 
   // Rating form
@@ -104,6 +120,39 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
   const [jobContact, setJobContact] = useState('');
   const [jobDesc, setJobDesc] = useState('');
 
+  // Owner Location Proposal Form
+  const [showLocationProposal, setShowLocationProposal] = useState(false);
+  const [proposedCoords, setProposedCoords] = useState<GeoCoords | null>(null);
+  const [submittingProposal, setSubmittingProposal] = useState(false);
+
+  // Request user geolocation ONLY when clicking "الأقرب لي" (never stored or sent anywhere)
+  const handleLocateNearest = () => {
+    if (!navigator.geolocation) {
+      setGeoError('متصفحك لا يدعم تحديد الموقع. يمكنك اختيار المحافظة يدوياً من الأسفل.');
+      return;
+    }
+    setLocatingUser(true);
+    setGeoError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingUser(false);
+        setUserCoords({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        });
+      },
+      (err) => {
+        setLocatingUser(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          setGeoError('تم رفض إذن تحديد الموقع. يمكنك اختيار المحافظة يدوياً من القائمة أدناه.');
+        } else {
+          setGeoError('تعذّر تحديد موقعك الحالي. يمكنك اختيار المحافظة يدوياً من القائمة أدناه.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
   // Approved cafes only for public directory and map
   const approvedCafes = useMemo(
     () => cafes.filter((c) => !c.status || c.status === 'approved'),
@@ -119,39 +168,41 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     [cafes, currentMember]
   );
 
-  const rankedCafes = useMemo(() => {
-    const filtered = approvedCafes.filter((c) => selectedGov === 'الكل' || c.governorate === selectedGov);
-    return filtered
+  // Apply governorate filter, compute weighted score & proximity sorting/radius
+  const proximityData = useMemo(() => {
+    const govFiltered = approvedCafes.filter(
+      (c) => selectedGov === 'الكل' || c.governorate === selectedGov
+    );
+    const enriched = govFiltered
       .map((c) => ({
         cafe: c,
+        lat: c.lat,
+        lng: c.lng,
         stats: computeCafeWeightedScore(c.ratings),
         tried: computeCafeTriedMembersCount(c, passportStamps, journalEntries),
       }))
       .sort((a, b) => b.stats.weightedScore - a.stats.weightedScore);
-  }, [approvedCafes, selectedGov, passportStamps, journalEntries]);
+
+    return filterAndSortByProximity(enriched, userCoords, radiusKm);
+  }, [approvedCafes, selectedGov, passportStamps, journalEntries, userCoords, radiusKm]);
 
   const mapPlaces: RegisteredMapPlace[] = useMemo(() => {
-    const list =
-      selectedGov === 'الكل'
-        ? approvedCafes
-        : approvedCafes.filter((c) => c.governorate === selectedGov);
-    return list.map((c) => {
-      const stats = computeCafeWeightedScore(c.ratings);
-      const tried = computeCafeTriedMembersCount(c, passportStamps, journalEntries);
-      const offersCount = (c.offers || []).length;
+    return proximityData.items.map(({ item: { cafe, stats, tried }, distanceLabel }) => {
+      const offersCount = (cafe.offers || []).length;
       return {
-        id: c.id,
-        name: c.name,
-        subtitle: `${c.governorate} · ${c.neighborhood}`,
-        governorate: c.governorate,
-        lat: c.lat,
-        lng: c.lng,
+        id: cafe.id,
+        name: cafe.name,
+        subtitle: `${cafe.governorate} · ${cafe.neighborhood}`,
+        governorate: cafe.governorate,
+        lat: cafe.lat,
+        lng: cafe.lng,
         rating: stats.weightedScore,
+        distanceLabel: distanceLabel || undefined,
         badgeText: offersCount > 0 ? `${offersCount} عرض للأعضاء` : undefined,
         secondaryMeta: `${tried.uniqueMembersCount} عضو جرّب الكافيه`,
       };
     });
-  }, [approvedCafes, selectedGov, passportStamps, journalEntries]);
+  }, [proximityData.items]);
 
   const selectedCafe = useMemo(
     () => cafes.find((c) => c.id === selectedCafeId),
@@ -315,31 +366,96 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setShowOfferForm((v) => !v);
                   setShowJobForm(false);
+                  setShowLocationProposal(false);
                 }}
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#6F1414]"
               >
                 <Gift className="w-4 h-4" />
-                <span>+ نشر عرض جديد للأعضاء</span>
+                <span>+ نشر عرض للأعضاء</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setShowJobForm((v) => !v);
                   setShowOfferForm(false);
+                  setShowLocationProposal(false);
                   if (!jobContact) setJobContact(selectedCafe.ownerPhone || currentMember?.phone || '');
                 }}
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#2A1A14] text-[#FFFDF9] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#3f2920]"
               >
                 <Briefcase className="w-4 h-4 text-[#C49A3F]" />
-                <span>+ نشر فرصة عمل من الكافيه</span>
+                <span>+ نشر فرصة عمل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOpen = !showLocationProposal;
+                  setShowLocationProposal(nextOpen);
+                  setShowOfferForm(false);
+                  setShowJobForm(false);
+                  if (nextOpen) {
+                    setProposedCoords(
+                      isValidIraqCoords(selectedCafe.proposedLat, selectedCafe.proposedLng)
+                        ? { lat: selectedCafe.proposedLat as number, lng: selectedCafe.proposedLng as number }
+                        : isValidIraqCoords(selectedCafe.lat, selectedCafe.lng)
+                        ? { lat: selectedCafe.lat as number, lng: selectedCafe.lng as number }
+                        : null
+                    );
+                  }
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#FFFDF9] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#F6EDE0]"
+              >
+                <MapPin className="w-4 h-4 text-[#8E1B1B]" />
+                <span>اقتراح تعديل الموقع</span>
               </button>
             </div>
+
+            {isValidIraqCoords(selectedCafe.proposedLat, selectedCafe.proposedLng) && (
+              <div className="p-2.5 rounded-xl bg-[#FFF5DC] border border-[#C49A3F]/60 text-xs text-[#6F4F0F] flex items-center justify-between gap-2">
+                <span>يوجد اقتراح تعديل موقع بانتظار موافقة الإدارة.</span>
+                <span dir="ltr" className="font-mono font-bold tabular-nums">
+                  {(selectedCafe.proposedLat as number).toFixed(4)}, {(selectedCafe.proposedLng as number).toFixed(4)}
+                </span>
+              </div>
+            )}
+
+            {showLocationProposal && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!proposedCoords || !isValidIraqCoords(proposedCoords.lat, proposedCoords.lng)) return;
+                  setSubmittingProposal(true);
+                  const ok = await proposeCafeLocation(selectedCafe.id, proposedCoords.lat, proposedCoords.lng);
+                  setSubmittingProposal(false);
+                  if (ok) setShowLocationProposal(false);
+                }}
+                className="bg-white border border-[#E6D8C6] rounded-xl p-3.5 space-y-3"
+              >
+                <div className="text-xs font-bold text-[#8E1B1B]">
+                  اقتراح موقع جديد للكافيه (يُعتمد بعد مراجعة الإدارة)
+                </div>
+                <MapLocationPicker
+                  entityType="cafe"
+                  governorate={selectedCafe.governorate}
+                  value={proposedCoords}
+                  onChange={setProposedCoords}
+                  label="حدد الموقع المقترح الجديد"
+                />
+                <button
+                  type="submit"
+                  disabled={!proposedCoords || submittingProposal}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {submittingProposal ? 'جارٍ الإرسال...' : 'إرسال اقتراح تعديل الموقع للإدارة'}
+                </button>
+              </form>
+            )}
 
             {/* Publish Member Offer Form */}
             {showOfferForm && (
@@ -608,11 +724,11 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           </section>
         )}
 
-        {/* REGISTERED CAFE LOCATION ON GOOGLE MAPS */}
+        {/* REGISTERED CAFE LOCATION ON OPENSTREETMAP */}
         <RegisteredPlacesMap
           entityType="cafe"
           title={`موقع ${selectedCafe.name} المسجّل`}
-          subtitle="الموقع الدقيق المعتمد من إدارة المجتمع — اضغط للذهاب المباشر عبر خرائط Google"
+          subtitle="الموقع المعتمد من إدارة المجتمع — اضغط زر «الاتجاهات» للتوجيه المباشر"
           governorate={selectedCafe.governorate}
           places={[focusedMapPlace]}
           focusedPlaceId={selectedCafe.id}
@@ -826,6 +942,10 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               setRegErr(phoneCheck.error || 'يرجى إدخال رقم هاتف عراقي صحيح للتواصل والتحقق من الملكية.');
               return;
             }
+            if (!regCoords || !isValidIraqCoords(regCoords.lat, regCoords.lng)) {
+              setRegErr('الموقع إلزامي: يرجى وضع الدبوس داخل العراق أو استخدام موقعك الحالي أو لصق الإحداثيات.');
+              return;
+            }
             applyCafe({
               name: regName.trim(),
               governorate: regGov,
@@ -836,14 +956,15 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               ownerMemberId: currentMember.id,
               ownerPhone: phoneCheck.normalized,
               instagram: regInstagram.trim() || undefined,
-              lat: regCoords.lat,
-              lng: regCoords.lng,
+              lat: Number(regCoords.lat),
+              lng: Number(regCoords.lng),
             });
             setRegName('');
             setRegNeighborhood('');
             setRegSpecialty('');
             setRegAbout('');
             setRegInstagram('');
+            setRegCoords(null);
             setRegErr('');
             setShowRegisterForm(false);
           }}
@@ -876,11 +997,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               <select
                 id="reg-cafe-gov"
                 value={regGov}
-                onChange={(e) => {
-                  const nextGov = e.target.value as IraqiGovernorate;
-                  setRegGov(nextGov);
-                  setRegCoords(GOVERNORATE_CENTERS[nextGov]);
-                }}
+                onChange={(e) => setRegGov(e.target.value as IraqiGovernorate)}
                 className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
               >
                 {IRAQI_GOVERNORATES.map((g) => (
@@ -971,12 +1088,13 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </label>
           </div>
 
-          {/* Interactive Google Map Location Pin Picker */}
+          {/* Interactive Leaflet Location Pin Picker */}
           <MapLocationPicker
+            entityType="cafe"
             governorate={regGov}
             value={regCoords}
             onChange={setRegCoords}
-            label="حدد موقع الكافيه على خريطة Google (اضغط لوضع الدبوس)"
+            label="حدد موقع الكافيه على الخريطة (اسحب الدبوس أو اضغط على المكان)"
           />
 
           {regErr && (
@@ -994,22 +1112,181 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         </form>
       )}
 
-      {/* GOOGLE MAP SHOWING ONLY REGISTERED APP CAFES */}
-      <RegisteredPlacesMap
-        entityType="cafe"
-        title="خريطة الكافيهات المسجلة في التطبيق فقط"
-        subtitle="اضغط على أي دبوس لعرض عروض الكافيه، عدد الأعضاء الذين جرّبوه، أو الذهاب إليه مباشرة"
-        governorate={selectedGov}
-        places={mapPlaces}
-        onOpenPlace={(id) => setSelectedCafeId(id)}
-      />
+      {/* VIEW TOGGLE (MAP / LIST) + NEAREST TO ME + RADIUS FILTER */}
+      <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Segmented Map / List Toggle */}
+          <div
+            role="tablist"
+            aria-label="طريقة عرض الكافيهات"
+            className="inline-flex items-center p-1 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'map'}
+              onClick={() => setViewMode('map')}
+              className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'map'
+                  ? 'bg-[#8E1B1B] text-white'
+                  : 'text-[#2A1A14] hover:text-[#8E1B1B]'
+              }`}
+            >
+              <MapIcon className="w-4 h-4" />
+              <span>خريطة</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'list'
+                  ? 'bg-[#8E1B1B] text-white'
+                  : 'text-[#2A1A14] hover:text-[#8E1B1B]'
+              }`}
+            >
+              <List className="w-4 h-4" />
+              <span>قائمة ({proximityData.items.length})</span>
+            </button>
+          </div>
 
-      {/* 19-Governorate Filter Tile Map */}
+          {/* Nearest To Me Button */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="cafes-nearest-btn"
+              onClick={handleLocateNearest}
+              disabled={locatingUser}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 ${
+                userCoords
+                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                  : 'bg-[#F6EDE0] text-[#2A1A14] border-[#C49A3F] hover:bg-[#efe1cc]'
+              }`}
+            >
+              {locatingUser ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LocateFixed className="w-4 h-4" />
+              )}
+              <span>{userCoords ? 'تم تحديد الأقرب لك' : 'الأقرب لي'}</span>
+            </button>
+            {userCoords && (
+              <button
+                type="button"
+                aria-label="إلغاء تحديد الموقع"
+                onClick={() => {
+                  setUserCoords(null);
+                  setRadiusKm('all');
+                }}
+                className="min-w-[40px] min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white text-[#7A675C] hover:text-[#8E1B1B] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Radius filter pills (shown when user activated "الأقرب لي") */}
+        {userCoords && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E6D8C6]/70">
+            <span className="text-[11px] font-semibold text-[#7A675C] me-1">نطاق المسافة:</span>
+            {PROXIMITY_RADIUS_OPTIONS.map((opt) => (
+              <button
+                key={String(opt.value)}
+                type="button"
+                onClick={() => setRadiusKm(opt.value)}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border transition-colors ${
+                  radiusKm === opt.value
+                    ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                    : 'bg-[#FFFDF9] text-[#2A1A14] border-[#E6D8C6] hover:border-[#C49A3F]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {geoError && (
+          <p
+            role="alert"
+            className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 border border-[#8E1B1B]/20 rounded-xl px-3 py-2"
+          >
+            {geoError}
+          </p>
+        )}
+      </section>
+
+      {/* Nearest Available Fallback Banner when radius yields zero matches */}
+      {proximityData.items.length === 0 && proximityData.nearestFallback && (
+        <div
+          data-testid="cafes-nearest-fallback"
+          className="bg-[#FDF6E7] border border-[#C49A3F] rounded-2xl p-4 space-y-2.5"
+        >
+          <div className="text-xs font-bold text-[#8E1B1B]">
+            لا توجد كافيهات ضمن نطاق {radiusKm} كم — أقرب كافيه متاح:
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-heading text-sm font-bold text-[#2A1A14]">
+                {proximityData.nearestFallback.item.cafe.name}
+              </div>
+              <div className="text-xs text-[#7A675C]">
+                {proximityData.nearestFallback.item.cafe.governorate} ·{' '}
+                {proximityData.nearestFallback.item.cafe.neighborhood} ·{' '}
+                <strong className="text-[#8E1B1B]">
+                  يبعد {proximityData.nearestFallback.distanceLabel}
+                </strong>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCafeId(proximityData.nearestFallback!.item.cafe.id)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
+              >
+                فتح الصفحة
+              </button>
+              {proximityData.nearestFallback.hasValidLocation && (
+                <a
+                  href={buildGoogleDirectionsUrl({
+                    lat: proximityData.nearestFallback.item.cafe.lat as number,
+                    lng: proximityData.nearestFallback.item.cafe.lng as number,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                  <span>الاتجاهات</span>
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INTERACTIVE OPENSTREETMAP (MAP VIEW) */}
+      {viewMode === 'map' && (
+        <RegisteredPlacesMap
+          entityType="cafe"
+          title="خريطة الكافيهات المعتمدة في العراق"
+          subtitle="اضغط على أي دبوس لعرض التقييم، المسافة، فتح الصفحة، أو الاتجاهات"
+          governorate={selectedGov}
+          places={mapPlaces}
+          userCoords={userCoords}
+          onOpenPlace={(id) => setSelectedCafeId(id)}
+          testId="osm-cafes-map"
+        />
+      )}
+
+      {/* 19-Governorate Filter Tile Map (applies to both Map and List views) */}
       <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-heading text-base font-bold text-[#2A1A14]">تصفية حسب المحافظة (19 محافظة)</h2>
-            <p className="text-xs text-[#7A675C]">اضغط على أي محافظة لعرض الكافيهات المسجلة والمعتمدة فيها فقط</p>
+            <p className="text-xs text-[#7A675C]">اضغط على أي محافظة لتصفية الخريطة والقائمة معاً</p>
           </div>
           {selectedGov !== 'الكل' && (
             <button
@@ -1053,81 +1330,132 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         </div>
       </section>
 
-      {/* Registered Cafes Ranked List */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-heading text-base font-bold text-[#2A1A14] flex items-center gap-1.5">
-            <Award className="w-5 h-5 text-[#C49A3F]" />
-            {selectedGov === 'الكل'
-              ? `الكافيهات المسجلة والمعتمدة (${rankedCafes.length})`
-              : `كافيهات ${selectedGov} المسجلة (${rankedCafes.length})`}
-          </h3>
-          <span className="text-xs text-[#7A675C]">ترتيب موزون عادل</span>
-        </div>
-
-        {rankedCafes.length === 0 ? (
-          <EmptyState
-            title={`لا توجد كافيهات مسجلة في ${selectedGov} بعد`}
-            description="هل لديك كافيه مختص في هذه المحافظة؟ سجّله الآن ليظهر لأعضاء المجتمع."
-            actionLabel="سجّل كافيهك الآن"
-            onAction={() => {
-              if (!currentMember) {
-                setAuthModalOpen(true);
-                return;
-              }
-              if (selectedGov !== 'الكل') {
-                setRegGov(selectedGov);
-                setRegCoords(GOVERNORATE_CENTERS[selectedGov]);
-              }
-              setShowRegisterForm(true);
-            }}
-          />
-        ) : (
-          <div className="space-y-3">
-            {rankedCafes.map(({ cafe, stats, tried }, idx) => {
-              const offersCount = (cafe.offers || []).length;
-              return (
-                <button
-                  key={cafe.id}
-                  type="button"
-                  onClick={() => setSelectedCafeId(cafe.id)}
-                  className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 hover:border-[#C49A3F] transition-colors flex items-center gap-3.5"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#8E1B1B] text-[#E8CFA0] font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
-                    #{idx + 1}
-                  </div>
-                  <AppImage src={cafe.photo} alt={cafe.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
-                  <div className="flex-1 min-w-0 space-y-0.5">
-                    <h4 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{cafe.name}</h4>
-                    <p className="text-xs text-[#7A675C]">
-                      {cafe.governorate} · {cafe.neighborhood}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A675C] tabular-nums">
-                        <Users className="w-3 h-3 text-[#8E1B1B]" />
-                        {tried.uniqueMembersCount} عضو جرّبه
-                      </span>
-                      {offersCount > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
-                          <Gift className="w-3 h-3" />
-                          {offersCount} {offersCount === 1 ? 'عرض' : 'عروض'} للأعضاء
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-end shrink-0">
-                    <div className="text-sm font-bold text-[#8E1B1B] flex items-center justify-end gap-0.5 tabular-nums">
-                      <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
-                      {stats.weightedScore || 'جديد'}
-                    </div>
-                    <span className="text-[10px] text-[#7A675C] tabular-nums">{stats.count} تقييم</span>
-                  </div>
-                </button>
-              );
-            })}
+      {/* Registered Cafes List (shown in List View) */}
+      {viewMode === 'list' && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-heading text-base font-bold text-[#2A1A14] flex items-center gap-1.5">
+              <Award className="w-5 h-5 text-[#C49A3F]" />
+              {selectedGov === 'الكل'
+                ? `الكافيهات المسجلة والمعتمدة (${proximityData.items.length})`
+                : `كافيهات ${selectedGov} المسجلة (${proximityData.items.length})`}
+            </h3>
+            <span className="text-xs text-[#7A675C]">
+              {userCoords ? 'مرتّبة من الأقرب لك' : 'ترتيب موزون عادل'}
+            </span>
           </div>
-        )}
-      </section>
+
+          {proximityData.items.length === 0 ? (
+            <EmptyState
+              title={
+                proximityData.radiusApplied
+                  ? `لا توجد كافيهات ضمن نطاق ${radiusKm} كم`
+                  : `لا توجد كافيهات مسجلة في ${selectedGov} بعد`
+              }
+              description={
+                proximityData.radiusApplied
+                  ? 'يمكنك توسيع النطاق إلى 25 كم أو كل العراق.'
+                  : 'هل لديك كافيه مختص في هذه المحافظة؟ سجّله الآن ليظهر لأعضاء المجتمع.'
+              }
+              actionLabel={proximityData.radiusApplied ? 'عرض كل العراق' : 'سجّل كافيهك الآن'}
+              onAction={() => {
+                if (proximityData.radiusApplied) {
+                  setRadiusKm('all');
+                  return;
+                }
+                if (!currentMember) {
+                  setAuthModalOpen(true);
+                  return;
+                }
+                if (selectedGov !== 'الكل') {
+                  setRegGov(selectedGov);
+                }
+                setShowRegisterForm(true);
+              }}
+            />
+          ) : (
+            <div className="space-y-3">
+              {proximityData.items.map(({ item: { cafe, stats, tried }, hasValidLocation, distanceLabel }, idx) => {
+                const offersCount = (cafe.offers || []).length;
+                return (
+                  <div
+                    key={cafe.id}
+                    className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 hover:border-[#C49A3F] transition-colors space-y-2.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCafeId(cafe.id)}
+                      className="w-full text-start flex items-center gap-3.5"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[#8E1B1B] text-[#E8CFA0] font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
+                        #{idx + 1}
+                      </div>
+                      <AppImage src={cafe.photo} alt={cafe.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+                      <div className="flex-1 min-w-0 space-y-0.5">
+                        <h4 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{cafe.name}</h4>
+                        <p className="text-xs text-[#7A675C]">
+                          {cafe.governorate} · {cafe.neighborhood}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {distanceLabel && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold tabular-nums">
+                              <MapPin className="w-3 h-3" />
+                              يبعد {distanceLabel}
+                            </span>
+                          )}
+                          {!hasValidLocation && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F6EDE0] text-[#7A675C] text-[10px] font-semibold">
+                              الموقع غير محدد
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A675C] tabular-nums">
+                            <Users className="w-3 h-3 text-[#8E1B1B]" />
+                            {tried.uniqueMembersCount} عضو جرّبه
+                          </span>
+                          {offersCount > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
+                              <Gift className="w-3 h-3" />
+                              {offersCount} {offersCount === 1 ? 'عرض' : 'عروض'} للأعضاء
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-end shrink-0">
+                        <div className="text-sm font-bold text-[#8E1B1B] flex items-center justify-end gap-0.5 tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
+                          {stats.weightedScore || 'جديد'}
+                        </div>
+                        <span className="text-[10px] text-[#7A675C] tabular-nums">{stats.count} تقييم</span>
+                      </div>
+                    </button>
+
+                    {hasValidLocation && (
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E6D8C6]/60">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCafeId(cafe.id)}
+                          className="min-h-[36px] px-3 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414]"
+                        >
+                          فتح الصفحة
+                        </button>
+                        <a
+                          href={buildGoogleDirectionsUrl({ lat: cafe.lat as number, lng: cafe.lng as number })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[36px] px-3 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1 hover:bg-[#efe1cc]"
+                        >
+                          <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                          <span>الاتجاهات</span>
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

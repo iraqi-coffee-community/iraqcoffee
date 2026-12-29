@@ -99,8 +99,12 @@ import {
   fetchPublicDirectoryData,
   markBestAnswerInCloud,
   markNotificationsReadInCloud,
+  proposeCafeLocationInCloud,
+  proposeSupplierLocationInCloud,
   removeAdminStaffInCloud,
   resolveAdminProfile,
+  resolveCafeLocationProposalInCloud,
+  resolveSupplierLocationProposalInCloud,
   saveAppConfigInCloud,
   sendPhoneOtpFirebase,
   setContestVoteInCloud,
@@ -133,6 +137,7 @@ import {
   isContestClosed,
 } from '../lib/coffeeLogic';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
+import { isValidIraqCoords } from '../config/mapConfig';
 import { pathToRoute, routeToPath } from '../lib/urlRouting';
 
 export interface ToastState {
@@ -250,6 +255,7 @@ interface AppContextValue {
 
   // Cafes, Journal, Passport, Personal Beans
   applyCafe: (input: Omit<Cafe, 'id' | 'ratings' | 'status' | 'offers' | 'createdAt'>) => Promise<boolean>;
+  proposeCafeLocation: (cafeId: string, lat: number, lng: number) => Promise<boolean>;
   addCafeOffer: (cafeId: string, offer: Omit<CafeOffer, 'id' | 'createdAt'>) => Promise<boolean>;
   deleteCafeOffer: (cafeId: string, offerId: string) => Promise<boolean>;
   addCafeRating: (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>) => Promise<boolean>;
@@ -267,6 +273,7 @@ interface AppContextValue {
 
   // Suppliers, Consultations, Events, Contests
   applySupplier: (input: Omit<Supplier, 'id' | 'status' | 'createdAt' | 'posts'>) => Promise<boolean>;
+  proposeSupplierLocation: (supplierId: string, lat: number, lng: number) => Promise<boolean>;
   addSupplierPost: (supplierId: string, post: Omit<SupplierPost, 'id' | 'createdAt'>) => Promise<boolean>;
   deleteSupplierPost: (supplierId: string, postId: string) => Promise<boolean>;
   submitConsultation: (input: Omit<ConsultationRequest, 'id' | 'status' | 'createdAt'>) => Promise<boolean>;
@@ -290,9 +297,11 @@ interface AppContextValue {
   adminDeleteCrop: (id: string) => Promise<boolean>;
   adminSetCafeStatus: (id: string, status: NonNullable<Cafe['status']>) => Promise<boolean>;
   adminUpdateCafe: (id: string, patch: Partial<Cafe>) => Promise<boolean>;
+  adminResolveCafeLocationProposal: (id: string, approve: boolean) => Promise<boolean>;
   adminDeleteCafe: (id: string) => Promise<boolean>;
   adminSetSupplierStatus: (id: string, status: Supplier['status']) => Promise<boolean>;
   adminUpdateSupplier: (id: string, patch: Partial<Supplier>) => Promise<boolean>;
+  adminResolveSupplierLocationProposal: (id: string, approve: boolean) => Promise<boolean>;
   adminDeleteSupplier: (id: string) => Promise<boolean>;
   adminUpdateSupplierSubscription: (
     id: string,
@@ -1224,6 +1233,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const proposeCafeLocation = async (cafeId: string, lat: number, lng: number): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const cleanLat = Number(lat);
+    const cleanLng = Number(lng);
+    if (!isValidIraqCoords(cleanLat, cleanLng)) {
+      showToast('الإحداثيات يجب أن تكون داخل حدود العراق.', 'error');
+      return false;
+    }
+    const target = cafes.find((c) => c.id === cafeId);
+    if (!target) return false;
+    if (target.ownerMemberId !== user.uid && !hasAdminPerm('manage_cafes')) {
+      showToast('يمكن لصاحب الكافيه أو الإدارة فقط تعديل الموقع.', 'error');
+      return false;
+    }
+    try {
+      const proposedAt = todayIso();
+      await proposeCafeLocationInCloud(cafeId, cleanLat, cleanLng, proposedAt);
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId
+            ? { ...c, proposedLat: cleanLat, proposedLng: cleanLng, proposedLocationAt: proposedAt }
+            : c
+        )
+      );
+      showToast('تم إرسال اقتراح تعديل الموقع للمراجعة من الإدارة');
+      return true;
+    } catch (err) {
+      console.error('proposeCafeLocation failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
   const addCafeOffer: AppContextValue['addCafeOffer'] = async (cafeId, offer) => {
     const user = requireSignedIn();
     if (!user) return false;
@@ -1457,6 +1500,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err) {
       console.error('applySupplier failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const proposeSupplierLocation = async (supplierId: string, lat: number, lng: number): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const cleanLat = Number(lat);
+    const cleanLng = Number(lng);
+    if (!isValidIraqCoords(cleanLat, cleanLng)) {
+      showToast('الإحداثيات يجب أن تكون داخل حدود العراق.', 'error');
+      return false;
+    }
+    const target = suppliers.find((s) => s.id === supplierId);
+    if (!target) return false;
+    if (target.ownerMemberId !== user.uid && !hasAdminPerm('manage_suppliers')) {
+      showToast('يمكن لصاحب الحساب أو الإدارة فقط تعديل الموقع.', 'error');
+      return false;
+    }
+    try {
+      const proposedAt = todayIso();
+      await proposeSupplierLocationInCloud(supplierId, cleanLat, cleanLng, proposedAt);
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === supplierId
+            ? { ...s, proposedLat: cleanLat, proposedLng: cleanLng, proposedLocationAt: proposedAt }
+            : s
+        )
+      );
+      showToast('تم إرسال اقتراح تعديل موقع المجهّز للمراجعة من الإدارة');
+      return true;
+    } catch (err) {
+      console.error('proposeSupplierLocation failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -1888,6 +1965,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const adminResolveCafeLocationProposal = async (id: string, approve: boolean): Promise<boolean> => {
+    if (!requirePerm('manage_cafes')) return false;
+    const target = cafes.find((c) => c.id === id);
+    if (!target || !isValidIraqCoords(target.proposedLat, target.proposedLng)) return false;
+    const nextLat = target.proposedLat as number;
+    const nextLng = target.proposedLng as number;
+    try {
+      await resolveCafeLocationProposalInCloud(id, approve, nextLat, nextLng);
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                ...(approve ? { lat: nextLat, lng: nextLng } : {}),
+                proposedLat: undefined,
+                proposedLng: undefined,
+                proposedLocationAt: undefined,
+              }
+            : c
+        )
+      );
+      if (target.ownerMemberId && approve) {
+        await pushNotification({
+          recipientId: target.ownerMemberId,
+          type: 'approval',
+          title: 'تم اعتماد الموقع الجديد لكافيهك',
+          body: `تم تحديث موقع «${target.name}» على الخريطة بنجاح.`,
+          targetScreen: { name: 'cafes', cafeId: target.id },
+        });
+      }
+      showToast(approve ? 'تم اعتماد وتحديث موقع الكافيه على الخريطة' : 'تم رفض اقتراح تعديل الموقع');
+      return true;
+    } catch (err) {
+      console.error('adminResolveCafeLocationProposal failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
   const adminDeleteCafe = async (id: string): Promise<boolean> => {
     if (!requirePerm('manage_cafes')) return false;
     try {
@@ -1940,6 +2056,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err) {
       console.error('adminUpdateSupplier failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminResolveSupplierLocationProposal = async (id: string, approve: boolean): Promise<boolean> => {
+    if (!requirePerm('manage_suppliers')) return false;
+    const target = suppliers.find((s) => s.id === id);
+    if (!target || !isValidIraqCoords(target.proposedLat, target.proposedLng)) return false;
+    const nextLat = target.proposedLat as number;
+    const nextLng = target.proposedLng as number;
+    try {
+      await resolveSupplierLocationProposalInCloud(id, approve, nextLat, nextLng);
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                ...(approve ? { lat: nextLat, lng: nextLng } : {}),
+                proposedLat: undefined,
+                proposedLng: undefined,
+                proposedLocationAt: undefined,
+              }
+            : s
+        )
+      );
+      if (target.ownerMemberId && approve) {
+        await pushNotification({
+          recipientId: target.ownerMemberId,
+          type: 'approval',
+          title: 'تم اعتماد الموقع الجديد لصفحتك كمجهّز',
+          body: `تم تحديث موقع «${target.name}» على الخريطة بنجاح.`,
+          targetScreen: { name: 'suppliers' },
+        });
+      }
+      showToast(approve ? 'تم اعتماد وتحديث موقع المجهّز على الخريطة' : 'تم رفض اقتراح تعديل الموقع');
+      return true;
+    } catch (err) {
+      console.error('adminResolveSupplierLocationProposal failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -2478,6 +2633,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateMarketListing,
     markListingSold,
     applyCafe,
+    proposeCafeLocation,
     addCafeOffer,
     deleteCafeOffer,
     addCafeRating,
@@ -2488,6 +2644,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deletePersonalBean,
     togglePassportStamp,
     applySupplier,
+    proposeSupplierLocation,
     addSupplierPost,
     deleteSupplierPost,
     submitConsultation,
@@ -2507,9 +2664,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminDeleteCrop,
     adminSetCafeStatus,
     adminUpdateCafe,
+    adminResolveCafeLocationProposal,
     adminDeleteCafe,
     adminSetSupplierStatus,
     adminUpdateSupplier,
+    adminResolveSupplierLocationProposal,
     adminDeleteSupplier,
     adminUpdateSupplierSubscription,
     adminSetConsultationStatus,

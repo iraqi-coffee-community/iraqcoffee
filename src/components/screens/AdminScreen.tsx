@@ -33,7 +33,9 @@ import {
   Supplier,
   SupplierSubscriptionStatus,
 } from '../../types';
+import { isValidIraqCoords } from '../../config/mapConfig';
 import { EmptyState } from '../ui/StateViews';
+import { MapLocationPreview } from '../ui/IraqiCafesMap';
 import { AdminContentManager } from '../admin/AdminContentManager';
 import { AdminStaffManager } from '../admin/AdminStaffManager';
 
@@ -187,7 +189,9 @@ export const AdminScreen: React.FC = () => {
     adminSetMarketStatus,
     adminSetRoasteryStatus,
     adminSetCafeStatus,
+    adminResolveCafeLocationProposal,
     adminSetSupplierStatus,
+    adminResolveSupplierLocationProposal,
     adminUpdateSupplierSubscription,
     adminSetConsultationStatus,
     adminApprovePremiumRequest,
@@ -282,14 +286,16 @@ export const AdminScreen: React.FC = () => {
   const pendingCafes = cafes.filter((c) => c.status === 'pending');
   const pendingRoasteries = roasteries.filter((r) => r.status === 'pending');
   const pendingSuppliers = suppliers.filter((s) => s.status === 'pending');
+  const cafeLocationProposals = cafes.filter((c) => isValidIraqCoords(c.proposedLat, c.proposedLng));
+  const supplierLocationProposals = suppliers.filter((s) => isValidIraqCoords(s.proposedLat, s.proposedLng));
   const approvedSuppliers = suppliers.filter((s) => s.status === 'approved');
   const pendingPremium = premiumRequests.filter((p) => p.status === 'pending');
   const pendingConsults = consultations.filter((c) => c.status === 'pending');
   const pendingReports = reports.filter((r) => r.status === 'pending');
 
   const totalPending =
-    (canCafes ? pendingCafes.length : 0) +
-    (canSuppliers ? pendingSuppliers.length : 0) +
+    (canCafes ? pendingCafes.length + cafeLocationProposals.length : 0) +
+    (canSuppliers ? pendingSuppliers.length + supplierLocationProposals.length : 0) +
     (canMarket ? pendingMarket.length : 0) +
     (canRoasteries ? pendingRoasteries.length : 0) +
     (canConsultReports ? pendingPremium.length + pendingConsults.length + pendingReports.length : 0);
@@ -743,13 +749,21 @@ export const AdminScreen: React.FC = () => {
                           {cafe.ownerPhone || owner?.phone || 'غير مرفق'}
                         </span>
                       </span>
-                      {typeof cafe.lat === 'number' && typeof cafe.lng === 'number' && (
+                      {isValidIraqCoords(cafe.lat, cafe.lng) ? (
                         <span className="inline-flex items-center gap-1 text-[#7A675C] font-mono text-[11px]" dir="ltr">
                           <MapPin className="w-3.5 h-3.5 text-[#C49A3F]" />
-                          {cafe.lat.toFixed(4)}, {cafe.lng.toFixed(4)}
+                          {(cafe.lat as number).toFixed(4)}, {(cafe.lng as number).toFixed(4)}
                         </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-[#8E1B1B]">الموقع غير محدد</span>
                       )}
                     </div>
+                    <MapLocationPreview
+                      entityType="cafe"
+                      lat={cafe.lat}
+                      lng={cafe.lng}
+                      label={cafe.name}
+                    />
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -806,13 +820,21 @@ export const AdminScreen: React.FC = () => {
                         {s.ownerPhone || s.contact}
                       </span>
                     </span>
-                    {typeof s.lat === 'number' && typeof s.lng === 'number' && (
+                    {isValidIraqCoords(s.lat, s.lng) ? (
                       <span className="inline-flex items-center gap-1 text-[#7A675C] font-mono text-[11px]" dir="ltr">
                         <MapPin className="w-3.5 h-3.5 text-[#C49A3F]" />
-                        {s.lat.toFixed(4)}, {s.lng.toFixed(4)}
+                        {(s.lat as number).toFixed(4)}, {(s.lng as number).toFixed(4)}
                       </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-[#8E1B1B]">الموقع غير محدد</span>
                     )}
                   </div>
+                  <MapLocationPreview
+                    entityType="supplier"
+                    lat={s.lat}
+                    lng={s.lng}
+                    label={s.name}
+                  />
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -835,6 +857,112 @@ export const AdminScreen: React.FC = () => {
             )}
           </div>
           )}
+
+          {/* Location Edit Proposals (Cafe & Supplier Owners) */}
+          {(canCafes || canSuppliers) &&
+            (cafeLocationProposals.length > 0 || supplierLocationProposals.length > 0) && (
+              <div
+                data-testid="admin-location-proposals"
+                className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4 space-y-3"
+              >
+                <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#C49A3F]" />
+                  <span>
+                    اقتراحات تعديل المواقع على الخريطة (
+                    {(canCafes ? cafeLocationProposals.length : 0) +
+                      (canSuppliers ? supplierLocationProposals.length : 0)}
+                    )
+                  </span>
+                </h3>
+                <p className="text-xs text-[#7A675C]">
+                  راجع الموقع المقترح (الدبوس الأخضر) مقارنة بالموقع الحالي قبل الاعتماد.
+                </p>
+
+                {canCafes &&
+                  cafeLocationProposals.map((cafe) => (
+                    <div
+                      key={`loc-cafe-${cafe.id}`}
+                      className="p-3.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-sm font-bold text-[#2A1A14]">
+                          كافيه: {cafe.name} ({cafe.governorate})
+                        </div>
+                        <span dir="ltr" className="text-[11px] font-mono text-[#1E6B3A] font-bold">
+                          {(cafe.proposedLat as number).toFixed(5)}, {(cafe.proposedLng as number).toFixed(5)}
+                        </span>
+                      </div>
+                      <MapLocationPreview
+                        entityType="cafe"
+                        lat={cafe.lat}
+                        lng={cafe.lng}
+                        proposedLat={cafe.proposedLat}
+                        proposedLng={cafe.proposedLng}
+                        label={cafe.name}
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => adminResolveCafeLocationProposal(cafe.id, true)}
+                          className="flex-1 min-h-[42px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>اعتماد الموقع الجديد</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adminResolveCafeLocationProposal(cafe.id, false)}
+                          className="min-h-[42px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                        >
+                          رفض
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                {canSuppliers &&
+                  supplierLocationProposals.map((s) => (
+                    <div
+                      key={`loc-sup-${s.id}`}
+                      className="p-3.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-sm font-bold text-[#2A1A14]">
+                          مجهّز: {s.name} ({s.governorate})
+                        </div>
+                        <span dir="ltr" className="text-[11px] font-mono text-[#1E6B3A] font-bold">
+                          {(s.proposedLat as number).toFixed(5)}, {(s.proposedLng as number).toFixed(5)}
+                        </span>
+                      </div>
+                      <MapLocationPreview
+                        entityType="supplier"
+                        lat={s.lat}
+                        lng={s.lng}
+                        proposedLat={s.proposedLat}
+                        proposedLng={s.proposedLng}
+                        label={s.name}
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => adminResolveSupplierLocationProposal(s.id, true)}
+                          className="flex-1 min-h-[42px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>اعتماد الموقع الجديد</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adminResolveSupplierLocationProposal(s.id, false)}
+                          className="min-h-[42px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                        >
+                          رفض
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
 
           {/* Manage Approved Suppliers Subscriptions */}
           {canSuppliers && (

@@ -9,6 +9,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -23,6 +24,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { isValidIraqCoords } from '../config/mapConfig';
 import {
   ALL_ADMIN_PERMISSIONS,
   canAccessAdminPanel,
@@ -351,8 +353,11 @@ const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => ({
   status: (d.status || 'approved') as NonNullable<Cafe['status']>,
   ownerMemberId: d.ownerUid ? String(d.ownerUid) : undefined,
   instagram: d.instagram ? String(d.instagram) : undefined,
-  lat: typeof d.lat === 'number' ? d.lat : undefined,
-  lng: typeof d.lng === 'number' ? d.lng : undefined,
+  lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
+  lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
+  proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
+  proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
+  proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
   ratings: [],
   offers: [],
   createdAt: toIsoDate(d.createdAt),
@@ -367,8 +372,11 @@ const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => ({
   about: String(d.about || ''),
   contact: String(d.contact || ''),
   ownerMemberId: d.ownerUid ? String(d.ownerUid) : undefined,
-  lat: typeof d.lat === 'number' ? d.lat : undefined,
-  lng: typeof d.lng === 'number' ? d.lng : undefined,
+  lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
+  lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
+  proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
+  proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
+  proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
   monthlyPlanIQD: Number(d.monthlyPlanIQD || 0),
   subscriptionStatus: (d.subscriptionStatus || 'trial') as SupplierSubscriptionStatus,
   trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
@@ -1522,8 +1530,8 @@ export async function createCafeInCloud(uid: string, cafe: Cafe, isAdmin: boolea
         specialty: (cafe.specialty || '').trim().slice(0, 160),
         photo: cafe.photo ? cafe.photo.slice(0, 210000) : '',
         instagram: (cafe.instagram || '').trim().slice(0, 120),
-        lat: typeof cafe.lat === 'number' && cafe.lat >= 28 && cafe.lat <= 38 ? cafe.lat : undefined,
-        lng: typeof cafe.lng === 'number' && cafe.lng >= 38 && cafe.lng <= 49 ? cafe.lng : undefined,
+        lat: isValidIraqCoords(cafe.lat, cafe.lng) ? Number(cafe.lat) : undefined,
+        lng: isValidIraqCoords(cafe.lat, cafe.lng) ? Number(cafe.lng) : undefined,
         status: isAdmin ? cafe.status || 'approved' : 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1620,8 +1628,8 @@ export async function createSupplierInCloud(uid: string, supplier: Supplier, isA
         address: (supplier.address || '').trim().slice(0, 200),
         about: (supplier.about || '').trim().slice(0, 1000),
         contact: (supplier.contact || '').trim().slice(0, 140),
-        lat: typeof supplier.lat === 'number' && supplier.lat >= 28 && supplier.lat <= 38 ? supplier.lat : undefined,
-        lng: typeof supplier.lng === 'number' && supplier.lng >= 38 && supplier.lng <= 49 ? supplier.lng : undefined,
+        lat: isValidIraqCoords(supplier.lat, supplier.lng) ? Number(supplier.lat) : undefined,
+        lng: isValidIraqCoords(supplier.lat, supplier.lng) ? Number(supplier.lng) : undefined,
         monthlyPlanIQD: Math.max(0, Math.min(10000000, Number(supplier.monthlyPlanIQD) || 0)),
         subscriptionStatus: supplier.subscriptionStatus || 'trial',
         trialEndsAt: (supplier.trialEndsAt || '').slice(0, 30),
@@ -1659,8 +1667,10 @@ export async function adminUpdateSupplierInCloud(
     if (patch.address !== undefined) update.address = patch.address.trim().slice(0, 200);
     if (patch.about !== undefined) update.about = patch.about.trim().slice(0, 1000);
     if (patch.contact !== undefined) update.contact = patch.contact.trim().slice(0, 140);
-    if (typeof patch.lat === 'number' && patch.lat >= 28 && patch.lat <= 38) update.lat = patch.lat;
-    if (typeof patch.lng === 'number' && patch.lng >= 38 && patch.lng <= 49) update.lng = patch.lng;
+    if (isValidIraqCoords(patch.lat, patch.lng)) {
+      update.lat = Number(patch.lat);
+      update.lng = Number(patch.lng);
+    }
     if (patch.status !== undefined) update.status = patch.status;
     if (patch.subscriptionStatus !== undefined) update.subscriptionStatus = patch.subscriptionStatus;
     if (patch.monthlyPlanIQD !== undefined) {
@@ -1669,6 +1679,49 @@ export async function adminUpdateSupplierInCloud(
     if (patch.trialEndsAt !== undefined) update.trialEndsAt = patch.trialEndsAt.slice(0, 30);
     if (patch.subscriptionEndsAt !== undefined) update.subscriptionEndsAt = patch.subscriptionEndsAt.slice(0, 30);
     if (patch.subscriptionLabel !== undefined) update.subscriptionLabel = patch.subscriptionLabel.slice(0, 40);
+    await updateDoc(doc(db, 'suppliers', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `suppliers/${safeId}`);
+  }
+}
+
+export async function proposeSupplierLocationInCloud(
+  supplierId: string,
+  lat: number,
+  lng: number,
+  proposedAtIso: string
+): Promise<void> {
+  const safeId = sanitizeId(supplierId);
+  try {
+    await updateDoc(doc(db, 'suppliers', safeId), {
+      proposedLat: Number(lat),
+      proposedLng: Number(lng),
+      proposedLocationAt: proposedAtIso.slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `suppliers/${safeId}`);
+  }
+}
+
+export async function resolveSupplierLocationProposalInCloud(
+  supplierId: string,
+  approve: boolean,
+  proposedLat?: number,
+  proposedLng?: number
+): Promise<void> {
+  const safeId = sanitizeId(supplierId);
+  try {
+    const update: Record<string, unknown> = {
+      proposedLat: deleteField(),
+      proposedLng: deleteField(),
+      proposedLocationAt: deleteField(),
+      updatedAt: serverTimestamp(),
+    };
+    if (approve && isValidIraqCoords(proposedLat, proposedLng)) {
+      update.lat = Number(proposedLat);
+      update.lng = Number(proposedLng);
+    }
     await updateDoc(doc(db, 'suppliers', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `suppliers/${safeId}`);
@@ -2096,8 +2149,53 @@ export async function adminUpdateCafeInCloud(cafeId: string, patch: Partial<Cafe
     if (patch.instagram !== undefined) update.instagram = patch.instagram.trim().slice(0, 120);
     if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
     if (patch.status !== undefined) update.status = patch.status;
-    if (typeof patch.lat === 'number' && patch.lat >= 28 && patch.lat <= 38) update.lat = patch.lat;
-    if (typeof patch.lng === 'number' && patch.lng >= 38 && patch.lng <= 49) update.lng = patch.lng;
+    if (isValidIraqCoords(patch.lat, patch.lng)) {
+      update.lat = Number(patch.lat);
+      update.lng = Number(patch.lng);
+    }
+    await updateDoc(doc(db, 'cafes', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafes/${safeId}`);
+  }
+}
+
+export async function proposeCafeLocationInCloud(
+  cafeId: string,
+  lat: number,
+  lng: number,
+  proposedAtIso: string
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    await updateDoc(doc(db, 'cafes', safeId), {
+      proposedLat: Number(lat),
+      proposedLng: Number(lng),
+      proposedLocationAt: proposedAtIso.slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafes/${safeId}`);
+  }
+}
+
+export async function resolveCafeLocationProposalInCloud(
+  cafeId: string,
+  approve: boolean,
+  proposedLat?: number,
+  proposedLng?: number
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const update: Record<string, unknown> = {
+      proposedLat: deleteField(),
+      proposedLng: deleteField(),
+      proposedLocationAt: deleteField(),
+      updatedAt: serverTimestamp(),
+    };
+    if (approve && isValidIraqCoords(proposedLat, proposedLng)) {
+      update.lat = Number(proposedLat);
+      update.lng = Number(proposedLng);
+    }
     await updateDoc(doc(db, 'cafes', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `cafes/${safeId}`);

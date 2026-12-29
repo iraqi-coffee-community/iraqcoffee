@@ -146,7 +146,6 @@ export interface Translations {
     openPage: string;
     registeredCafesCount: string;
     registeredSuppliersCount: string;
-    missingKey: string;
     nearestCafesHeading: string;
     nearestSuppliersHeading: string;
     distanceAway: string;
@@ -278,7 +277,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       titlePrefix: 'قسم «',
       titleSuffix: '» مخصص لأعضاء المجتمع',
       description:
-        'يمكن للزوار تصفح المحامص العراقية والمحاصيل والوصفات والكافيهات، أما المنشورات والوظائف وملفات الباريستات فتتطلب تسجيل دخول مجاني لحماية خصوصية الأعضاء.',
+        'يمكن للزوار تصفح المحامص والمحاصيل والوصفات والكافيهات والمجهّزين وسوق المستعمل والدروس والفعاليات والمسابقات وقاموس القهوة والأدوات، بينما تبقى ملفات الأعضاء والمنشورات والوظائف والنشر والتقييم مخصصة للأعضاء المسجلين فقط.',
       actionButton: 'تسجيل الدخول / إنشاء عضوية مجانية',
     },
     premium: {
@@ -309,21 +308,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noEntriesYet: 'لا توجد مشاركات بعد.',
     },
     map: {
-      nearestCafe: 'أقرب كافيه مسجّل لي',
-      nearestSupplier: 'أقرب مجهّز مسجّل لي',
-      directionsGoogle: 'الذهاب مباشرة (خرائط Google)',
-      directionsShort: 'توجيه',
+      nearestCafe: 'الأقرب لي',
+      nearestSupplier: 'الأقرب لي',
+      directionsGoogle: 'الاتجاهات',
+      directionsShort: 'الاتجاهات',
       openPage: 'فتح الصفحة',
       registeredCafesCount: 'كافيه مسجّل ومعتمد',
       registeredSuppliersCount: 'مجهّز مسجّل ومعتمد',
-      missingKey: 'مفتاح خرائط Google غير مفعّل في البيئة الحالية.',
       nearestCafesHeading: 'أقرب الكافيهات المسجلة لموقعك:',
       nearestSuppliersHeading: 'أقرب المجهّزين المسجلين لموقعك:',
       distanceAway: 'يبعد',
       myLocation: 'موقعي الحالي',
       selectedCoords: 'الإحداثيات المحددة',
       geoUnsupported: 'المتصفح لا يدعم تحديد الموقع الجغرافي تلقائياً.',
-      geoDenied: 'لم يتم السماح بالوصول لموقعك. يمكنك اختيار المحافظة أو الضغط على أي دبوس.',
+      geoDenied: 'لم يتم السماح بالوصول لموقعك. يمكنك اختيار المحافظة يدوياً.',
     },
     toolsTabs: {
       ratio: 'النسب والتايمر',
@@ -477,14 +475,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noEntriesYet: 'تا ئێستا هیچ بەشدارییەک نییە.',
     },
     map: {
-      nearestCafe: 'نزیکترین کافێی تۆمارکراو',
-      nearestSupplier: 'نزیکترین دابینکەری تۆمارکراو',
-      directionsGoogle: 'ڕێنمایی ڕاستەوخۆ (Google Maps)',
+      nearestCafe: 'نزیکترین لە منەوە',
+      nearestSupplier: 'نزیکترین لە منەوە',
+      directionsGoogle: 'ڕێنمایی',
       directionsShort: 'ڕێنمایی',
       openPage: 'کردنەوەی پەڕە',
       registeredCafesCount: 'کافێی تۆمارکراو و پەسەندکراو',
       registeredSuppliersCount: 'دابینکەری تۆمارکراو و پەسەندکراو',
-      missingKey: 'کلیلی نەخشەی Google لە ئێستادا چالاک نییە.',
       nearestCafesHeading: 'نزیکترین کافێ تۆمارکراوەکان لە تۆوە:',
       nearestSuppliersHeading: 'نزیکترین دابینکەرە تۆمارکراوەکان لە تۆوە:',
       distanceAway: 'دووری',
@@ -614,7 +611,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       titlePrefix: '"',
       titleSuffix: '" is for registered members',
       description:
-        'Visitors can browse Iraqi roasteries, specialty crops, recipes, and cafes. Community posts, jobs, and member profiles require a free account to protect member privacy.',
+        'Visitors can browse roasteries, specialty crops, recipes, cafes, suppliers, used market, lessons, events, contests, glossary, and tools. Member profiles, posts, jobs, posting, and ratings require a free account.',
       actionButton: 'Sign In / Join Free',
     },
     premium: {
@@ -645,21 +642,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noEntriesYet: 'No entries submitted yet.',
     },
     map: {
-      nearestCafe: 'Nearest Registered Cafe',
-      nearestSupplier: 'Nearest Registered Supplier',
-      directionsGoogle: 'Directions (Google Maps)',
+      nearestCafe: 'Nearest to me',
+      nearestSupplier: 'Nearest to me',
+      directionsGoogle: 'Directions',
       directionsShort: 'Directions',
       openPage: 'Open Page',
       registeredCafesCount: 'verified registered cafes',
       registeredSuppliersCount: 'verified registered suppliers',
-      missingKey: 'Google Maps API key is not configured in this environment.',
       nearestCafesHeading: 'Nearest registered cafes to you:',
       nearestSuppliersHeading: 'Nearest registered suppliers to you:',
       distanceAway: 'Distance',
       myLocation: 'My Location',
       selectedCoords: 'Selected Coordinates',
       geoUnsupported: 'Your browser does not support geolocation.',
-      geoDenied: 'Location access denied. Select a governorate or tap any map pin.',
+      geoDenied: 'Location access denied. Select a governorate manually.',
     },
     toolsTabs: {
       ratio: 'Brew & Timer',

@@ -237,6 +237,9 @@ export interface Cafe {
   instagram?: string;
   lat?: number;
   lng?: number;
+  proposedLat?: number;
+  proposedLng?: number;
+  proposedLocationAt?: string;
   offers?: CafeOffer[];
   createdAt?: string;
 }
@@ -268,6 +271,9 @@ export interface Supplier {
   ownerPhone?: string; // PRIVATE: visible only to owner & admins for verification
   lat?: number;
   lng?: number;
+  proposedLat?: number;
+  proposedLng?: number;
+  proposedLocationAt?: string;
   monthlyPlanIQD: number;
   subscriptionStatus?: SupplierSubscriptionStatus;
   trialEndsAt?: string; // ISO YYYY-MM-DD (3 months free after approval)

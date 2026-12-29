@@ -4,7 +4,12 @@ import {
   CalendarClock,
   ChevronLeft,
   Gift,
+  List,
+  Loader2,
+  LocateFixed,
+  Map as MapIcon,
   MapPin,
+  Navigation,
   Package,
   Phone,
   Plus,
@@ -12,13 +17,20 @@ import {
   Trash2,
   Truck,
   Wrench,
+  X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import {
+  buildGoogleDirectionsUrl,
+  filterAndSortByProximity,
+  GeoCoords,
+  isValidIraqCoords,
+  PROXIMITY_RADIUS_OPTIONS,
+} from '../../config/mapConfig';
 import { IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
 import { formatIQD, getSupplierSubscriptionInfo, validateIraqiPhone } from '../../lib/coffeeLogic';
 import { IraqiGovernorate, SupplierCategory, SupplierPostType } from '../../types';
 import {
-  GOVERNORATE_CENTERS,
   MapLocationPicker,
   RegisteredMapPlace,
   RegisteredPlacesMap,
@@ -33,6 +45,7 @@ export const SuppliersScreen: React.FC = () => {
     currentMember,
     roleMode,
     applySupplier,
+    proposeSupplierLocation,
     addSupplierPost,
     deleteSupplierPost,
     setAuthModalOpen,
@@ -41,6 +54,11 @@ export const SuppliersScreen: React.FC = () => {
   const [catFilter, setCatFilter] = useState<string>('الكل');
   const [govFilter, setGovFilter] = useState<IraqiGovernorate | 'الكل'>('الكل');
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
+  const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
+  const [locatingUser, setLocatingUser] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [radiusKm, setRadiusKm] = useState<number | 'all'>('all');
 
   // Registration form
   const [showForm, setShowForm] = useState(false);
@@ -50,9 +68,7 @@ export const SuppliersScreen: React.FC = () => {
   const [address, setAddress] = useState('');
   const [about, setAbout] = useState('');
   const [contact, setContact] = useState(currentMember?.phone || '');
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>(
-    GOVERNORATE_CENTERS[currentMember?.governorate || 'بغداد']
-  );
+  const [coords, setCoords] = useState<GeoCoords | null>(null);
   const [err, setErr] = useState('');
 
   // Owner post (Offer / New Arrival / Service) form
@@ -61,6 +77,39 @@ export const SuppliersScreen: React.FC = () => {
   const [postTitle, setPostTitle] = useState('');
   const [postPrice, setPostPrice] = useState('');
   const [postDetails, setPostDetails] = useState('');
+
+  // Owner Location Proposal form
+  const [showLocationProposal, setShowLocationProposal] = useState(false);
+  const [proposedCoords, setProposedCoords] = useState<GeoCoords | null>(null);
+  const [submittingProposal, setSubmittingProposal] = useState(false);
+
+  // Request user geolocation ONLY on button click (never saved to Firestore)
+  const handleLocateNearest = () => {
+    if (!navigator.geolocation) {
+      setGeoError('متصفحك لا يدعم تحديد الموقع. يمكنك اختيار المحافظة يدوياً من الفلتر أدناه.');
+      return;
+    }
+    setLocatingUser(true);
+    setGeoError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingUser(false);
+        setUserCoords({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        });
+      },
+      (geoErr) => {
+        setLocatingUser(false);
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+          setGeoError('تم رفض إذن تحديد الموقع. يمكنك اختيار المحافظة يدوياً من القائمة أدناه.');
+        } else {
+          setGeoError('تعذّر تحديد موقعك الحالي. يمكنك اختيار المحافظة يدوياً من القائمة أدناه.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   const approvedSuppliers = useMemo(
     () =>
@@ -73,6 +122,11 @@ export const SuppliersScreen: React.FC = () => {
     [suppliers, catFilter, govFilter]
   );
 
+  const proximityData = useMemo(
+    () => filterAndSortByProximity(approvedSuppliers, userCoords, radiusKm),
+    [approvedSuppliers, userCoords, radiusKm]
+  );
+
   const myPendingSuppliers = useMemo(
     () =>
       currentMember
@@ -83,7 +137,7 @@ export const SuppliersScreen: React.FC = () => {
 
   const mapPlaces: RegisteredMapPlace[] = useMemo(
     () =>
-      approvedSuppliers.map((s) => {
+      proximityData.items.map(({ item: s, distanceLabel }) => {
         const postsCount = (s.posts || []).length;
         return {
           id: s.id,
@@ -92,11 +146,13 @@ export const SuppliersScreen: React.FC = () => {
           governorate: s.governorate,
           lat: s.lat,
           lng: s.lng,
+          categoryLabel: s.category,
+          distanceLabel: distanceLabel || undefined,
           badgeText: postsCount > 0 ? `${postsCount} عروض ومنتجات` : undefined,
           secondaryMeta: `هاتف: ${s.contact}`,
         };
       }),
-    [approvedSuppliers]
+    [proximityData.items]
   );
 
   const selectedSupplier = useMemo(
@@ -124,6 +180,7 @@ export const SuppliersScreen: React.FC = () => {
       governorate: selectedSupplier.governorate,
       lat: selectedSupplier.lat,
       lng: selectedSupplier.lng,
+      categoryLabel: selectedSupplier.category,
       badgeText: selectedSupplier.category,
     };
 
@@ -219,14 +276,89 @@ export const SuppliersScreen: React.FC = () => {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowPostForm((v) => !v)}
-              className="w-full min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] flex items-center justify-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{showPostForm ? 'إغلاق نموذج النشر' : 'نشر عرض خاص / وصل حديثاً / خدمة'}</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPostForm((v) => !v);
+                  setShowLocationProposal(false);
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{showPostForm ? 'إغلاق نموذج النشر' : 'نشر عرض خاص / وصل حديثاً / خدمة'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOpen = !showLocationProposal;
+                  setShowLocationProposal(nextOpen);
+                  setShowPostForm(false);
+                  if (nextOpen) {
+                    setProposedCoords(
+                      isValidIraqCoords(selectedSupplier.proposedLat, selectedSupplier.proposedLng)
+                        ? {
+                            lat: selectedSupplier.proposedLat as number,
+                            lng: selectedSupplier.proposedLng as number,
+                          }
+                        : isValidIraqCoords(selectedSupplier.lat, selectedSupplier.lng)
+                        ? { lat: selectedSupplier.lat as number, lng: selectedSupplier.lng as number }
+                        : null
+                    );
+                  }
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-[#FFFDF9] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#F6EDE0] flex items-center justify-center gap-1.5"
+              >
+                <MapPin className="w-4 h-4 text-[#8E1B1B]" />
+                <span>اقتراح تعديل الموقع</span>
+              </button>
+            </div>
+
+            {isValidIraqCoords(selectedSupplier.proposedLat, selectedSupplier.proposedLng) && (
+              <div className="p-2.5 rounded-xl bg-[#FFF5DC] border border-[#C49A3F]/60 text-xs text-[#6F4F0F] flex items-center justify-between gap-2">
+                <span>يوجد اقتراح تعديل موقع بانتظار موافقة الإدارة.</span>
+                <span dir="ltr" className="font-mono font-bold tabular-nums">
+                  {(selectedSupplier.proposedLat as number).toFixed(4)},{' '}
+                  {(selectedSupplier.proposedLng as number).toFixed(4)}
+                </span>
+              </div>
+            )}
+
+            {showLocationProposal && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!proposedCoords || !isValidIraqCoords(proposedCoords.lat, proposedCoords.lng)) return;
+                  setSubmittingProposal(true);
+                  const ok = await proposeSupplierLocation(
+                    selectedSupplier.id,
+                    proposedCoords.lat,
+                    proposedCoords.lng
+                  );
+                  setSubmittingProposal(false);
+                  if (ok) setShowLocationProposal(false);
+                }}
+                className="bg-white border border-[#E6D8C6] rounded-xl p-3.5 space-y-3"
+              >
+                <div className="text-xs font-bold text-[#8E1B1B]">
+                  اقتراح موقع جديد للمجهّز (يُعتمد بعد مراجعة الإدارة)
+                </div>
+                <MapLocationPicker
+                  entityType="supplier"
+                  governorate={selectedSupplier.governorate}
+                  value={proposedCoords}
+                  onChange={setProposedCoords}
+                  label="حدد الموقع المقترح الجديد"
+                />
+                <button
+                  type="submit"
+                  disabled={!proposedCoords || submittingProposal}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {submittingProposal ? 'جارٍ الإرسال...' : 'إرسال اقتراح تعديل الموقع للإدارة'}
+                </button>
+              </form>
+            )}
 
             {showPostForm && (
               <form
@@ -359,15 +491,15 @@ export const SuppliersScreen: React.FC = () => {
           )}
         </section>
 
-        {/* SUPPLIER LOCATION ON GOOGLE MAPS */}
+        {/* SUPPLIER LOCATION ON OPENSTREETMAP */}
         <RegisteredPlacesMap
           entityType="supplier"
           title={`موقع ${selectedSupplier.name}`}
-          subtitle="موقع المجهّز المعتمد — اضغط للتوجيه المباشر عبر خرائط Google"
+          subtitle="موقع المجهّز المعتمد — اضغط زر «الاتجاهات» للتوجيه المباشر"
           governorate={selectedSupplier.governorate}
           places={[focusedPlace]}
           focusedPlaceId={selectedSupplier.id}
-          testId="google-suppliers-map"
+          testId="osm-suppliers-map"
         />
       </div>
     );
@@ -436,6 +568,10 @@ export const SuppliersScreen: React.FC = () => {
               setErr(phoneCheck.error || 'رقم الهاتف غير صالح.');
               return;
             }
+            if (!coords || !isValidIraqCoords(coords.lat, coords.lng)) {
+              setErr('الموقع إلزامي: يرجى وضع الدبوس داخل العراق أو استخدام موقعك الحالي أو لصق الإحداثيات.');
+              return;
+            }
             applySupplier({
               name: name.trim(),
               category,
@@ -445,14 +581,15 @@ export const SuppliersScreen: React.FC = () => {
               contact: phoneCheck.normalized,
               ownerMemberId: currentMember.id,
               ownerPhone: phoneCheck.normalized,
-              lat: coords.lat,
-              lng: coords.lng,
+              lat: Number(coords.lat),
+              lng: Number(coords.lng),
               monthlyPlanIQD: 0,
               subscriptionStatus: 'trial',
             });
             setName('');
             setAddress('');
             setAbout('');
+            setCoords(null);
             setErr('');
             setShowForm(false);
           }}
@@ -489,11 +626,7 @@ export const SuppliersScreen: React.FC = () => {
             <select
               aria-label="المحافظة"
               value={governorate}
-              onChange={(e) => {
-                const nextGov = e.target.value as IraqiGovernorate;
-                setGovernorate(nextGov);
-                setCoords(GOVERNORATE_CENTERS[nextGov]);
-              }}
+              onChange={(e) => setGovernorate(e.target.value as IraqiGovernorate)}
               className="min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
             >
               {IRAQI_GOVERNORATES.map((g) => (
@@ -528,10 +661,11 @@ export const SuppliersScreen: React.FC = () => {
           />
 
           <MapLocationPicker
+            entityType="supplier"
             governorate={governorate}
             value={coords}
             onChange={setCoords}
-            label="حدد موقع المعرض أو المكتب على خريطة Google"
+            label="حدد موقع المعرض أو المكتب على الخريطة (اسحب الدبوس أو اضغط على المكان)"
           />
 
           {err && (
@@ -548,18 +682,110 @@ export const SuppliersScreen: React.FC = () => {
         </form>
       )}
 
-      {/* REGISTERED SUPPLIERS MAP */}
-      <RegisteredPlacesMap
-        entityType="supplier"
-        title="خريطة المجهّزين المعتمدين في التطبيق"
-        subtitle="اضغط على أي مجهّز لعرض عروضه وأحدث منتجاته أو الذهاب إلى موقعه"
-        governorate={govFilter}
-        places={mapPlaces}
-        onOpenPlace={(id) => setSelectedSupplierId(id)}
-        testId="google-suppliers-map"
-      />
+      {/* VIEW TOGGLE (MAP / LIST) + NEAREST TO ME + RADIUS FILTER */}
+      <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="طريقة عرض المجهّزين"
+            className="inline-flex items-center p-1 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'map'}
+              onClick={() => setViewMode('map')}
+              className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'map'
+                  ? 'bg-[#8E1B1B] text-white'
+                  : 'text-[#2A1A14] hover:text-[#8E1B1B]'
+              }`}
+            >
+              <MapIcon className="w-4 h-4" />
+              <span>خريطة</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'list'
+                  ? 'bg-[#8E1B1B] text-white'
+                  : 'text-[#2A1A14] hover:text-[#8E1B1B]'
+              }`}
+            >
+              <List className="w-4 h-4" />
+              <span>قائمة ({proximityData.items.length})</span>
+            </button>
+          </div>
 
-      {/* Category & Governorate Filters */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="suppliers-nearest-btn"
+              onClick={handleLocateNearest}
+              disabled={locatingUser}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 ${
+                userCoords
+                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                  : 'bg-[#F6EDE0] text-[#2A1A14] border-[#C49A3F] hover:bg-[#efe1cc]'
+              }`}
+            >
+              {locatingUser ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LocateFixed className="w-4 h-4" />
+              )}
+              <span>{userCoords ? 'تم تحديد الأقرب لك' : 'الأقرب لي'}</span>
+            </button>
+            {userCoords && (
+              <button
+                type="button"
+                aria-label="إلغاء تحديد الموقع"
+                onClick={() => {
+                  setUserCoords(null);
+                  setRadiusKm('all');
+                }}
+                className="min-w-[40px] min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white text-[#7A675C] hover:text-[#8E1B1B] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {userCoords && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E6D8C6]/70">
+            <span className="text-[11px] font-semibold text-[#7A675C] me-1">نطاق المسافة:</span>
+            {PROXIMITY_RADIUS_OPTIONS.map((opt) => (
+              <button
+                key={String(opt.value)}
+                type="button"
+                onClick={() => setRadiusKm(opt.value)}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border transition-colors ${
+                  radiusKm === opt.value
+                    ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                    : 'bg-[#FFFDF9] text-[#2A1A14] border-[#E6D8C6] hover:border-[#C49A3F]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {geoError && (
+          <p
+            role="alert"
+            className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 border border-[#8E1B1B]/20 rounded-xl px-3 py-2"
+          >
+            {geoError}
+          </p>
+        )}
+      </section>
+
+      {/* Category & Governorate Filters (apply to both Map and List) */}
       <div className="space-y-2">
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           {['الكل', ...SUPPLIER_CATEGORIES].map((cat) => (
@@ -592,67 +818,166 @@ export const SuppliersScreen: React.FC = () => {
         </select>
       </div>
 
-      {/* Approved Suppliers List */}
-      {approvedSuppliers.length === 0 ? (
-        <EmptyState title="لا يوجد مجهّزون مطابقون حالياً" />
-      ) : (
-        <div className="space-y-3">
-          {approvedSuppliers.map((s) => {
-            const posts = s.posts || [];
-            const latestPost = posts[0];
-            return (
+      {/* Nearest Available Fallback when radius yields zero matches */}
+      {proximityData.items.length === 0 && proximityData.nearestFallback && (
+        <div
+          data-testid="suppliers-nearest-fallback"
+          className="bg-[#FDF6E7] border border-[#C49A3F] rounded-2xl p-4 space-y-2.5"
+        >
+          <div className="text-xs font-bold text-[#8E1B1B]">
+            لا يوجد مجهّزون ضمن نطاق {radiusKm} كم — أقرب مجهّز متاح:
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-heading text-sm font-bold text-[#2A1A14]">
+                {proximityData.nearestFallback.item.name}
+              </div>
+              <div className="text-xs text-[#7A675C]">
+                {proximityData.nearestFallback.item.category} ·{' '}
+                {proximityData.nearestFallback.item.governorate} ·{' '}
+                <strong className="text-[#8E1B1B]">
+                  يبعد {proximityData.nearestFallback.distanceLabel}
+                </strong>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
               <button
-                key={s.id}
                 type="button"
-                onClick={() => setSelectedSupplierId(s.id)}
-                className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5 hover:border-[#C49A3F] transition-colors"
+                onClick={() => setSelectedSupplierId(proximityData.nearestFallback!.item.id)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-bold text-[#8E1B1B]">{s.category}</span>
-                      {posts.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
-                          {posts.length} عروض ومنتجات
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="font-heading text-base font-bold text-[#2A1A14] mt-0.5">{s.name}</h3>
-                  </div>
-                  <ChevronLeft className="w-5 h-5 text-[#7A675C] shrink-0" />
-                </div>
-
-                <p className="text-xs text-[#2A1A14]/85 leading-relaxed line-clamp-2">{s.about}</p>
-
-                {latestPost && (
-                  <div className="p-2.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/50 flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-semibold text-[#2A1A14]">
-                      <strong className="text-[#8E1B1B]">{latestPost.type}:</strong> {latestPost.title}
-                    </span>
-                    {latestPost.priceIQD ? (
-                      <span className="text-[#8E1B1B] font-bold shrink-0 tabular-nums">
-                        {formatIQD(latestPost.priceIQD)}
-                      </span>
-                    ) : null}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between text-xs text-[#7A675C] pt-2 border-t border-[#E6D8C6]/70">
-                  <span className="inline-flex items-center gap-1 truncate">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    {s.governorate}
-                    {s.address ? ` – ${s.address}` : ''}
-                  </span>
-                  <span className="inline-flex items-center gap-1 shrink-0" dir="ltr">
-                    <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                    {s.contact}
-                  </span>
-                </div>
+                فتح الصفحة
               </button>
-            );
-          })}
+              {proximityData.nearestFallback.hasValidLocation && (
+                <a
+                  href={buildGoogleDirectionsUrl({
+                    lat: proximityData.nearestFallback.item.lat as number,
+                    lng: proximityData.nearestFallback.item.lng as number,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                  <span>الاتجاهات</span>
+                </a>
+              )}
+            </div>
+          </div>
         </div>
       )}
+
+      {/* REGISTERED SUPPLIERS MAP (MAP VIEW) */}
+      {viewMode === 'map' && (
+        <RegisteredPlacesMap
+          entityType="supplier"
+          title="خريطة المجهّزين المعتمدين في العراق"
+          subtitle="اضغط على أي دبوس ذهبي لعرض الفئة، المسافة، فتح الصفحة، أو الاتجاهات"
+          governorate={govFilter}
+          places={mapPlaces}
+          userCoords={userCoords}
+          onOpenPlace={(id) => setSelectedSupplierId(id)}
+          testId="osm-suppliers-map"
+        />
+      )}
+
+      {/* Approved Suppliers List (LIST VIEW) */}
+      {viewMode === 'list' &&
+        (proximityData.items.length === 0 ? (
+          <EmptyState
+            title={
+              proximityData.radiusApplied
+                ? `لا يوجد مجهّزون ضمن نطاق ${radiusKm} كم`
+                : 'لا يوجد مجهّزون مطابقون حالياً'
+            }
+            actionLabel={proximityData.radiusApplied ? 'عرض كل العراق' : undefined}
+            onAction={proximityData.radiusApplied ? () => setRadiusKm('all') : undefined}
+          />
+        ) : (
+          <div className="space-y-3">
+            {proximityData.items.map(({ item: s, hasValidLocation, distanceLabel }) => {
+              const posts = s.posts || [];
+              const latestPost = posts[0];
+              return (
+                <div
+                  key={s.id}
+                  className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5 hover:border-[#C49A3F] transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSupplierId(s.id)}
+                    className="w-full text-start space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-[#8E1B1B]">{s.category}</span>
+                          {distanceLabel && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold tabular-nums">
+                              يبعد {distanceLabel}
+                            </span>
+                          )}
+                          {!hasValidLocation && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#F6EDE0] text-[#7A675C] text-[10px] font-semibold">
+                              الموقع غير محدد
+                            </span>
+                          )}
+                          {posts.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
+                              {posts.length} عروض ومنتجات
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-heading text-base font-bold text-[#2A1A14] mt-0.5">{s.name}</h3>
+                      </div>
+                      <ChevronLeft className="w-5 h-5 text-[#7A675C] shrink-0" />
+                    </div>
+
+                    <p className="text-xs text-[#2A1A14]/85 leading-relaxed line-clamp-2">{s.about}</p>
+
+                    {latestPost && (
+                      <div className="p-2.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/50 flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-semibold text-[#2A1A14]">
+                          <strong className="text-[#8E1B1B]">{latestPost.type}:</strong> {latestPost.title}
+                        </span>
+                        {latestPost.priceIQD ? (
+                          <span className="text-[#8E1B1B] font-bold shrink-0 tabular-nums">
+                            {formatIQD(latestPost.priceIQD)}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                  </button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A675C] pt-2 border-t border-[#E6D8C6]/70">
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      {s.governorate}
+                      {s.address ? ` – ${s.address}` : ''}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="inline-flex items-center gap-1" dir="ltr">
+                        <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                        {s.contact}
+                      </span>
+                      {hasValidLocation && (
+                        <a
+                          href={buildGoogleDirectionsUrl({ lat: s.lat as number, lng: s.lng as number })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[34px] px-2.5 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1 hover:bg-[#efe1cc]"
+                        >
+                          <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                          <span>الاتجاهات</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
     </div>
   );
 };

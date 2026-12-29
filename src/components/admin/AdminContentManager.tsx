@@ -36,6 +36,8 @@ import {
   SupplierCategory,
   UsedListing,
 } from '../../types';
+import { isValidIraqCoords } from '../../config/mapConfig';
+import { MapLocationPicker } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
 
 type SectionKey =
@@ -399,6 +401,9 @@ export const AdminContentManager: React.FC = () => {
                           about: editingCafe.about.trim(),
                           instagram: editingCafe.instagram?.trim() || '',
                           status: editingCafe.status || 'approved',
+                          ...(isValidIraqCoords(editingCafe.lat, editingCafe.lng)
+                            ? { lat: Number(editingCafe.lat), lng: Number(editingCafe.lng) }
+                            : {}),
                         });
                         setBusyId(null);
                         if (ok) setEditingCafe(null);
@@ -474,6 +479,17 @@ export const AdminContentManager: React.FC = () => {
                         placeholder="نبذة عن الكافيه"
                         className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
                       />
+                      <MapLocationPicker
+                        entityType="cafe"
+                        governorate={editingCafe.governorate}
+                        value={
+                          isValidIraqCoords(editingCafe.lat, editingCafe.lng)
+                            ? { lat: editingCafe.lat as number, lng: editingCafe.lng as number }
+                            : null
+                        }
+                        onChange={(c) => setEditingCafe({ ...editingCafe, lat: c.lat, lng: c.lng })}
+                        label="تعديل موقع الكافيه على الخريطة"
+                      />
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"
@@ -501,6 +517,11 @@ export const AdminContentManager: React.FC = () => {
                           <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${badge.cls}`}>
                             {badge.text}
                           </span>
+                          {!isValidIraqCoords(cafe.lat, cafe.lng) && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#F6EDE0] border border-[#E6D8C6] text-[10px] font-semibold text-[#7A675C]">
+                              الموقع غير محدد
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-[#7A675C]">
                           {cafe.governorate} · {cafe.neighborhood || 'بدون منطقة'} · {cafe.specialty || 'قهوة مختصة'}
@@ -724,6 +745,9 @@ export const AdminContentManager: React.FC = () => {
                           contact: editingSupplier.contact.trim(),
                           about: editingSupplier.about.trim(),
                           status: editingSupplier.status,
+                          ...(isValidIraqCoords(editingSupplier.lat, editingSupplier.lng)
+                            ? { lat: Number(editingSupplier.lat), lng: Number(editingSupplier.lng) }
+                            : {}),
                         });
                         setBusyId(null);
                         if (ok) setEditingSupplier(null);
@@ -801,6 +825,17 @@ export const AdminContentManager: React.FC = () => {
                         onChange={(e) => setEditingSupplier({ ...editingSupplier, about: e.target.value })}
                         className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
                       />
+                      <MapLocationPicker
+                        entityType="supplier"
+                        governorate={editingSupplier.governorate}
+                        value={
+                          isValidIraqCoords(editingSupplier.lat, editingSupplier.lng)
+                            ? { lat: editingSupplier.lat as number, lng: editingSupplier.lng as number }
+                            : null
+                        }
+                        onChange={(c) => setEditingSupplier({ ...editingSupplier, lat: c.lat, lng: c.lng })}
+                        label="تعديل موقع المجهّز على الخريطة"
+                      />
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"
@@ -828,6 +863,11 @@ export const AdminContentManager: React.FC = () => {
                             {badge.text}
                           </span>
                           <span className="text-xs font-semibold text-[#8E1B1B]">{sup.category}</span>
+                          {!isValidIraqCoords(sup.lat, sup.lng) && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#F6EDE0] border border-[#E6D8C6] text-[10px] font-semibold text-[#7A675C]">
+                              الموقع غير محدد
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-[#7A675C]">
                           {sup.governorate} {sup.address ? `· ${sup.address}` : ''} · {sup.contact}

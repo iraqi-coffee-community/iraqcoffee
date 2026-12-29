@@ -415,7 +415,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerUid', 'name', 'governorate', 'neighborhood', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'name', 'governorate', 'neighborhood', 'about', 'specialty',
-          'photo', 'instagram', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'
+          'photo', 'instagram', 'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
+          'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && isValidString(data.name, 2, 120)
@@ -425,8 +426,11 @@ service cloud.firestore {
         && isValidOptionalString(data, 'specialty', 160)
         && isValidOptionalString(data, 'photo', 210000)
         && isValidOptionalString(data, 'instagram', 120)
-        && isValidOptionalNumber(data, 'lat', 28, 38)
-        && isValidOptionalNumber(data, 'lng', 38, 49)
+        && isValidOptionalNumber(data, 'lat', 29, 37.5)
+        && isValidOptionalNumber(data, 'lng', 38.7, 48.7)
+        && isValidOptionalNumber(data, 'proposedLat', 29, 37.5)
+        && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
+        && isValidOptionalString(data, 'proposedLocationAt', 40)
         && data.status in ['pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -472,7 +476,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerUid', 'name', 'category', 'governorate', 'monthlyPlanIQD', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'name', 'category', 'governorate', 'address', 'about', 'contact',
-          'lat', 'lng', 'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
+          'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
+          'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
           'subscriptionEndsAt', 'subscriptionLabel', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
@@ -482,8 +487,11 @@ service cloud.firestore {
         && isValidOptionalString(data, 'address', 200)
         && isValidOptionalString(data, 'about', 1000)
         && isValidOptionalString(data, 'contact', 140)
-        && isValidOptionalNumber(data, 'lat', 28, 38)
-        && isValidOptionalNumber(data, 'lng', 38, 49)
+        && isValidOptionalNumber(data, 'lat', 29, 37.5)
+        && isValidOptionalNumber(data, 'lng', 38.7, 48.7)
+        && isValidOptionalNumber(data, 'proposedLat', 29, 37.5)
+        && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
+        && isValidOptionalString(data, 'proposedLocationAt', 40)
         && data.monthlyPlanIQD is number && data.monthlyPlanIQD >= 0 && data.monthlyPlanIQD <= 10000000
         && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'expired'])
         && isValidOptionalString(data, 'trialEndsAt', 30)
@@ -1102,7 +1110,8 @@ service cloud.firestore {
             isOwner(existing().ownerUid)
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'governorate', 'neighborhood', 'about', 'specialty', 'photo', 'instagram', 'lat', 'lng', 'updatedAt'
+              'name', 'governorate', 'neighborhood', 'about', 'specialty', 'photo', 'instagram',
+              'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
             ])
           )
         );
@@ -1178,7 +1187,8 @@ service cloud.firestore {
             isOwner(existing().ownerUid)
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'category', 'governorate', 'address', 'about', 'contact', 'lat', 'lng', 'updatedAt'
+              'name', 'category', 'governorate', 'address', 'about', 'contact',
+              'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
             ])
           )
         );
