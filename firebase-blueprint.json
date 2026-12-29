@@ -2,7 +2,7 @@
   "entities": {
     "MemberPublic": {
       "title": "MemberPublic",
-      "description": "Public profile for an Iraqi Coffee Community member (no PII such as phone number).",
+      "description": "Public profile for an Iraqi Coffee Community member without private phone PII.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -12,11 +12,13 @@
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
         "workplace": { "type": "string", "maxLength": 120 },
         "bio": { "type": "string", "maxLength": 600 },
+        "photo": { "type": "string", "maxLength": 210000 },
+        "portfolioPhotos": { "type": "array" },
         "lookingForWork": { "type": "boolean" },
+        "gearList": { "type": "array" },
         "verified": { "type": "boolean" },
         "points": { "type": "number" },
         "premiumUntil": { "type": "string", "maxLength": 30 },
-        "gearCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -24,17 +26,145 @@
     },
     "MemberPrivate": {
       "title": "MemberPrivate",
-      "description": "Strictly isolated PII document containing private phone number and TonBon contact consent.",
+      "description": "Strictly isolated PII document containing private phone number, TonBon contact consent preference, and blocked user IDs.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "phone": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^07[3-9][0-9]{8}$" },
         "email": { "type": "string", "maxLength": 160 },
         "consentTonBonContact": { "type": "boolean" },
+        "blockedUserIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "phone", "consentTonBonContact", "createdAt", "updatedAt"]
+    },
+    "PersonalBean": {
+      "title": "PersonalBean",
+      "description": "Owner-only personal coffee bag inventory with brewing recipes.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "beanName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roasteryName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "grindSetting": { "type": "string", "maxLength": 80 },
+        "method": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "rating": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "recipes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "beanName", "roasteryName", "method", "rating", "createdAt", "updatedAt"]
+    },
+    "PassportStamp": {
+      "title": "PassportStamp",
+      "description": "Owner-only coffee passport visit stamp.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["cafe", "roastery"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "stampedAt": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "targetType", "targetId", "targetName", "governorate", "stampedAt", "createdAt"]
+    },
+    "TastingJournalEntry": {
+      "title": "TastingJournalEntry",
+      "description": "Owner-only tasting journal note.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "maxLength": 128 },
+        "cafeName": { "type": "string", "maxLength": 140 },
+        "coffeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roasterName": { "type": "string", "maxLength": 120 },
+        "method": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "acidity": { "type": "number" },
+        "sweetness": { "type": "number" },
+        "body": { "type": "number" },
+        "overall": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "coffeeName", "method", "acidity", "sweetness", "body", "overall", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification delivered to a specific member.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["comment", "answer", "job", "approval", "system"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "targetRouteName": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "senderUid", "type", "title", "body", "read", "createdAt"]
+    },
+    "Roastery": {
+      "title": "Roastery",
+      "description": "Iraqi coffee roastery listing.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "about": { "type": "string", "minLength": 4, "maxLength": 1000 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "instagram": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 200 },
+        "logoText": { "type": "string", "maxLength": 10 },
+        "coverImage": { "type": "string", "maxLength": 210000 },
+        "isOfficialSponsor": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "city", "about", "status", "createdAt", "updatedAt"]
+    },
+    "Crop": {
+      "title": "Crop",
+      "description": "Specialty coffee crop offered by a roastery.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roasteryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "origin": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "region": { "type": "string", "maxLength": 80 },
+        "process": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "variety": { "type": "string", "maxLength": 80 },
+        "altitude": { "type": "string", "maxLength": 40 },
+        "roastLevel": { "type": "string", "maxLength": 40 },
+        "tastingNotes": { "type": "array" },
+        "priceIQD": { "type": "number" },
+        "weightGrams": { "type": "number" },
+        "photo": { "type": "string", "maxLength": 210000 },
+        "available": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "roasteryId", "name", "origin", "process", "priceIQD", "weightGrams", "available", "createdAt", "updatedAt"]
+    },
+    "Grinder": {
+      "title": "Grinder",
+      "description": "Coffee grinder entry in the community guide.",
+      "type": "object",
+      "properties": {
+        "addedByMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "brand": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["يدوية", "كهربائية", "تجارية"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["addedByMemberId", "name", "brand", "type", "createdAt"]
     },
     "Recipe": {
       "title": "Recipe",
@@ -45,15 +175,17 @@
         "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "title": { "type": "string", "minLength": 3, "maxLength": 140 },
         "method": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "cropId": { "type": "string", "maxLength": 80 },
+        "cropId": { "type": "string", "maxLength": 128 },
         "customCoffeeName": { "type": "string", "maxLength": 120 },
         "doseGrams": { "type": "number" },
+        "yieldGrams": { "type": "number" },
         "waterMl": { "type": "number" },
         "tempC": { "type": "number" },
         "timeDisplay": { "type": "string", "minLength": 2, "maxLength": 20 },
-        "grinderId": { "type": "string", "maxLength": 80 },
+        "grinderId": { "type": "string", "maxLength": 128 },
         "grindSetting": { "type": "string", "minLength": 1, "maxLength": 80 },
         "steps": { "type": "array" },
+        "photo": { "type": "string", "maxLength": 210000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -67,12 +199,93 @@
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "content": { "type": "string", "minLength": 3, "maxLength": 2000 },
-        "tags": { "type": "array" },
-        "likesCount": { "type": "number" },
+        "photo": { "type": "string", "maxLength": 210000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["authorUid", "authorName", "content", "likesCount", "createdAt", "updatedAt"]
+      "required": ["authorUid", "authorName", "content", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a community post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorUid", "content", "createdAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Like toggle record for a community post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userUid", "createdAt"]
+    },
+    "ExpertQuestion": {
+      "title": "ExpertQuestion",
+      "description": "Q&A question posted to coffee experts.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "details": { "type": "string", "maxLength": 1500 },
+        "bestAnswerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "title", "createdAt", "updatedAt"]
+    },
+    "QuestionAnswer": {
+      "title": "QuestionAnswer",
+      "description": "Expert answer to a community question.",
+      "type": "object",
+      "properties": {
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "expertUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 3, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["questionId", "expertUid", "content", "createdAt"]
+    },
+    "JobPosting": {
+      "title": "JobPosting",
+      "description": "Coffee job opening or daily shift listing.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cafeId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["opening", "shift"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "placeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "salaryText": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "shiftDate": { "type": "string", "maxLength": 30 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "contact": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "type", "title", "placeName", "governorate", "salaryText", "contact", "createdAt"]
+    },
+    "SalaryEntry": {
+      "title": "SalaryEntry",
+      "description": "Anonymous barista salary benchmark entry.",
+      "type": "object",
+      "properties": {
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "role": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "monthlyIQD": { "type": "number" },
+        "experienceYears": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submittedByUid", "governorate", "role", "monthlyIQD", "experienceYears", "createdAt"]
     },
     "MarketListing": {
       "title": "MarketListing",
@@ -85,25 +298,245 @@
         "description": { "type": "string", "minLength": 8, "maxLength": 1200 },
         "priceIQD": { "type": "number" },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "contact": { "type": "string", "maxLength": 140 },
+        "photos": { "type": "array" },
         "status": { "type": "string", "enum": ["pending", "approved", "sold", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sellerUid", "sellerName", "title", "description", "priceIQD", "governorate", "status", "createdAt", "updatedAt"]
     },
+    "Cafe": {
+      "title": "Cafe",
+      "description": "Public Iraqi specialty cafe directory record (no ownerPhone PII).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "neighborhood": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "about": { "type": "string", "maxLength": 1000 },
+        "specialty": { "type": "string", "maxLength": 160 },
+        "photo": { "type": "string", "maxLength": 210000 },
+        "instagram": { "type": "string", "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "governorate", "neighborhood", "status", "createdAt", "updatedAt"]
+    },
+    "CafePrivate": {
+      "title": "CafePrivate",
+      "description": "Private cafe ownership verification phone readable only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerPhone": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^07[3-9][0-9]{8}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeId", "ownerUid", "ownerPhone", "createdAt"]
+    },
+    "CafeRating": {
+      "title": "CafeRating",
+      "description": "Member rating for a specialty cafe.",
+      "type": "object",
+      "properties": {
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coffee": { "type": "number" },
+        "service": { "type": "number" },
+        "place": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeId", "memberUid", "coffee", "service", "place", "createdAt"]
+    },
+    "CafeOffer": {
+      "title": "CafeOffer",
+      "description": "Exclusive offer posted by an approved cafe owner.",
+      "type": "object",
+      "properties": {
+        "cafeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "details": { "type": "string", "maxLength": 600 },
+        "discountLabel": { "type": "string", "maxLength": 60 },
+        "memberCardRequired": { "type": "boolean" },
+        "validUntil": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeId", "ownerUid", "title", "createdAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Public coffee supplier directory record (no ownerPhone PII).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 200 },
+        "about": { "type": "string", "maxLength": 1000 },
+        "contact": { "type": "string", "maxLength": 140 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "monthlyPlanIQD": { "type": "number" },
+        "subscriptionStatus": { "type": "string", "enum": ["trial", "active", "expired"] },
+        "trialEndsAt": { "type": "string", "maxLength": 30 },
+        "subscriptionEndsAt": { "type": "string", "maxLength": 30 },
+        "subscriptionLabel": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "category", "governorate", "monthlyPlanIQD", "status", "createdAt", "updatedAt"]
+    },
+    "SupplierPrivate": {
+      "title": "SupplierPrivate",
+      "description": "Private supplier ownership verification phone readable only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerPhone": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^07[3-9][0-9]{8}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["supplierId", "ownerUid", "ownerPhone", "createdAt"]
+    },
+    "SupplierPost": {
+      "title": "SupplierPost",
+      "description": "Offer or product update posted by an approved supplier.",
+      "type": "object",
+      "properties": {
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["عرض خاص", "وصل حديثاً", "خدمة"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "details": { "type": "string", "maxLength": 800 },
+        "priceIQD": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["supplierId", "ownerUid", "type", "title", "createdAt"]
+    },
+    "ConsultationRequest": {
+      "title": "ConsultationRequest",
+      "description": "Private cafe-opening consultation request containing applicant phone.",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "budgetRange": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "concept": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "phone": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^07[3-9][0-9]{8}$" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "applicantName", "governorate", "budgetRange", "concept", "phone", "status", "createdAt", "updatedAt"]
+    },
+    "EventItem": {
+      "title": "EventItem",
+      "description": "Coffee community event scheduled by admins.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "date", "time", "governorate", "location", "createdAt"]
+    },
+    "EventRsvp": {
+      "title": "EventRsvp",
+      "description": "Member RSVP record for an event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "userUid", "createdAt"]
+    },
+    "Contest": {
+      "title": "Contest",
+      "description": "Community coffee contest created by admins.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["لاتيه آرت", "وصفات تقطير", "إسبريسو"] },
+        "prize": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "deadline": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "description": { "type": "string", "maxLength": 1200 },
+        "bannerImage": { "type": "string", "maxLength": 210000 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "prize", "deadline", "active", "createdAt"]
+    },
+    "ContestEntry": {
+      "title": "ContestEntry",
+      "description": "Member submission to an active contest.",
+      "type": "object",
+      "properties": {
+        "contestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "note": { "type": "string", "maxLength": 500 },
+        "photo": { "type": "string", "maxLength": 210000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contestId", "memberUid", "title", "createdAt"]
+    },
+    "ContestVote": {
+      "title": "ContestVote",
+      "description": "Single vote cast by a member on a contest entry.",
+      "type": "object",
+      "properties": {
+        "contestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contestId", "entryId", "voterUid", "createdAt"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "Educational specialty coffee lesson published by admins.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "level": { "type": "string", "enum": ["مبتدئ", "متمرس", "محترف", "خبير"] },
+        "durationMin": { "type": "number" },
+        "instructor": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "body": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "level", "durationMin", "instructor", "summary", "body", "createdAt"]
+    },
     "PremiumRequest": {
       "title": "PremiumRequest",
-      "description": "Off-app payment verification request for 25,000 IQD/year premium membership.",
+      "description": "Off-app payment verification request for annual premium membership.",
       "type": "object",
       "properties": {
         "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "paymentMethod": { "type": "string", "minLength": 3, "maxLength": 60 },
         "reference": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "amountIQD": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["memberUid", "paymentMethod", "reference", "status", "createdAt", "updatedAt"]
+      "required": ["memberUid", "paymentMethod", "reference", "governorate", "amountIQD", "status", "createdAt", "updatedAt"]
     },
     "ReportItem": {
       "title": "ReportItem",
@@ -111,30 +544,27 @@
       "type": "object",
       "properties": {
         "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetType": { "type": "string", "enum": ["post", "member", "listing", "job", "cafe"] },
+        "targetType": { "type": "string", "enum": ["post", "member", "listing", "comment", "job", "cafe"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetLabel": { "type": "string", "maxLength": 160 },
         "reason": { "type": "string", "minLength": 4, "maxLength": 500 },
-        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "status": { "type": "string", "enum": ["pending", "resolved", "dismissed"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterUid", "targetType", "targetId", "reason", "status", "createdAt"]
     },
-    "PersonalBean": {
-      "title": "PersonalBean",
-      "description": "Private personal coffee bag inventory stored under a member's user document.",
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global application settings managed solely by admins.",
       "type": "object",
       "properties": {
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "roastery": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "roastDate": { "type": "string", "maxLength": 20 },
-        "preferredMethod": { "type": "string", "maxLength": 40 },
-        "rating": { "type": "number" },
-        "notes": { "type": "string", "maxLength": 500 },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "baristaOfTheWeekId": { "type": "string", "maxLength": 128 },
+        "baristaOfTheWeekNote": { "type": "string", "maxLength": 300 },
+        "paymentEnabled": { "type": "boolean" },
+        "paymentAccountLabel": { "type": "string", "maxLength": 200 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "name", "roastery", "rating", "createdAt", "updatedAt"]
+      "required": ["updatedAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -148,41 +578,41 @@
     }
   },
   "firestore": {
-    "/members_public/{memberUid}": {
-      "schema": { "$ref": "#/entities/MemberPublic" },
-      "description": "Public member directory without private phone numbers."
-    },
-    "/members_private/{memberUid}": {
-      "schema": { "$ref": "#/entities/MemberPrivate" },
-      "description": "Strictly private PII (Iraqi phone number and TonBon consent), readable only by owner or admin."
-    },
-    "/members_private/{memberUid}/personal_beans/{beanId}": {
-      "schema": { "$ref": "#/entities/PersonalBean" },
-      "description": "Owner-only personal coffee bean inventory subcollection."
-    },
-    "/recipes/{recipeId}": {
-      "schema": { "$ref": "#/entities/Recipe" },
-      "description": "Publicly readable coffee recipes; writable only by verified authors or admins."
-    },
-    "/posts/{postId}": {
-      "schema": { "$ref": "#/entities/CommunityPost" },
-      "description": "Member-only community feed posts."
-    },
-    "/market_listings/{listingId}": {
-      "schema": { "$ref": "#/entities/MarketListing" },
-      "description": "Used coffee gear listings with mandatory pending -> approved moderation workflow."
-    },
-    "/premium_requests/{requestId}": {
-      "schema": { "$ref": "#/entities/PremiumRequest" },
-      "description": "Private premium payment verification requests."
-    },
-    "/reports/{reportId}": {
-      "schema": { "$ref": "#/entities/ReportItem" },
-      "description": "Moderation reports visible only to reporter and admins."
-    },
-    "/admins/{adminUid}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Admin allowlist documents."
-    }
+    "/members_public/{memberUid}": { "schema": { "$ref": "#/entities/MemberPublic" }, "description": "Public member directory without phone PII." },
+    "/members_private/{memberUid}": { "schema": { "$ref": "#/entities/MemberPrivate" }, "description": "Private member PII (phone, consent preference, blocked list)." },
+    "/members_private/{memberUid}/personal_beans/{beanId}": { "schema": { "$ref": "#/entities/PersonalBean" }, "description": "Owner-only personal coffee bean inventory." },
+    "/members_private/{memberUid}/passport_stamps/{stampId}": { "schema": { "$ref": "#/entities/PassportStamp" }, "description": "Owner-only coffee passport stamps." },
+    "/members_private/{memberUid}/tasting_journals/{entryId}": { "schema": { "$ref": "#/entities/TastingJournalEntry" }, "description": "Owner-only tasting journal entries." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Member-scoped notifications." },
+    "/roasteries/{roasteryId}": { "schema": { "$ref": "#/entities/Roastery" }, "description": "Iraqi coffee roasteries." },
+    "/crops/{cropId}": { "schema": { "$ref": "#/entities/Crop" }, "description": "Roastery crops." },
+    "/grinders/{grinderId}": { "schema": { "$ref": "#/entities/Grinder" }, "description": "Community grinder directory." },
+    "/recipes/{recipeId}": { "schema": { "$ref": "#/entities/Recipe" }, "description": "Specialty coffee brewing recipes." },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/CommunityPost" }, "description": "Member community feed posts." },
+    "/post_comments/{commentId}": { "schema": { "$ref": "#/entities/PostComment" }, "description": "Comments on community posts." },
+    "/post_likes/{likeId}": { "schema": { "$ref": "#/entities/PostLike" }, "description": "Per-user post likes." },
+    "/questions/{questionId}": { "schema": { "$ref": "#/entities/ExpertQuestion" }, "description": "Ask-an-expert questions." },
+    "/question_answers/{answerId}": { "schema": { "$ref": "#/entities/QuestionAnswer" }, "description": "Expert answers." },
+    "/jobs/{jobId}": { "schema": { "$ref": "#/entities/JobPosting" }, "description": "Job openings and daily shifts." },
+    "/salaries/{salaryId}": { "schema": { "$ref": "#/entities/SalaryEntry" }, "description": "Anonymous salary benchmarks." },
+    "/market_listings/{listingId}": { "schema": { "$ref": "#/entities/MarketListing" }, "description": "Used coffee gear listings." },
+    "/cafes/{cafeId}": { "schema": { "$ref": "#/entities/Cafe" }, "description": "Public Iraqi specialty cafes." },
+    "/cafes_private/{cafeId}": { "schema": { "$ref": "#/entities/CafePrivate" }, "description": "Private cafe verification phones." },
+    "/cafe_ratings/{ratingId}": { "schema": { "$ref": "#/entities/CafeRating" }, "description": "Cafe ratings." },
+    "/cafe_offers/{offerId}": { "schema": { "$ref": "#/entities/CafeOffer" }, "description": "Cafe offers." },
+    "/suppliers/{supplierId}": { "schema": { "$ref": "#/entities/Supplier" }, "description": "Public coffee suppliers." },
+    "/suppliers_private/{supplierId}": { "schema": { "$ref": "#/entities/SupplierPrivate" }, "description": "Private supplier verification phones." },
+    "/supplier_posts/{postId}": { "schema": { "$ref": "#/entities/SupplierPost" }, "description": "Supplier posts." },
+    "/consultations/{consultationId}": { "schema": { "$ref": "#/entities/ConsultationRequest" }, "description": "Private cafe consultations." },
+    "/events/{eventId}": { "schema": { "$ref": "#/entities/EventItem" }, "description": "Community events." },
+    "/event_rsvps/{rsvpId}": { "schema": { "$ref": "#/entities/EventRsvp" }, "description": "Event attendance RSVPs." },
+    "/contests/{contestId}": { "schema": { "$ref": "#/entities/Contest" }, "description": "Community contests." },
+    "/contest_entries/{entryId}": { "schema": { "$ref": "#/entities/ContestEntry" }, "description": "Contest entries." },
+    "/contest_votes/{voteId}": { "schema": { "$ref": "#/entities/ContestVote" }, "description": "Contest votes." },
+    "/lessons/{lessonId}": { "schema": { "$ref": "#/entities/Lesson" }, "description": "Coffee lessons." },
+    "/premium_requests/{requestId}": { "schema": { "$ref": "#/entities/PremiumRequest" }, "description": "Premium payment verification requests." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/ReportItem" }, "description": "Moderation reports." },
+    "/app_config/{configId}": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "Global admin-managed configuration." },
+    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Admin allowlist records." }
   }
 }

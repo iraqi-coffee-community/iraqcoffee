@@ -1,48 +1,63 @@
 import { ScreenRoute } from '../types';
 
 /**
- * Pure URL hash routing helpers so every screen, crop, cafe, tool, and profile
- * has a shareable link and works seamlessly with browser/mobile Back & Forward buttons.
+ * Clean History API path routing helpers (`/recipes`, `/cafes/id`, etc.)
+ * without `#` hashes. Still gracefully parses legacy `#/...` hashes if opened
+ * from older shared links.
  */
-export function routeToHash(route: ScreenRoute): string {
+export function routeToPath(route: ScreenRoute): string {
   switch (route.name) {
     case 'home':
-      return '#/home';
+      return '/';
     case 'recipes':
-      return route.cropId ? `#/recipes?crop=${encodeURIComponent(route.cropId)}` : '#/recipes';
+      return route.cropId ? `/recipes?crop=${encodeURIComponent(route.cropId)}` : '/recipes';
     case 'community':
-      return route.subTab ? `#/community/${encodeURIComponent(route.subTab)}` : '#/community';
+      return route.subTab ? `/community/${encodeURIComponent(route.subTab)}` : '/community';
     case 'jobs':
-      return route.subTab ? `#/jobs/${encodeURIComponent(route.subTab)}` : '#/jobs';
+      return route.subTab ? `/jobs/${encodeURIComponent(route.subTab)}` : '/jobs';
     case 'tools':
-      return route.subTab ? `#/tools/${encodeURIComponent(route.subTab)}` : '#/tools';
+      return route.subTab ? `/tools/${encodeURIComponent(route.subTab)}` : '/tools';
     case 'roasteries': {
-      const parts = ['#/roasteries'];
+      const parts = ['/roasteries'];
       if (route.roasteryId) parts.push(encodeURIComponent(route.roasteryId));
       if (route.cropId) parts.push(encodeURIComponent(route.cropId));
       return parts.join('/');
     }
     case 'cafes':
-      return route.cafeId ? `#/cafes/${encodeURIComponent(route.cafeId)}` : '#/cafes';
+      return route.cafeId ? `/cafes/${encodeURIComponent(route.cafeId)}` : '/cafes';
     case 'profile':
-      return route.memberId ? `#/profile/${encodeURIComponent(route.memberId)}` : '#/profile';
+      return route.memberId ? `/profile/${encodeURIComponent(route.memberId)}` : '/profile';
     default:
-      return `#/${route.name}`;
+      return `/${route.name}`;
   }
 }
 
-export function hashToRoute(hash: string): ScreenRoute {
-  const cleaned = (hash || '').replace(/^#\/?/, '').trim();
-  if (!cleaned) return { name: 'home' };
+export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRoute {
+  // Support legacy `#/...` URLs seamlessly if a user opens an old bookmark
+  const fromHash = (hash || '').trim().startsWith('#/')
+    ? hash.replace(/^#\/?/, '').trim()
+    : '';
 
-  const [pathPart, queryPart] = cleaned.split('?');
-  const segments = pathPart.split('/').filter(Boolean).map((s) => decodeURIComponent(s));
+  const raw = fromHash || `${(pathname || '/').replace(/^\/+/, '')}${search || ''}`;
+  if (!raw) return { name: 'home' };
+
+  const [pathPart, queryPart] = raw.split('?');
+  const segments = pathPart
+    .split('/')
+    .filter(Boolean)
+    .map((s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    });
   const params = new URLSearchParams(queryPart || '');
   const first = segments[0];
 
+  if (!first || first === 'home') return { name: 'home' };
+
   switch (first) {
-    case 'home':
-      return { name: 'home' };
     case 'recipes':
       return { name: 'recipes', cropId: params.get('crop') || undefined };
     case 'community':

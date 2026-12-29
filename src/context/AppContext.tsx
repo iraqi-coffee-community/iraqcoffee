@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { ConfirmationResult, onAuthStateChanged, User } from 'firebase/auth';
 import {
   AppConfig,
   Cafe,
@@ -35,55 +36,83 @@ import {
   UsedListing,
   UserRoleMode,
 } from '../types';
-import {
-  blockedUsersRepo,
-  cafesRepo,
-  configRepo,
-  consultationsRepo,
-  contestsRepo,
-  cropsRepo,
-  eventsRepo,
-  grindersRepo,
-  jobsRepo,
-  journalRepo,
-  lessonsRepo,
-  marketRepo,
-  membersRepo,
-  notificationsRepo,
-  passportRepo,
-  personalBeansRepo,
-  postsRepo,
-  premiumRequestsRepo,
-  questionsRepo,
-  recipesRepo,
-  reportsRepo,
-  roasteriesRepo,
-  salariesRepo,
-  suppliersRepo,
-} from '../data/entities';
-import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from '../firebase';
 import {
-  fetchCloudRecipes,
-  fetchMemberFromCloud,
+  adminSetCafeStatusInCloud,
+  adminSetConsultationStatusInCloud,
+  adminSetPremiumRequestStatusInCloud,
+  adminSetReportStatusInCloud,
+  adminUpdateMemberInCloud,
+  adminUpdateSupplierInCloud,
+  clearPhoneRecaptcha,
+  confirmPhoneOtpFirebase,
+  createCafeInCloud,
+  createCafeOfferInCloud,
+  createCafeRatingInCloud,
+  createConsultationInCloud,
+  createContestEntryInCloud,
+  createContestInCloud,
+  createCropInCloud,
+  createEventInCloud,
+  createGrinderInCloud,
+  createJobInCloud,
+  createJournalEntryInCloud,
+  createLessonInCloud,
+  createMarketListingInCloud,
+  createMemberInCloud,
+  createNotificationInCloud,
+  createPassportStampInCloud,
+  createPersonalBeanInCloud,
+  createPostCommentInCloud,
+  createPostInCloud,
+  createPremiumRequestInCloud,
+  createQuestionAnswerInCloud,
+  createQuestionInCloud,
+  createRecipeInCloud,
+  createReportInCloud,
+  createRoasteryInCloud,
+  createSalaryInCloud,
+  createSupplierInCloud,
+  createSupplierPostInCloud,
+  deleteCafeOfferInCloud,
+  deletePassportStampInCloud,
+  deletePersonalBeanInCloud,
+  deletePostInCloud,
+  deleteRecipeInCloud,
+  deleteSupplierPostInCloud,
+  fetchAuthenticatedData,
+  fetchPublicDirectoryData,
+  markBestAnswerInCloud,
+  markNotificationsReadInCloud,
+  resolveIsAdmin,
+  saveAppConfigInCloud,
+  sendPhoneOtpFirebase,
+  setContestVoteInCloud,
+  setEventRsvpInCloud,
+  setPostLikeInCloud,
   signInWithGoogleFirebase,
   signOutFirebase,
-  syncMarketListingToCloud,
-  syncPersonalBeanToCloud,
-  syncPostToCloud,
-  syncPremiumRequestToCloud,
-  syncRecipeToCloud,
-  syncReportToCloud,
-  upsertMemberToCloud,
+  updateBlockedUsersInCloud,
+  updateCropInCloud,
+  updateMarketListingInCloud,
+  updateMemberProfileInCloud,
+  updatePersonalBeanInCloud,
+  updateRecipeInCloud,
+  updateRoasteryInCloud,
 } from '../data/firebaseSync';
+import { SEED_CONFIG } from '../data/seed';
 import {
   calculateSupplierTrialEndDate,
-  formatMemberNumber,
   getBeanRecipes,
+  isContestClosed,
 } from '../lib/coffeeLogic';
-import { SEED_CAFES, SEED_SUPPLIERS } from '../data/seed';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
-import { hashToRoute, routeToHash } from '../lib/urlRouting';
+import { pathToRoute, routeToPath } from '../lib/urlRouting';
+
+export interface ToastState {
+  message: string;
+  tone: 'success' | 'error';
+}
 
 interface ReportDraft {
   targetType: ReportItem['targetType'];
@@ -96,7 +125,8 @@ interface AppContextValue {
   setLang: (lang: Language) => void;
   t: Translations;
   roleMode: UserRoleMode;
-  setRoleMode: (mode: UserRoleMode) => void;
+  isAdminUser: boolean;
+  needsProfileCompletion: boolean;
   currentMember: Member | null;
   route: ScreenRoute;
   activeTab: MainTab;
@@ -104,19 +134,24 @@ interface AppContextValue {
   navigate: (next: ScreenRoute) => void;
   goBack: () => void;
   selectMainTab: (tab: MainTab) => void;
-  toast: string | null;
-  showToast: (msg: string) => void;
+  toast: ToastState | null;
+  showToast: (msg: string, tone?: 'success' | 'error') => void;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
   firebaseUser: User | null;
   authReady: boolean;
+  dataLoading: boolean;
+  dataError: string | null;
+  reloadData: () => Promise<void>;
   signInWithGoogle: () => Promise<User | null>;
+  sendPhoneOtp: (phoneE164: string, containerId?: string) => Promise<ConfirmationResult>;
+  verifyPhoneOtp: (confirmation: ConfirmationResult, code: string) => Promise<User>;
   signOutCloud: () => Promise<void>;
   reportDraft: ReportDraft | null;
   openReportModal: (draft: ReportDraft) => void;
   closeReportModal: () => void;
 
-  // Data collections
+  // Data collections (100% Firestore)
   members: Member[];
   roasteries: Roastery[];
   crops: Crop[];
@@ -143,7 +178,7 @@ interface AppContextValue {
   config: AppConfig;
   unreadNotificationsCount: number;
 
-  // Auth & Profile actions
+  // Auth & Profile actions (Firestore-backed)
   registerMember: (input: {
     fullName: string;
     phone: string;
@@ -151,73 +186,77 @@ interface AppContextValue {
     governorate: IraqiGovernorate;
     workplace: string;
     consentTonBonContact: boolean;
-  }) => Member;
-  updateMemberProfile: (memberId: string, patch: Partial<Member>) => void;
-  addPoints: (memberId: string, pts: number) => void;
+  }) => Promise<Member | null>;
+  updateMemberProfile: (memberId: string, patch: Partial<Member>) => Promise<boolean>;
 
   // Roasteries & Crops
-  applyRoastery: (input: Omit<Roastery, 'id' | 'status' | 'createdAt'>) => void;
-  updateRoastery: (id: string, patch: Partial<Roastery>) => void;
-  addCrop: (crop: Omit<Crop, 'id'>) => void;
-  updateCrop: (id: string, patch: Partial<Crop>) => void;
+  applyRoastery: (input: Omit<Roastery, 'id' | 'status' | 'createdAt'>) => Promise<boolean>;
+  updateRoastery: (id: string, patch: Partial<Roastery>) => Promise<boolean>;
+  addCrop: (crop: Omit<Crop, 'id'>) => Promise<boolean>;
+  updateCrop: (id: string, patch: Partial<Crop>) => Promise<boolean>;
 
   // Recipes & Grinders
-  addRecipe: (recipe: Omit<Recipe, 'id' | 'createdAt'>) => void;
-  updateRecipe: (id: string, patch: Partial<Recipe>) => void;
-  deleteRecipe: (id: string) => void;
-  addGrinder: (grinder: Omit<Grinder, 'id'>) => void;
+  addRecipe: (recipe: Omit<Recipe, 'id' | 'createdAt'>) => Promise<boolean>;
+  updateRecipe: (id: string, patch: Partial<Recipe>) => Promise<boolean>;
+  deleteRecipe: (id: string) => Promise<boolean>;
+  addGrinder: (grinder: Omit<Grinder, 'id'>) => Promise<boolean>;
 
   // Community
-  addPost: (content: string, photo?: string) => void;
-  deletePost: (postId: string) => void;
-  toggleLikePost: (postId: string) => void;
-  addComment: (postId: string, content: string) => void;
-  addQuestion: (title: string, details: string) => void;
-  addExpertAnswer: (questionId: string, content: string) => void;
-  markBestAnswer: (questionId: string, answerId: string) => void;
+  addPost: (content: string, photo?: string) => Promise<boolean>;
+  deletePost: (postId: string) => Promise<boolean>;
+  toggleLikePost: (postId: string) => Promise<boolean>;
+  addComment: (postId: string, content: string) => Promise<boolean>;
+  addQuestion: (title: string, details: string) => Promise<boolean>;
+  addExpertAnswer: (questionId: string, content: string) => Promise<boolean>;
+  markBestAnswer: (questionId: string, answerId: string) => Promise<boolean>;
 
   // Jobs & Salaries
-  addJob: (job: Omit<JobPosting, 'id' | 'createdAt'>) => void;
-  addSalaryEntry: (entry: Omit<SalaryEntry, 'id' | 'createdAt'>) => void;
+  addJob: (job: Omit<JobPosting, 'id' | 'createdAt'>) => Promise<boolean>;
+  addSalaryEntry: (entry: Omit<SalaryEntry, 'id' | 'createdAt'>) => Promise<boolean>;
 
   // Used Market
-  addMarketListing: (listing: Omit<UsedListing, 'id' | 'status' | 'createdAt' | 'updatedAt'>) => void;
-  updateMarketListing: (id: string, patch: Partial<UsedListing>) => void;
-  markListingSold: (id: string) => void;
+  addMarketListing: (listing: Omit<UsedListing, 'id' | 'status' | 'createdAt' | 'updatedAt'>) => Promise<boolean>;
+  updateMarketListing: (id: string, patch: Partial<UsedListing>) => Promise<boolean>;
+  markListingSold: (id: string) => Promise<boolean>;
 
   // Cafes, Journal, Passport, Personal Beans
-  applyCafe: (input: Omit<Cafe, 'id' | 'ratings' | 'status' | 'offers' | 'createdAt'>) => void;
-  addCafeOffer: (cafeId: string, offer: Omit<CafeOffer, 'id' | 'createdAt'>) => void;
-  deleteCafeOffer: (cafeId: string, offerId: string) => void;
-  addCafeRating: (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>) => void;
-  addJournalEntry: (entry: Omit<TastingJournalEntry, 'id' | 'createdAt'>) => void;
-  addPersonalBean: (bean: Omit<PersonalBean, 'id' | 'createdAt'>) => void;
-  addRecipeToPersonalBean: (beanId: string, recipe: Omit<PersonalBeanRecipe, 'id' | 'createdAt'>) => void;
-  deleteRecipeFromPersonalBean: (beanId: string, recipeId: string) => void;
-  deletePersonalBean: (id: string) => void;
-  togglePassportStamp: (targetType: 'cafe' | 'roastery', targetId: string, targetName: string, governorate: IraqiGovernorate) => void;
+  applyCafe: (input: Omit<Cafe, 'id' | 'ratings' | 'status' | 'offers' | 'createdAt'>) => Promise<boolean>;
+  addCafeOffer: (cafeId: string, offer: Omit<CafeOffer, 'id' | 'createdAt'>) => Promise<boolean>;
+  deleteCafeOffer: (cafeId: string, offerId: string) => Promise<boolean>;
+  addCafeRating: (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>) => Promise<boolean>;
+  addJournalEntry: (entry: Omit<TastingJournalEntry, 'id' | 'createdAt'>) => Promise<boolean>;
+  addPersonalBean: (bean: Omit<PersonalBean, 'id' | 'createdAt'>) => Promise<boolean>;
+  addRecipeToPersonalBean: (beanId: string, recipe: Omit<PersonalBeanRecipe, 'id' | 'createdAt'>) => Promise<boolean>;
+  deleteRecipeFromPersonalBean: (beanId: string, recipeId: string) => Promise<boolean>;
+  deletePersonalBean: (id: string) => Promise<boolean>;
+  togglePassportStamp: (
+    targetType: 'cafe' | 'roastery',
+    targetId: string,
+    targetName: string,
+    governorate: IraqiGovernorate
+  ) => Promise<boolean>;
 
-  // Suppliers, Consultations, Events, Contests, Lessons
-  applySupplier: (input: Omit<Supplier, 'id' | 'status' | 'createdAt' | 'posts'>) => void;
-  addSupplierPost: (supplierId: string, post: Omit<SupplierPost, 'id' | 'createdAt'>) => void;
-  deleteSupplierPost: (supplierId: string, postId: string) => void;
-  submitConsultation: (input: Omit<ConsultationRequest, 'id' | 'status' | 'createdAt'>) => void;
-  toggleEventRsvp: (eventId: string) => void;
-  submitContestEntry: (contestId: string, title: string, note: string, photo?: string) => void;
-  toggleContestVote: (contestId: string, entryId: string) => void;
+  // Suppliers, Consultations, Events, Contests
+  applySupplier: (input: Omit<Supplier, 'id' | 'status' | 'createdAt' | 'posts'>) => Promise<boolean>;
+  addSupplierPost: (supplierId: string, post: Omit<SupplierPost, 'id' | 'createdAt'>) => Promise<boolean>;
+  deleteSupplierPost: (supplierId: string, postId: string) => Promise<boolean>;
+  submitConsultation: (input: Omit<ConsultationRequest, 'id' | 'status' | 'createdAt'>) => Promise<boolean>;
+  toggleEventRsvp: (eventId: string) => Promise<boolean>;
+  submitContestEntry: (contestId: string, title: string, note: string, photo?: string) => Promise<boolean>;
+  toggleContestVote: (contestId: string, entryId: string) => Promise<boolean>;
 
   // Premium, Notifications, Safety
-  submitPremiumRequest: (input: Omit<PremiumPaymentRequest, 'id' | 'status' | 'createdAt'>) => void;
-  markAllNotificationsRead: () => void;
-  submitReport: (reason: string) => void;
-  blockUser: (memberId: string) => void;
-  unblockUser: (memberId: string) => void;
+  submitPremiumRequest: (input: Omit<PremiumPaymentRequest, 'id' | 'status' | 'createdAt'>) => Promise<boolean>;
+  markAllNotificationsRead: () => Promise<boolean>;
+  submitReport: (reason: string) => Promise<boolean>;
+  blockUser: (memberId: string) => Promise<boolean>;
+  unblockUser: (memberId: string) => Promise<boolean>;
 
   // Admin actions
-  adminSetMarketStatus: (id: string, status: UsedListing['status']) => void;
-  adminSetRoasteryStatus: (id: string, status: Roastery['status']) => void;
-  adminSetCafeStatus: (id: string, status: NonNullable<Cafe['status']>) => void;
-  adminSetSupplierStatus: (id: string, status: Supplier['status']) => void;
+  adminSetMarketStatus: (id: string, status: UsedListing['status']) => Promise<boolean>;
+  adminSetRoasteryStatus: (id: string, status: Roastery['status']) => Promise<boolean>;
+  adminSetCafeStatus: (id: string, status: NonNullable<Cafe['status']>) => Promise<boolean>;
+  adminSetSupplierStatus: (id: string, status: Supplier['status']) => Promise<boolean>;
   adminUpdateSupplierSubscription: (
     id: string,
     patch: {
@@ -227,196 +266,267 @@ interface AppContextValue {
       subscriptionEndsAt?: string;
       trialEndsAt?: string;
     }
-  ) => void;
-  adminSetConsultationStatus: (id: string, status: ConsultationRequest['status']) => void;
-  adminApprovePremiumRequest: (reqId: string, approved: boolean) => void;
-  adminResolveReport: (reportId: string, status: ReportItem['status']) => void;
-  adminToggleVerified: (memberId: string) => void;
-  adminSetPremiumExpiry: (memberId: string, expiryIso: string) => void;
-  adminSetBaristaOfTheWeek: (memberId: string, note: string) => void;
-  adminCreateEvent: (event: Omit<EventItem, 'id' | 'attendeeIds'>) => void;
-  adminCreateContest: (contest: Omit<Contest, 'id' | 'entries'>) => void;
-  adminCreateLesson: (lesson: Omit<Lesson, 'id'>) => void;
+  ) => Promise<boolean>;
+  adminSetConsultationStatus: (id: string, status: ConsultationRequest['status']) => Promise<boolean>;
+  adminApprovePremiumRequest: (reqId: string, approved: boolean) => Promise<boolean>;
+  adminResolveReport: (reportId: string, status: ReportItem['status']) => Promise<boolean>;
+  adminToggleVerified: (memberId: string) => Promise<boolean>;
+  adminSetPremiumExpiry: (memberId: string, expiryIso: string) => Promise<boolean>;
+  adminSetBaristaOfTheWeek: (memberId: string, note: string) => Promise<boolean>;
+  adminUpdatePaymentConfig: (paymentEnabled: boolean, paymentAccountLabel: string) => Promise<boolean>;
+  adminCreateEvent: (event: Omit<EventItem, 'id' | 'attendeeIds'>) => Promise<boolean>;
+  adminCreateContest: (contest: Omit<Contest, 'id' | 'entries'>) => Promise<boolean>;
+  adminCreateLesson: (lesson: Omit<Lesson, 'id'>) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-const ROLE_KEY = 'iqc_v1_role_mode';
-const ACTIVE_MEMBER_KEY = 'iqc_v1_active_member_id';
 const LANG_KEY = 'iqc_v1_lang';
-
-const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+const uid = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 const todayIso = () => new Date().toISOString().slice(0, 10);
+const generateMemberNumber = () => `IQC-${String(100000 + Math.floor(Math.random() * 900000))}`;
+
+function formatWriteError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
+    return 'فشل الحفظ: لا تملك الصلاحية المطلوبة أو بعض الحقول غير مطابقة للشروط.';
+  }
+  if (raw.includes('unavailable') || raw.includes('network')) {
+    return 'تعذّر الاتصال بقاعدة البيانات. تحقق من الإنترنت وحاول مجدداً.';
+  }
+  return 'تعذّر حفظ البيانات في السحابة. يرجى التحقق من الحقول والمحاولة مجدداً.';
+}
+
+function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] {
+  const map = new Map<string, T>();
+  primary.forEach((item) => map.set(item.id, item));
+  secondary.forEach((item) => map.set(item.id, item));
+  return Array.from(map.values());
+}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Language>(() => {
-    const saved = localStorage.getItem(LANG_KEY);
-    return saved === 'ku' || saved === 'en' ? saved : 'ar';
-  });
-  const [roleMode, setRoleModeState] = useState<UserRoleMode>(() => {
-    const saved = localStorage.getItem(ROLE_KEY);
-    return saved === 'guest' || saved === 'admin' ? saved : 'member';
-  });
-  const [activeMemberId, setActiveMemberId] = useState<string>(() => {
-    return localStorage.getItem(ACTIVE_MEMBER_KEY) || 'm1';
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      return saved === 'ku' || saved === 'en' ? saved : 'ar';
+    } catch {
+      return 'ar';
+    }
   });
 
   const [history, setHistory] = useState<ScreenRoute[]>(() => {
-    const initial = hashToRoute(window.location.hash);
+    const initial = pathToRoute(window.location.pathname, window.location.search, window.location.hash);
+    // Clean legacy hash URLs to path URLs on first load
+    if (window.location.hash && window.location.hash.startsWith('#/')) {
+      const cleanPath = routeToPath(initial);
+      window.history.replaceState(null, '', cleanPath);
+    }
     return initial.name === 'home' ? [{ name: 'home' }] : [{ name: 'home' }, initial];
   });
+
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [ownMemberExists, setOwnMemberExists] = useState(false);
+
+  const [dataLoading, setDataLoading] = useState(true);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [reportDraft, setReportDraft] = useState<ReportDraft | null>(null);
 
-  // Entity states hydrated from clean entity repositories
-  const [members, setMembers] = useState<Member[]>(() => membersRepo.list());
-  const [roasteries, setRoasteries] = useState<Roastery[]>(() => roasteriesRepo.list());
-  const [crops, setCrops] = useState<Crop[]>(() => cropsRepo.list());
-  const [grinders, setGrinders] = useState<Grinder[]>(() => grindersRepo.list());
-  const [recipes, setRecipes] = useState<Recipe[]>(() => recipesRepo.list());
-  const [posts, setPosts] = useState<CommunityPost[]>(() => postsRepo.list());
-  const [questions, setQuestions] = useState<ExpertQuestion[]>(() => questionsRepo.list());
-  const [jobs, setJobs] = useState<JobPosting[]>(() => jobsRepo.list());
-  const [salaries, setSalaries] = useState<SalaryEntry[]>(() => salariesRepo.list());
-  const [marketListings, setMarketListings] = useState<UsedListing[]>(() => marketRepo.list());
-  const [cafes, setCafes] = useState<Cafe[]>(() => {
-    const stored = cafesRepo.list();
-    return stored.map((c) => {
-      const seedMatch = SEED_CAFES.find((sc) => sc.id === c.id);
-      if (!seedMatch) return { ...c, status: c.status || 'approved', offers: c.offers || [] };
-      return {
-        ...seedMatch,
-        ...c,
-        status: c.status || seedMatch.status || 'approved',
-        lat: typeof c.lat === 'number' ? c.lat : seedMatch.lat,
-        lng: typeof c.lng === 'number' ? c.lng : seedMatch.lng,
-        ownerMemberId: c.ownerMemberId || seedMatch.ownerMemberId,
-        ownerPhone: c.ownerPhone || seedMatch.ownerPhone,
-        offers: c.offers !== undefined ? c.offers : seedMatch.offers || [],
-      };
-    });
-  });
-  const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
-    const stored = suppliersRepo.list();
-    return stored.map((s) => {
-      const seedMatch = SEED_SUPPLIERS.find((ss) => ss.id === s.id);
-      if (!seedMatch) return { ...s, posts: s.posts || [] };
-      return {
-        ...seedMatch,
-        ...s,
-        address: s.address || seedMatch.address,
-        lat: typeof s.lat === 'number' ? s.lat : seedMatch.lat,
-        lng: typeof s.lng === 'number' ? s.lng : seedMatch.lng,
-        ownerMemberId: s.ownerMemberId || seedMatch.ownerMemberId,
-        ownerPhone: s.ownerPhone || seedMatch.ownerPhone,
-        subscriptionStatus: s.subscriptionStatus || seedMatch.subscriptionStatus || 'trial',
-        trialEndsAt: s.trialEndsAt || seedMatch.trialEndsAt,
-        subscriptionEndsAt: s.subscriptionEndsAt || seedMatch.subscriptionEndsAt,
-        posts: s.posts !== undefined ? s.posts : seedMatch.posts || [],
-      };
-    });
-  });
-  const [consultations, setConsultations] = useState<ConsultationRequest[]>(() => consultationsRepo.list());
-  const [events, setEvents] = useState<EventItem[]>(() => eventsRepo.list());
-  const [contests, setContests] = useState<Contest[]>(() => contestsRepo.list());
-  const [lessons, setLessons] = useState<Lesson[]>(() => lessonsRepo.list());
-  const [personalBeans, setPersonalBeans] = useState<PersonalBean[]>(() => personalBeansRepo.list());
-  const [passportStamps, setPassportStamps] = useState<PassportStamp[]>(() => passportRepo.list());
-  const [journalEntries, setJournalEntries] = useState<TastingJournalEntry[]>(() => journalRepo.list());
-  const [notifications, setNotifications] = useState<NotificationItem[]>(() => notificationsRepo.list());
-  const [reports, setReports] = useState<ReportItem[]>(() => reportsRepo.list());
-  const [premiumRequests, setPremiumRequests] = useState<PremiumPaymentRequest[]>(() => premiumRequestsRepo.list());
-  const [blockedUserIds, setBlockedUserIds] = useState<string[]>(() => blockedUsersRepo.list());
-  const [config, setConfig] = useState<AppConfig>(() => configRepo.get());
+  // 100% Firestore-backed entity states (initially empty — zero demo/seed data)
+  const [members, setMembers] = useState<Member[]>([]);
+  const [roasteries, setRoasteries] = useState<Roastery[]>([]);
+  const [crops, setCrops] = useState<Crop[]>([]);
+  const [grinders, setGrinders] = useState<Grinder[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [questions, setQuestions] = useState<ExpertQuestion[]>([]);
+  const [jobs, setJobs] = useState<JobPosting[]>([]);
+  const [salaries, setSalaries] = useState<SalaryEntry[]>([]);
+  const [marketListings, setMarketListings] = useState<UsedListing[]>([]);
+  const [cafes, setCafes] = useState<Cafe[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [consultations, setConsultations] = useState<ConsultationRequest[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [contests, setContests] = useState<Contest[]>([]);
+  const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [personalBeans, setPersonalBeans] = useState<PersonalBean[]>([]);
+  const [passportStamps, setPassportStamps] = useState<PassportStamp[]>([]);
+  const [journalEntries, setJournalEntries] = useState<TastingJournalEntry[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [reports, setReports] = useState<ReportItem[]>([]);
+  const [premiumRequests, setPremiumRequests] = useState<PremiumPaymentRequest[]>([]);
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
+  const [config, setConfig] = useState<AppConfig>(SEED_CONFIG);
 
-  // Sync HTML direction and language attribute
+  const showToast = useCallback((message: string, tone: 'success' | 'error' = 'success') => {
+    setToast({ message, tone });
+    setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 3600);
+  }, []);
+
+  // Sync HTML direction & language attribute
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = isRtlLanguage(lang) ? 'rtl' : 'ltr';
-    localStorage.setItem(LANG_KEY, lang);
+    try {
+      localStorage.setItem(LANG_KEY, lang);
+    } catch {
+      // ignore storage quota errors
+    }
   }, [lang]);
 
-  // Listen to browser hashchange for native Back/Forward & deep links
+  // Listen to browser popstate (native Back/Forward with clean URL paths)
   useEffect(() => {
-    const onHashChange = () => {
-      const parsed = hashToRoute(window.location.hash);
+    const onPopState = () => {
+      const parsed = pathToRoute(window.location.pathname, window.location.search, window.location.hash);
       setHistory((prev) => {
         const top = prev[prev.length - 1];
-        if (routeToHash(top) === routeToHash(parsed)) return prev;
-        if (prev.length > 1 && routeToHash(prev[prev.length - 2]) === routeToHash(parsed)) {
+        if (routeToPath(top) === routeToPath(parsed)) return prev;
+        if (prev.length > 1 && routeToPath(prev[prev.length - 2]) === routeToPath(parsed)) {
           return prev.slice(0, -1);
         }
         return parsed.name === 'home' ? [{ name: 'home' }] : [...prev, parsed];
       });
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Subscribe to Firebase Auth state and hydrate cloud data safely
+  // Hydrate all data exclusively from Firestore
+  const hydrateFromFirestore = useCallback(async (user: User | null, adminFlag: boolean) => {
+    setDataLoading(true);
+    setDataError(null);
+    try {
+      const pub = await fetchPublicDirectoryData();
+      let nextRoasteries = pub.roasteries;
+      let nextMarket = pub.marketListings;
+      let nextCafes = pub.cafes;
+      let nextSuppliers = pub.suppliers;
+
+      if (user) {
+        const priv = await fetchAuthenticatedData(user.uid, adminFlag);
+        setMembers(priv.members);
+        setOwnMemberExists(priv.ownMemberExists);
+        setBlockedUserIds(priv.blockedUserIds);
+        setPosts(priv.posts);
+        setQuestions(priv.questions);
+        setJobs(priv.jobs);
+        setSalaries(priv.salaries);
+        setConsultations(priv.consultations);
+        setPersonalBeans(priv.personalBeans);
+        setPassportStamps(priv.passportStamps);
+        setJournalEntries(priv.journalEntries);
+        setNotifications(priv.notifications);
+        setReports(priv.reports);
+        setPremiumRequests(priv.premiumRequests);
+
+        nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
+        nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
+
+        const mergedCafes = mergeById(
+          priv.extraCafes,
+          pub.cafes
+        ).map((c) => ({
+          ...c,
+          ownerPhone: priv.cafePrivatePhones[c.id] || c.ownerPhone,
+        }));
+        nextCafes = mergedCafes;
+
+        const mergedSuppliers = mergeById(
+          priv.extraSuppliers,
+          pub.suppliers
+        ).map((s) => ({
+          ...s,
+          ownerPhone: priv.supplierPrivatePhones[s.id] || s.ownerPhone,
+        }));
+        nextSuppliers = mergedSuppliers;
+      } else {
+        setMembers([]);
+        setOwnMemberExists(false);
+        setBlockedUserIds([]);
+        setPosts([]);
+        setQuestions([]);
+        setJobs([]);
+        setSalaries([]);
+        setConsultations([]);
+        setPersonalBeans([]);
+        setPassportStamps([]);
+        setJournalEntries([]);
+        setNotifications([]);
+        setReports([]);
+        setPremiumRequests([]);
+      }
+
+      setRoasteries(nextRoasteries);
+      setCrops(pub.crops);
+      setGrinders(pub.grinders);
+      setRecipes(pub.recipes);
+      setMarketListings(nextMarket);
+      setCafes(nextCafes);
+      setSuppliers(nextSuppliers);
+      setEvents(pub.events);
+      setContests(pub.contests);
+      setLessons(pub.lessons);
+      setConfig(pub.config);
+    } catch (err) {
+      console.error('Firestore hydration failed:', err);
+      setDataError('تعذّر تحميل البيانات من قاعدة البيانات. يرجى المحاولة مرة أخرى.');
+    } finally {
+      setDataLoading(false);
+    }
+  }, []);
+
+  // Subscribe to real Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-      setAuthReady(true);
-      if (!user) return;
-      try {
-        const cloud = await fetchMemberFromCloud(user.uid);
-        if (cloud.publicDoc) {
-          const pub = cloud.publicDoc;
-          const priv = cloud.privateDoc;
-          const cloudMember: Member = {
-            id: user.uid,
-            memberNumber: String(pub.memberNumber || formatMemberNumber(900)),
-            fullName: String(pub.fullName || user.displayName || 'عضو القهوة'),
-            category: (pub.category || 'باريستا') as MemberCategory,
-            governorate: (pub.governorate || 'بغداد') as IraqiGovernorate,
-            workplace: String(pub.workplace || ''),
-            bio: String(pub.bio || ''),
-            phone: String(priv?.phone || ''),
-            consentTonBonContact: Boolean(priv?.consentTonBonContact ?? true),
-            photo: user.photoURL || undefined,
-            portfolioPhotos: [],
-            lookingForWork: Boolean(pub.lookingForWork),
-            gearList: [],
-            points: Number(pub.points || 0),
-            verified: Boolean(pub.verified),
-            premiumUntil: pub.premiumUntil ? String(pub.premiumUntil) : undefined,
-            isAdmin: user.email === 'coffeano.iq@gmail.com',
-            createdAt: todayIso(),
-          };
-          setMembers((prev) => {
-            const exists = prev.some((m) => m.id === cloudMember.id);
-            const next = exists
-              ? prev.map((m) => (m.id === cloudMember.id ? { ...m, ...cloudMember } : m))
-              : [cloudMember, ...prev];
-            membersRepo.saveAll(next);
-            return next;
-          });
-          setActiveMemberId(cloudMember.id);
-          localStorage.setItem(ACTIVE_MEMBER_KEY, cloudMember.id);
-          const nextRole: UserRoleMode = cloudMember.isAdmin ? 'admin' : 'member';
-          setRoleModeState(nextRole);
-          localStorage.setItem(ROLE_KEY, nextRole);
-        }
-        const cloudRecipes = await fetchCloudRecipes();
-        if (cloudRecipes.length > 0) {
-          setRecipes((prev) => {
-            const existingIds = new Set(prev.map((r) => r.id));
-            const merged = [...cloudRecipes.filter((r) => !existingIds.has(r.id)), ...prev];
-            recipesRepo.saveAll(merged);
-            return merged;
-          });
-        }
-      } catch (err) {
-        console.warn('Cloud hydration notice:', err);
+      if (!user) {
+        setIsAdminUser(false);
+        setAuthReady(true);
+        await hydrateFromFirestore(null, false);
+        return;
       }
+      const adminFlag = await resolveIsAdmin(user);
+      setIsAdminUser(adminFlag);
+      setAuthReady(true);
+      await hydrateFromFirestore(user, adminFlag);
     });
-    return () => unsub();
-  }, []);
+    return () => {
+      clearPhoneRecaptcha();
+      unsub();
+    };
+  }, [hydrateFromFirestore]);
+
+  const reloadData = useCallback(async () => {
+    await hydrateFromFirestore(firebaseUser, isAdminUser);
+  }, [firebaseUser, isAdminUser, hydrateFromFirestore]);
+
+  const currentMember = useMemo(() => {
+    if (!firebaseUser) return null;
+    return members.find((m) => m.id === firebaseUser.uid) || null;
+  }, [firebaseUser, members]);
+
+  const needsProfileCompletion = Boolean(firebaseUser && authReady && !dataLoading && !ownMemberExists);
+
+  // Role is strictly derived from real Firebase Auth + Custom Claims (Default = 'guest')
+  const roleMode: UserRoleMode = useMemo(() => {
+    if (!firebaseUser) return 'guest';
+    if (isAdminUser) return 'admin';
+    if (currentMember) return 'member';
+    return 'guest';
+  }, [firebaseUser, isAdminUser, currentMember]);
+
+  // Open profile completion modal automatically when a newly authenticated user has no member doc yet
+  useEffect(() => {
+    if (needsProfileCompletion && !isAdminUser) {
+      setAuthModalOpen(true);
+    }
+  }, [needsProfileCompletion, isAdminUser]);
 
   const signInWithGoogle = async (): Promise<User | null> => {
     try {
@@ -425,55 +535,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return user;
     } catch (err) {
       console.error('Google Sign-In failed:', err);
-      showToast('تعذّر إكمال تسجيل الدخول عبر Google. يمكنك المحاولة مجدداً.');
+      showToast('تعذّر إكمال تسجيل الدخول عبر Google. حاول مجدداً.', 'error');
       return null;
     }
+  };
+
+  const sendPhoneOtp = async (phoneE164: string, containerId?: string): Promise<ConfirmationResult> => {
+    return sendPhoneOtpFirebase(phoneE164, containerId);
+  };
+
+  const verifyPhoneOtp = async (confirmation: ConfirmationResult, code: string): Promise<User> => {
+    const user = await confirmPhoneOtpFirebase(confirmation, code);
+    showToast('تم التحقق من رقم هاتفك بنجاح');
+    return user;
   };
 
   const signOutCloud = async (): Promise<void> => {
     try {
       await signOutFirebase();
-      setRoleModeState('guest');
-      localStorage.setItem(ROLE_KEY, 'guest');
       showToast('تم تسجيل الخروج بنجاح');
     } catch {
-      showToast('تعذّر تسجيل الخروج');
+      showToast('تعذّر تسجيل الخروج', 'error');
     }
   };
 
   const setLang = (next: Language) => setLangState(next);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 3200);
-  };
-
-  const setRoleMode = (mode: UserRoleMode) => {
-    setRoleModeState(mode);
-    localStorage.setItem(ROLE_KEY, mode);
-    if (mode === 'admin') {
-      setActiveMemberId('m2');
-      localStorage.setItem(ACTIVE_MEMBER_KEY, 'm2');
-      showToast('تم التبديل إلى وضع الإدارة (محمصة طن بن)');
-    } else if (mode === 'member') {
-      const targetId = activeMemberId === 'm2' ? 'm1' : activeMemberId || 'm1';
-      setActiveMemberId(targetId);
-      localStorage.setItem(ACTIVE_MEMBER_KEY, targetId);
-      showToast('تم التبديل إلى وضع العضو');
-    } else {
-      showToast('أنت تتصفح الآن كزائر (بعض الأقسام تتطلب تسجيل عضوية)');
-    }
-  };
-
-  const currentMember = useMemo(() => {
-    if (roleMode === 'guest') return null;
-    if (roleMode === 'admin') {
-      return members.find((m) => m.isAdmin) || members[1] || members[0] || null;
-    }
-    return members.find((m) => m.id === activeMemberId) || members[0] || null;
-  }, [roleMode, members, activeMemberId]);
 
   const route = history[history.length - 1];
   const canGoBack = history.length > 1;
@@ -491,22 +577,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'home';
   }, [route]);
 
+  const pushPath = (target: ScreenRoute) => {
+    const targetPath = routeToPath(target);
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  };
+
   const navigate = (next: ScreenRoute) => {
     setHistory((prev) => [...prev, next]);
-    const targetHash = routeToHash(next);
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
+    pushPath(next);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const goBack = () => {
     setHistory((prev) => {
       const nextStack = prev.length > 1 ? prev.slice(0, -1) : [{ name: 'home' as const }];
-      const targetHash = routeToHash(nextStack[nextStack.length - 1]);
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
-      }
+      pushPath(nextStack[nextStack.length - 1]);
       return nextStack;
     });
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -515,387 +603,630 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const selectMainTab = (tab: MainTab) => {
     const nextRoute: ScreenRoute = { name: tab };
     setHistory([nextRoute]);
-    const targetHash = routeToHash(nextRoute);
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
+    pushPath(nextRoute);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  // Persistence helpers
-  const persistMembers = (next: Member[]) => {
-    setMembers(next);
-    membersRepo.saveAll(next);
-  };
-  const pushNotification = (n: Omit<NotificationItem, 'id' | 'createdAt' | 'read'>) => {
-    const item: NotificationItem = { ...n, id: uid('n'), read: false, createdAt: 'الآن' };
-    const next = [item, ...notifications];
-    setNotifications(next);
-    notificationsRepo.saveAll(next);
-  };
-
-  const addPoints = (memberId: string, pts: number) => {
-    const next = members.map((m) => (m.id === memberId ? { ...m, points: m.points + pts } : m));
-    persistMembers(next);
+  const pushNotification = async (n: Omit<NotificationItem, 'id' | 'createdAt' | 'read'>) => {
+    if (!firebaseUser) return;
+    const item: NotificationItem = { ...n, id: uid('n'), read: false, createdAt: todayIso() };
+    try {
+      await createNotificationInCloud(firebaseUser.uid, item);
+      setNotifications((prev) => [item, ...prev]);
+    } catch (err) {
+      console.warn('Notification write skipped:', err);
+    }
   };
 
-  const registerMember: AppContextValue['registerMember'] = (input) => {
-    const seq = config.nextMemberSeq;
-    const memberId = firebaseUser?.uid || uid('m');
+  const requireSignedIn = (): User | null => {
+    if (!firebaseUser) {
+      setAuthModalOpen(true);
+      showToast('سجّل دخولك أولاً للمتابعة', 'error');
+      return null;
+    }
+    return firebaseUser;
+  };
+
+  // ============================================================================
+  // Auth & Profile Actions
+  // ============================================================================
+
+  const registerMember: AppContextValue['registerMember'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return null;
+
     const newMember: Member = {
-      id: memberId,
-      memberNumber: formatMemberNumber(seq),
+      id: user.uid,
+      memberNumber: generateMemberNumber(),
       fullName: input.fullName.trim(),
       category: input.category,
       governorate: input.governorate,
       workplace: input.workplace.trim(),
       bio: '',
-      phone: input.phone,
-      consentTonBonContact: input.consentTonBonContact,
-      photo: firebaseUser?.photoURL || undefined,
+      phone: input.phone.trim(),
+      // Respect the user's exact consent choice
+      consentTonBonContact: Boolean(input.consentTonBonContact),
+      photo: user.photoURL || undefined,
       portfolioPhotos: [],
       lookingForWork: false,
       gearList: [],
-      points: 20,
+      points: 0,
       verified: false,
-      isAdmin: firebaseUser?.email === 'coffeano.iq@gmail.com',
+      isAdmin: isAdminUser,
       createdAt: todayIso(),
     };
-    const nextMembers = [newMember, ...members.filter((m) => m.id !== memberId)];
-    persistMembers(nextMembers);
-    const nextCfg = { ...config, nextMemberSeq: seq + 1 };
-    setConfig(nextCfg);
-    configRepo.set(nextCfg);
-    setActiveMemberId(newMember.id);
-    localStorage.setItem(ACTIVE_MEMBER_KEY, newMember.id);
-    const nextRole: UserRoleMode = newMember.isAdmin ? 'admin' : 'member';
-    setRoleModeState(nextRole);
-    localStorage.setItem(ROLE_KEY, nextRole);
-    setAuthModalOpen(false);
-    if (firebaseUser) {
-      void upsertMemberToCloud(firebaseUser.uid, newMember, firebaseUser.email || undefined).catch(() => {});
+
+    try {
+      await createMemberInCloud(user.uid, newMember, user.email || undefined);
+      setMembers((prev) => [newMember, ...prev.filter((m) => m.id !== user.uid)]);
+      setOwnMemberExists(true);
+      setAuthModalOpen(false);
+      await pushNotification({
+        recipientId: newMember.id,
+        type: 'system',
+        title: `أهلاً بك يا ${newMember.fullName}!`,
+        body: `صدرت بطاقة عضويتك الرقمية برقم ${newMember.memberNumber}. يمكنك تحميلها من ملفك الشخصي.`,
+        targetScreen: { name: 'profile' },
+      });
+      showToast(`تم حفظ عضويتك! رقمك ${newMember.memberNumber}`);
+      return newMember;
+    } catch (err) {
+      console.error('registerMember failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return null;
     }
-    pushNotification({
-      recipientId: newMember.id,
-      type: 'system',
-      title: `أهلاً بك يا ${newMember.fullName}!`,
-      body: `صدرت بطاقة عضويتك الرقمية برقم ${newMember.memberNumber}. يمكنك تحميلها من ملفك الشخصي.`,
-      targetScreen: { name: 'profile' },
-    });
-    showToast(`مرحباً بك! رقم عضويتك ${newMember.memberNumber}`);
-    return newMember;
   };
 
-  const updateMemberProfile = (memberId: string, patch: Partial<Member>) => {
-    const next = members.map((m) => (m.id === memberId ? { ...m, ...patch } : m));
-    persistMembers(next);
-    const updated = next.find((m) => m.id === memberId);
-    if (firebaseUser && updated && firebaseUser.uid === memberId) {
-      void upsertMemberToCloud(firebaseUser.uid, updated, firebaseUser.email || undefined).catch(() => {});
+  const updateMemberProfile = async (memberId: string, patch: Partial<Member>): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (user.uid !== memberId && !isAdminUser) {
+      showToast('لا يمكنك تعديل ملف عضو آخر', 'error');
+      return false;
     }
-    showToast('تم حفظ التعديلات بنجاح');
+    try {
+      await updateMemberProfileInCloud(memberId, patch, user.email || undefined);
+      setMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, ...patch } : m)));
+      showToast('تم حفظ التعديلات في السحابة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('updateMemberProfile failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
+  // ============================================================================
   // Roasteries & Crops
-  const applyRoastery: AppContextValue['applyRoastery'] = (input) => {
-    const item: Roastery = { ...input, id: uid('r'), status: 'pending', createdAt: todayIso() };
-    const next = [...roasteries, item];
-    setRoasteries(next);
-    roasteriesRepo.saveAll(next);
-    showToast('تم استلام طلب تسجيل المحمصة وهو بانتظار موافقة الإدارة');
-  };
+  // ============================================================================
 
-  const updateRoastery = (id: string, patch: Partial<Roastery>) => {
-    const next = roasteries.map((r) => (r.id === id ? { ...r, ...patch } : r));
-    setRoasteries(next);
-    roasteriesRepo.saveAll(next);
-    showToast('تم تحديث بيانات المحمصة');
-  };
-
-  const addCrop: AppContextValue['addCrop'] = (crop) => {
-    const item: Crop = { ...crop, id: uid('c') };
-    const next = [item, ...crops];
-    setCrops(next);
-    cropsRepo.saveAll(next);
-    showToast('تمت إضافة المحصول بنجاح');
-  };
-
-  const updateCrop = (id: string, patch: Partial<Crop>) => {
-    const next = crops.map((c) => (c.id === id ? { ...c, ...patch } : c));
-    setCrops(next);
-    cropsRepo.saveAll(next);
-    showToast('تم تحديث المحصول');
-  };
-
-  // Recipes & Grinders
-  const addRecipe: AppContextValue['addRecipe'] = (recipe) => {
-    const item: Recipe = { ...recipe, id: uid('rec'), createdAt: todayIso() };
-    const next = [item, ...recipes];
-    setRecipes(next);
-    recipesRepo.saveAll(next);
-    if (firebaseUser && currentMember) {
-      void syncRecipeToCloud(firebaseUser.uid, currentMember.fullName, item).catch(() => {});
+  const applyRoastery: AppContextValue['applyRoastery'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: Roastery = {
+      ...input,
+      id: uid('r'),
+      status: isAdminUser ? 'approved' : 'pending',
+      createdAt: todayIso(),
+    };
+    try {
+      await createRoasteryInCloud(user.uid, item, isAdminUser);
+      setRoasteries((prev) => [item, ...prev]);
+      showToast(
+        isAdminUser
+          ? 'تمت إضافة المحمصة ونشرها بنجاح'
+          : 'تم استلام طلب تسجيل المحمصة وهو بانتظار موافقة الإدارة'
+      );
+      return true;
+    } catch (err) {
+      console.error('applyRoastery failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    if (currentMember) addPoints(currentMember.id, 25);
-    showToast('تم نشر وصفتك وإضافة +25 نقطة لحسابك');
   };
 
-  const updateRecipe = (id: string, patch: Partial<Recipe>) => {
-    const next = recipes.map((r) => (r.id === id ? { ...r, ...patch } : r));
-    setRecipes(next);
-    recipesRepo.saveAll(next);
-    showToast('تم تعديل الوصفة');
+  const updateRoastery = async (id: string, patch: Partial<Roastery>): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await updateRoasteryInCloud(id, patch);
+      setRoasteries((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      showToast('تم تحديث بيانات المحمصة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('updateRoastery failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const deleteRecipe = (id: string) => {
-    const next = recipes.filter((r) => r.id !== id);
-    setRecipes(next);
-    recipesRepo.saveAll(next);
-    showToast('تم حذف الوصفة');
+  const addCrop: AppContextValue['addCrop'] = async (crop) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: Crop = { ...crop, id: uid('c') };
+    try {
+      await createCropInCloud(user.uid, item);
+      setCrops((prev) => [item, ...prev]);
+      showToast('تمت إضافة المحصول بنجاح');
+      return true;
+    } catch (err) {
+      console.error('addCrop failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addGrinder: AppContextValue['addGrinder'] = (grinder) => {
-    const item: Grinder = { ...grinder, id: uid('gr') };
-    const next = [...grinders, item];
-    setGrinders(next);
-    grindersRepo.saveAll(next);
-    showToast('تمت إضافة الطاحونة إلى الدليل');
+  const updateCrop = async (id: string, patch: Partial<Crop>): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await updateCropInCloud(id, patch);
+      setCrops((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+      showToast('تم تحديث المحصول بنجاح');
+      return true;
+    } catch (err) {
+      console.error('updateCrop failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  // Community
-  const addPost = (content: string, photo?: string) => {
-    if (!currentMember) return;
+  // ============================================================================
+  // Recipes & Grinders
+  // ============================================================================
+
+  const addRecipe: AppContextValue['addRecipe'] = async (recipe) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const authorName = currentMember?.fullName || user.displayName || 'عضو';
+    const item: Recipe = { ...recipe, authorId: user.uid, id: uid('rec'), createdAt: todayIso() };
+    try {
+      await createRecipeInCloud(user.uid, authorName, item);
+      setRecipes((prev) => [item, ...prev]);
+      showToast('تم نشر وصفتك وحفظها بنجاح');
+      return true;
+    } catch (err) {
+      console.error('addRecipe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const updateRecipe = async (id: string, patch: Partial<Recipe>): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await updateRecipeInCloud(id, patch);
+      setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      showToast('تم تعديل الوصفة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('updateRecipe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const deleteRecipe = async (id: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deleteRecipeInCloud(id);
+      setRecipes((prev) => prev.filter((r) => r.id !== id));
+      showToast('تم حذف الوصفة');
+      return true;
+    } catch (err) {
+      console.error('deleteRecipe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const addGrinder: AppContextValue['addGrinder'] = async (grinder) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: Grinder = { ...grinder, addedByMemberId: user.uid, id: uid('gr') };
+    try {
+      await createGrinderInCloud(user.uid, item);
+      setGrinders((prev) => [...prev, item]);
+      showToast('تمت إضافة الطاحونة إلى الدليل');
+      return true;
+    } catch (err) {
+      console.error('addGrinder failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  // ============================================================================
+  // Community (Posts, Likes, Comments, Questions, Answers)
+  // ============================================================================
+
+  const addPost = async (content: string, photo?: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const authorName = currentMember?.fullName || user.displayName || 'عضو';
     const item: CommunityPost = {
       id: uid('p'),
-      authorId: currentMember.id,
+      authorId: user.uid,
       content: content.trim(),
       photo,
       likes: [],
       comments: [],
       createdAt: todayIso(),
     };
-    const next = [item, ...posts];
-    setPosts(next);
-    postsRepo.saveAll(next);
-    if (firebaseUser) {
-      void syncPostToCloud(firebaseUser.uid, currentMember.fullName, item).catch(() => {});
+    try {
+      await createPostInCloud(user.uid, authorName, item);
+      setPosts((prev) => [item, ...prev]);
+      showToast('تم نشر مشاركتك بنجاح');
+      return true;
+    } catch (err) {
+      console.error('addPost failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    addPoints(currentMember.id, 15);
-    showToast('تم نشر مشاركتك (+15 نقطة)');
   };
 
-  const deletePost = (postId: string) => {
-    const next = posts.filter((p) => p.id !== postId);
-    setPosts(next);
-    postsRepo.saveAll(next);
-    showToast('تم حذف المنشور');
-  };
-
-  const toggleLikePost = (postId: string) => {
-    if (!currentMember) {
-      setAuthModalOpen(true);
-      return;
+  const deletePost = async (postId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deletePostInCloud(postId);
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      showToast('تم حذف المنشور');
+      return true;
+    } catch (err) {
+      console.error('deletePost failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    const next = posts.map((p) => {
-      if (p.id !== postId) return p;
-      const liked = p.likes.includes(currentMember.id);
-      return {
-        ...p,
-        likes: liked ? p.likes.filter((id) => id !== currentMember.id) : [...p.likes, currentMember.id],
-      };
-    });
-    setPosts(next);
-    postsRepo.saveAll(next);
   };
 
-  const addComment = (postId: string, content: string) => {
-    if (!currentMember) return;
+  const toggleLikePost = async (postId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const target = posts.find((p) => p.id === postId);
+    if (!target) return false;
+    const currentlyLiked = target.likes.includes(user.uid);
+    try {
+      await setPostLikeInCloud(postId, user.uid, !currentlyLiked);
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id !== postId
+            ? p
+            : {
+                ...p,
+                likes: currentlyLiked
+                  ? p.likes.filter((id) => id !== user.uid)
+                  : [...p.likes, user.uid],
+              }
+        )
+      );
+      return true;
+    } catch (err) {
+      console.error('toggleLikePost failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const addComment = async (postId: string, content: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const post = posts.find((p) => p.id === postId);
-    const next = posts.map((p) =>
-      p.id === postId
-        ? {
-            ...p,
-            comments: [
-              ...p.comments,
-              { id: uid('cm'), authorId: currentMember.id, content: content.trim(), createdAt: 'الآن' },
-            ],
-          }
-        : p
-    );
-    setPosts(next);
-    postsRepo.saveAll(next);
-    if (post && post.authorId !== currentMember.id) {
-      pushNotification({
-        recipientId: post.authorId,
-        type: 'comment',
-        title: `تعليق من ${currentMember.fullName}`,
-        body: content.trim(),
-        targetScreen: { name: 'community', subTab: 'posts' },
-      });
+    const commentId = uid('cm');
+    try {
+      await createPostCommentInCloud(commentId, postId, user.uid, content);
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? {
+                ...p,
+                comments: [
+                  ...p.comments,
+                  { id: commentId, authorId: user.uid, content: content.trim(), createdAt: todayIso() },
+                ],
+              }
+            : p
+        )
+      );
+      if (post && post.authorId !== user.uid) {
+        await pushNotification({
+          recipientId: post.authorId,
+          type: 'comment',
+          title: `تعليق من ${currentMember?.fullName || user.displayName || 'عضو'}`,
+          body: content.trim(),
+          targetScreen: { name: 'community', subTab: 'posts' },
+        });
+      }
+      showToast('تمت إضافة تعليقك');
+      return true;
+    } catch (err) {
+      console.error('addComment failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast('تمت إضافة تعليقك');
   };
 
-  const addQuestion = (title: string, details: string) => {
-    if (!currentMember) return;
+  const addQuestion = async (title: string, details: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const item: ExpertQuestion = {
       id: uid('q'),
-      authorId: currentMember.id,
+      authorId: user.uid,
       title: title.trim(),
       details: details.trim(),
       answers: [],
       createdAt: todayIso(),
     };
-    const next = [item, ...questions];
-    setQuestions(next);
-    questionsRepo.saveAll(next);
-    showToast('تم نشر سؤالك للخبراء والمستشارين');
-  };
-
-  const addExpertAnswer = (questionId: string, content: string) => {
-    if (!currentMember) return;
-    const q = questions.find((x) => x.id === questionId);
-    const next = questions.map((item) =>
-      item.id === questionId
-        ? {
-            ...item,
-            answers: [
-              ...item.answers,
-              { id: uid('ans'), expertId: currentMember.id, content: content.trim(), createdAt: todayIso() },
-            ],
-          }
-        : item
-    );
-    setQuestions(next);
-    questionsRepo.saveAll(next);
-    addPoints(currentMember.id, 30);
-    if (q && q.authorId !== currentMember.id) {
-      pushNotification({
-        recipientId: q.authorId,
-        type: 'answer',
-        title: `إجابة خبير على سؤالك`,
-        body: `أجاب ${currentMember.fullName} على: ${q.title}`,
-        targetScreen: { name: 'community', subTab: 'ask' },
-      });
+    try {
+      await createQuestionInCloud(user.uid, item);
+      setQuestions((prev) => [item, ...prev]);
+      showToast('تم نشر سؤالك للخبراء والمستشارين');
+      return true;
+    } catch (err) {
+      console.error('addQuestion failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast('تم نشر إجابتك كخبير (+30 نقطة)');
   };
 
-  const markBestAnswer = (questionId: string, answerId: string) => {
-    const next = questions.map((q) => (q.id === questionId ? { ...q, bestAnswerId: answerId } : q));
-    setQuestions(next);
-    questionsRepo.saveAll(next);
-    showToast('تم تحديد أفضل إجابة');
+  const addExpertAnswer = async (questionId: string, content: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const q = questions.find((x) => x.id === questionId);
+    const answerId = uid('ans');
+    try {
+      await createQuestionAnswerInCloud(answerId, questionId, user.uid, content);
+      setQuestions((prev) =>
+        prev.map((item) =>
+          item.id === questionId
+            ? {
+                ...item,
+                answers: [
+                  ...item.answers,
+                  { id: answerId, expertId: user.uid, content: content.trim(), createdAt: todayIso() },
+                ],
+              }
+            : item
+        )
+      );
+      if (q && q.authorId !== user.uid) {
+        await pushNotification({
+          recipientId: q.authorId,
+          type: 'answer',
+          title: 'إجابة خبير على سؤالك',
+          body: `أجاب ${currentMember?.fullName || user.displayName || 'خبير'} على: ${q.title}`,
+          targetScreen: { name: 'community', subTab: 'ask' },
+        });
+      }
+      showToast('تم نشر إجابتك بنجاح');
+      return true;
+    } catch (err) {
+      console.error('addExpertAnswer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
+  const markBestAnswer = async (questionId: string, answerId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await markBestAnswerInCloud(questionId, answerId);
+      setQuestions((prev) => prev.map((q) => (q.id === questionId ? { ...q, bestAnswerId: answerId } : q)));
+      showToast('تم تحديد أفضل إجابة');
+      return true;
+    } catch (err) {
+      console.error('markBestAnswer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  // ============================================================================
   // Jobs & Salaries
-  const addJob: AppContextValue['addJob'] = (job) => {
-    const item: JobPosting = { ...job, id: uid('j'), createdAt: todayIso() };
-    const next = [item, ...jobs];
-    setJobs(next);
-    jobsRepo.saveAll(next);
-    showToast(job.type === 'shift' ? 'تم نشر الشفت اليومي بنجاح' : 'تم نشر فرصة العمل بنجاح');
+  // ============================================================================
+
+  const addJob: AppContextValue['addJob'] = async (job) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: JobPosting = { ...job, authorId: user.uid, id: uid('j'), createdAt: todayIso() };
+    try {
+      await createJobInCloud(user.uid, item);
+      setJobs((prev) => [item, ...prev]);
+      showToast(job.type === 'shift' ? 'تم نشر الشفت اليومي بنجاح' : 'تم نشر فرصة العمل بنجاح');
+      return true;
+    } catch (err) {
+      console.error('addJob failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addSalaryEntry: AppContextValue['addSalaryEntry'] = (entry) => {
+  const addSalaryEntry: AppContextValue['addSalaryEntry'] = async (entry) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const item: SalaryEntry = { ...entry, id: uid('sal'), createdAt: todayIso() };
-    const next = [item, ...salaries];
-    setSalaries(next);
-    salariesRepo.saveAll(next);
-    showToast('تمت إضافة مساهمتك المجهولة في دليل الرواتب');
+    try {
+      await createSalaryInCloud(user.uid, item);
+      setSalaries((prev) => [item, ...prev]);
+      showToast('تمت إضافة مساهمتك المجهولة في دليل الرواتب');
+      return true;
+    } catch (err) {
+      console.error('addSalaryEntry failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
+  // ============================================================================
   // Used Market
-  const addMarketListing: AppContextValue['addMarketListing'] = (listing) => {
+  // ============================================================================
+
+  const addMarketListing: AppContextValue['addMarketListing'] = async (listing) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const now = todayIso();
+    const sellerName = currentMember?.fullName || user.displayName || 'عضو';
     const item: UsedListing = {
       ...listing,
+      sellerId: user.uid,
       id: uid('u'),
       status: 'pending',
       createdAt: now,
       updatedAt: now,
     };
-    const next = [item, ...marketListings];
-    setMarketListings(next);
-    marketRepo.saveAll(next);
-    if (firebaseUser && currentMember) {
-      void syncMarketListingToCloud(firebaseUser.uid, currentMember.fullName, item).catch(() => {});
+    try {
+      await createMarketListingInCloud(user.uid, sellerName, item);
+      setMarketListings((prev) => [item, ...prev]);
+      showToast('تم إرسال إعلانك للمراجعة، وسيظهر فور موافقة الإدارة');
+      return true;
+    } catch (err) {
+      console.error('addMarketListing failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast('تم إرسال إعلانك للمراجعة، وسيظهر فور موافقة الإدارة');
   };
 
-  const updateMarketListing = (id: string, patch: Partial<UsedListing>) => {
-    // Editing sends listing back to admin review per requirements
-    const next = marketListings.map((u) =>
-      u.id === id ? { ...u, ...patch, status: 'pending' as const, updatedAt: todayIso() } : u
-    );
-    setMarketListings(next);
-    marketRepo.saveAll(next);
-    showToast('تم حفظ التعديل وأُعيد الإعلان لمراجعة الإدارة');
+  const updateMarketListing = async (id: string, patch: Partial<UsedListing>): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await updateMarketListingInCloud(id, { ...patch, status: 'pending' });
+      setMarketListings((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, ...patch, status: 'pending', updatedAt: todayIso() } : u))
+      );
+      showToast('تم حفظ التعديل وأُعيد الإعلان لمراجعة الإدارة');
+      return true;
+    } catch (err) {
+      console.error('updateMarketListing failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const markListingSold = (id: string) => {
-    const next = marketListings.map((u) =>
-      u.id === id ? { ...u, status: 'sold' as const, updatedAt: todayIso() } : u
-    );
-    setMarketListings(next);
-    marketRepo.saveAll(next);
-    showToast('تم تحديث حالة الإعلان إلى «مباع»');
+  const markListingSold = async (id: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await updateMarketListingInCloud(id, { status: 'sold' });
+      setMarketListings((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, status: 'sold', updatedAt: todayIso() } : u))
+      );
+      showToast('تم تحديث حالة الإعلان إلى «مباع»');
+      return true;
+    } catch (err) {
+      console.error('markListingSold failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
+  // ============================================================================
   // Cafes, Journal, Passport, Personal Beans
-  const applyCafe: AppContextValue['applyCafe'] = (input) => {
+  // ============================================================================
+
+  const applyCafe: AppContextValue['applyCafe'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const item: Cafe = {
       ...input,
+      ownerMemberId: user.uid,
       id: uid('cf'),
       ratings: [],
       offers: [],
-      status: 'pending',
+      status: isAdminUser ? 'approved' : 'pending',
       createdAt: todayIso(),
     };
-    const next = [item, ...cafes];
-    setCafes(next);
-    cafesRepo.saveAll(next);
-    showToast('تم إرسال طلب تسجيل الكافيه! سنتواصل وياك على رقمك للتحقق من الملكية وتفعيله');
+    try {
+      await createCafeInCloud(user.uid, item, isAdminUser);
+      setCafes((prev) => [item, ...prev]);
+      showToast(
+        isAdminUser
+          ? 'تمت إضافة الكافيه ونشره بنجاح'
+          : 'تم إرسال طلب تسجيل الكافيه! سنتواصل وياك للتحقق من الملكية وتفعيله'
+      );
+      return true;
+    } catch (err) {
+      console.error('applyCafe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addCafeOffer: AppContextValue['addCafeOffer'] = (cafeId, offer) => {
+  const addCafeOffer: AppContextValue['addCafeOffer'] = async (cafeId, offer) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const newOffer: CafeOffer = { ...offer, id: uid('co'), createdAt: todayIso() };
-    const next = cafes.map((c) =>
-      c.id === cafeId ? { ...c, offers: [newOffer, ...(c.offers || [])] } : c
-    );
-    setCafes(next);
-    cafesRepo.saveAll(next);
-    showToast('تم نشر العرض الجديد في صفحة الكافيه للأعضاء');
+    try {
+      await createCafeOfferInCloud(user.uid, cafeId, newOffer);
+      setCafes((prev) =>
+        prev.map((c) => (c.id === cafeId ? { ...c, offers: [newOffer, ...(c.offers || [])] } : c))
+      );
+      showToast('تم نشر العرض الجديد في صفحة الكافيه');
+      return true;
+    } catch (err) {
+      console.error('addCafeOffer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const deleteCafeOffer: AppContextValue['deleteCafeOffer'] = (cafeId, offerId) => {
-    const next = cafes.map((c) =>
-      c.id === cafeId ? { ...c, offers: (c.offers || []).filter((o) => o.id !== offerId) } : c
-    );
-    setCafes(next);
-    cafesRepo.saveAll(next);
-    showToast('تم حذف العرض من صفحة الكافيه');
+  const deleteCafeOffer: AppContextValue['deleteCafeOffer'] = async (cafeId, offerId) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deleteCafeOfferInCloud(offerId);
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId ? { ...c, offers: (c.offers || []).filter((o) => o.id !== offerId) } : c
+        )
+      );
+      showToast('تم حذف العرض من صفحة الكافيه');
+      return true;
+    } catch (err) {
+      console.error('deleteCafeOffer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addCafeRating = (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>) => {
-    const item: CafeRating = { ...rating, id: uid('cr'), createdAt: todayIso() };
-    const next = cafes.map((c) => (c.id === cafeId ? { ...c, ratings: [item, ...c.ratings] } : c));
-    setCafes(next);
-    cafesRepo.saveAll(next);
-    if (currentMember) addPoints(currentMember.id, 10);
-    showToast('شكراً لتقييمك! تم تحديث ترتيب الكافيهات');
+  const addCafeRating = async (cafeId: string, rating: Omit<CafeRating, 'id' | 'createdAt'>): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: CafeRating = { ...rating, memberId: user.uid, id: uid('cr'), createdAt: todayIso() };
+    try {
+      await createCafeRatingInCloud(user.uid, cafeId, item);
+      setCafes((prev) => prev.map((c) => (c.id === cafeId ? { ...c, ratings: [item, ...c.ratings] } : c)));
+      showToast('شكراً لتقييمك! تم حفظه وتحديث الترتيب');
+      return true;
+    } catch (err) {
+      console.error('addCafeRating failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addJournalEntry: AppContextValue['addJournalEntry'] = (entry) => {
-    const item: TastingJournalEntry = { ...entry, id: uid('tj'), createdAt: todayIso() };
-    const next = [item, ...journalEntries];
-    setJournalEntries(next);
-    journalRepo.saveAll(next);
-    showToast('تم حفظ ملاحظة التذوق في دفترك');
+  const addJournalEntry: AppContextValue['addJournalEntry'] = async (entry) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: TastingJournalEntry = { ...entry, memberId: user.uid, id: uid('tj'), createdAt: todayIso() };
+    try {
+      await createJournalEntryInCloud(user.uid, item);
+      setJournalEntries((prev) => [item, ...prev]);
+      showToast('تم حفظ ملاحظة التذوق في دفترك');
+      return true;
+    } catch (err) {
+      console.error('addJournalEntry failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addPersonalBean: AppContextValue['addPersonalBean'] = (bean) => {
+  const addPersonalBean: AppContextValue['addPersonalBean'] = async (bean) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const createdAt = todayIso();
     const initialRecipe: PersonalBeanRecipe = {
       id: uid('pbr'),
@@ -907,242 +1238,379 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     const item: PersonalBean = {
       ...bean,
+      ownerId: user.uid,
       id: uid('pb'),
       recipes: bean.recipes && bean.recipes.length > 0 ? bean.recipes : [initialRecipe],
       createdAt,
     };
-    const next = [item, ...personalBeans];
-    setPersonalBeans(next);
-    personalBeansRepo.saveAll(next);
-    if (firebaseUser) {
-      void syncPersonalBeanToCloud(firebaseUser.uid, item).catch(() => {});
+    try {
+      await createPersonalBeanInCloud(user.uid, item);
+      setPersonalBeans((prev) => [item, ...prev]);
+      showToast('تمت إضافة المحصول إلى قائمتك الخاصة');
+      return true;
+    } catch (err) {
+      console.error('addPersonalBean failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast('تمت إضافة المحصول إلى قائمتك الخاصة');
   };
 
-  const addRecipeToPersonalBean: AppContextValue['addRecipeToPersonalBean'] = (beanId, recipe) => {
+  const addRecipeToPersonalBean: AppContextValue['addRecipeToPersonalBean'] = async (beanId, recipe) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const existingBean = personalBeans.find((b) => b.id === beanId);
+    if (!existingBean) return false;
     const newRec: PersonalBeanRecipe = { ...recipe, id: uid('pbr'), createdAt: todayIso() };
-    let updatedItem: PersonalBean | null = null;
-    const next = personalBeans.map((b) => {
-      if (b.id !== beanId) return b;
-      const existing = getBeanRecipes(b);
-      updatedItem = {
-        ...b,
-        recipes: [...existing, newRec],
-      };
-      return updatedItem;
-    });
-    setPersonalBeans(next);
-    personalBeansRepo.saveAll(next);
-    if (firebaseUser && updatedItem) {
-      void syncPersonalBeanToCloud(firebaseUser.uid, updatedItem).catch(() => {});
+    const updatedItem: PersonalBean = {
+      ...existingBean,
+      recipes: [...getBeanRecipes(existingBean), newRec],
+    };
+    try {
+      await updatePersonalBeanInCloud(user.uid, updatedItem);
+      setPersonalBeans((prev) => prev.map((b) => (b.id === beanId ? updatedItem : b)));
+      showToast(`تم حفظ وصفة ${recipe.method} لنفس المحصول`);
+      return true;
+    } catch (err) {
+      console.error('addRecipeToPersonalBean failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast(`تم حفظ وصفة ${recipe.method} لنفس المحصول`);
   };
 
-  const deleteRecipeFromPersonalBean: AppContextValue['deleteRecipeFromPersonalBean'] = (beanId, recipeId) => {
-    let updatedItem: PersonalBean | null = null;
-    const next = personalBeans.map((b) => {
-      if (b.id !== beanId) return b;
-      const remaining = getBeanRecipes(b).filter((r) => r.id !== recipeId);
-      if (remaining.length === 0) return b;
-      updatedItem = {
-        ...b,
-        method: remaining[0].method,
-        grindSetting: remaining[0].grindSetting,
-        rating: remaining[0].rating,
-        notes: remaining[0].notes,
-        recipes: remaining,
-      };
-      return updatedItem;
-    });
-    setPersonalBeans(next);
-    personalBeansRepo.saveAll(next);
-    if (firebaseUser && updatedItem) {
-      void syncPersonalBeanToCloud(firebaseUser.uid, updatedItem).catch(() => {});
+  const deleteRecipeFromPersonalBean: AppContextValue['deleteRecipeFromPersonalBean'] = async (
+    beanId,
+    recipeId
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const existingBean = personalBeans.find((b) => b.id === beanId);
+    if (!existingBean) return false;
+    const remaining = getBeanRecipes(existingBean).filter((r) => r.id !== recipeId);
+    if (remaining.length === 0) return false;
+    const updatedItem: PersonalBean = {
+      ...existingBean,
+      method: remaining[0].method,
+      grindSetting: remaining[0].grindSetting,
+      rating: remaining[0].rating,
+      notes: remaining[0].notes,
+      recipes: remaining,
+    };
+    try {
+      await updatePersonalBeanInCloud(user.uid, updatedItem);
+      setPersonalBeans((prev) => prev.map((b) => (b.id === beanId ? updatedItem : b)));
+      showToast('تم حذف الوصفة من المحصول');
+      return true;
+    } catch (err) {
+      console.error('deleteRecipeFromPersonalBean failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast('تم حذف الوصفة من المحصول');
   };
 
-  const deletePersonalBean = (id: string) => {
-    const next = personalBeans.filter((b) => b.id !== id);
-    setPersonalBeans(next);
-    personalBeansRepo.saveAll(next);
-    showToast('تم حذف المحصول من قائمتك');
+  const deletePersonalBean = async (id: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deletePersonalBeanInCloud(user.uid, id);
+      setPersonalBeans((prev) => prev.filter((b) => b.id !== id));
+      showToast('تم حذف المحصول من قائمتك');
+      return true;
+    } catch (err) {
+      console.error('deletePersonalBean failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const togglePassportStamp = (
+  const togglePassportStamp = async (
     targetType: 'cafe' | 'roastery',
     targetId: string,
     targetName: string,
     governorate: IraqiGovernorate
-  ) => {
-    if (!currentMember) {
-      setAuthModalOpen(true);
-      return;
-    }
+  ): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const existing = passportStamps.find(
-      (s) => s.ownerId === currentMember.id && s.targetType === targetType && s.targetId === targetId
+      (s) => s.ownerId === user.uid && s.targetType === targetType && s.targetId === targetId
     );
-    if (existing) {
-      const next = passportStamps.filter((s) => s.id !== existing.id);
-      setPassportStamps(next);
-      passportRepo.saveAll(next);
-      showToast(`تمت إزالة ختم ${targetName}`);
-    } else {
-      const stamp: PassportStamp = {
-        id: uid('st'),
-        ownerId: currentMember.id,
-        targetType,
-        targetId,
-        targetName,
-        governorate,
-        stampedAt: todayIso(),
-      };
-      const next = [stamp, ...passportStamps];
-      setPassportStamps(next);
-      passportRepo.saveAll(next);
-      addPoints(currentMember.id, 10);
-      showToast(`تم ختم جواز القهوة لزيارة ${targetName} (+10 نقاط)`);
+    try {
+      if (existing) {
+        await deletePassportStampInCloud(user.uid, existing.id);
+        setPassportStamps((prev) => prev.filter((s) => s.id !== existing.id));
+        showToast(`تمت إزالة ختم ${targetName}`);
+      } else {
+        const stamp: PassportStamp = {
+          id: uid('st'),
+          ownerId: user.uid,
+          targetType,
+          targetId,
+          targetName,
+          governorate,
+          stampedAt: todayIso(),
+        };
+        await createPassportStampInCloud(user.uid, stamp);
+        setPassportStamps((prev) => [stamp, ...prev]);
+        showToast(`تم ختم جواز القهوة لزيارة ${targetName}`);
+      }
+      return true;
+    } catch (err) {
+      console.error('togglePassportStamp failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
   };
 
+  // ============================================================================
   // Suppliers, Consultations, Events, Contests
-  const applySupplier: AppContextValue['applySupplier'] = (input) => {
+  // ============================================================================
+
+  const applySupplier: AppContextValue['applySupplier'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const item: Supplier = {
       ...input,
+      ownerMemberId: user.uid,
       id: uid('sup'),
-      status: 'pending',
+      status: isAdminUser ? 'approved' : 'pending',
       subscriptionStatus: 'trial',
       posts: [],
       createdAt: todayIso(),
     };
-    const next = [item, ...suppliers];
-    setSuppliers(next);
-    suppliersRepo.saveAll(next);
-    showToast('تم إرسال طلب تسجيل المجهّز! سنتواصل وياك وتُفعّل لك 3 أشهر مجانية فور القبول');
+    try {
+      await createSupplierInCloud(user.uid, item, isAdminUser);
+      setSuppliers((prev) => [item, ...prev]);
+      showToast(
+        isAdminUser
+          ? 'تمت إضافة المجهّز بنجاح'
+          : 'تم إرسال طلب تسجيل المجهّز! سنتواصل وياك وتُفعّل لك 3 أشهر مجانية فور القبول'
+      );
+      return true;
+    } catch (err) {
+      console.error('applySupplier failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const addSupplierPost: AppContextValue['addSupplierPost'] = (supplierId, post) => {
+  const addSupplierPost: AppContextValue['addSupplierPost'] = async (supplierId, post) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const newPost: SupplierPost = { ...post, id: uid('sp'), createdAt: todayIso() };
-    const next = suppliers.map((s) =>
-      s.id === supplierId ? { ...s, posts: [newPost, ...(s.posts || [])] } : s
-    );
-    setSuppliers(next);
-    suppliersRepo.saveAll(next);
-    showToast(`تم نشر «${post.type}» في صفحتك للأعضاء`);
-  };
-
-  const deleteSupplierPost: AppContextValue['deleteSupplierPost'] = (supplierId, postId) => {
-    const next = suppliers.map((s) =>
-      s.id === supplierId ? { ...s, posts: (s.posts || []).filter((p) => p.id !== postId) } : s
-    );
-    setSuppliers(next);
-    suppliersRepo.saveAll(next);
-    showToast('تم حذف المنشور من صفحة المجهّز');
-  };
-
-  const submitConsultation: AppContextValue['submitConsultation'] = (input) => {
-    const item: ConsultationRequest = { ...input, id: uid('con'), status: 'pending', createdAt: todayIso() };
-    const next = [item, ...consultations];
-    setConsultations(next);
-    consultationsRepo.saveAll(next);
-    showToast('تم إرسال طلب استشارة فتح كافيه، سنتواصل وياك قريباً');
-  };
-
-  const toggleEventRsvp = (eventId: string) => {
-    if (!currentMember) {
-      setAuthModalOpen(true);
-      return;
+    try {
+      await createSupplierPostInCloud(user.uid, supplierId, newPost);
+      setSuppliers((prev) =>
+        prev.map((s) => (s.id === supplierId ? { ...s, posts: [newPost, ...(s.posts || [])] } : s))
+      );
+      showToast(`تم نشر «${post.type}» في صفحتك للأعضاء`);
+      return true;
+    } catch (err) {
+      console.error('addSupplierPost failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    const next = events.map((ev) => {
-      if (ev.id !== eventId) return ev;
-      const attending = ev.attendeeIds.includes(currentMember.id);
-      return {
-        ...ev,
-        attendeeIds: attending
-          ? ev.attendeeIds.filter((id) => id !== currentMember.id)
-          : [...ev.attendeeIds, currentMember.id],
-      };
-    });
-    setEvents(next);
-    eventsRepo.saveAll(next);
-    showToast('تم تحديث تسجيلك في الفعالية');
   };
 
-  const submitContestEntry = (contestId: string, title: string, note: string, photo?: string) => {
-    if (!currentMember) return;
-    const next = contests.map((ct) =>
-      ct.id === contestId
-        ? {
-            ...ct,
-            entries: [
-              { id: uid('ce'), memberId: currentMember.id, title: title.trim(), note: note.trim(), photo, voterIds: [currentMember.id] },
-              ...ct.entries,
-            ],
-          }
-        : ct
-    );
-    setContests(next);
-    contestsRepo.saveAll(next);
-    addPoints(currentMember.id, 40);
-    showToast('تم تسجيل مشاركتك في المسابقة (+40 نقطة)');
-  };
-
-  const toggleContestVote = (contestId: string, entryId: string) => {
-    if (!currentMember) {
-      setAuthModalOpen(true);
-      return;
+  const deleteSupplierPost: AppContextValue['deleteSupplierPost'] = async (supplierId, postId) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deleteSupplierPostInCloud(postId);
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === supplierId ? { ...s, posts: (s.posts || []).filter((p) => p.id !== postId) } : s
+        )
+      );
+      showToast('تم حذف المنشور من صفحة المجهّز');
+      return true;
+    } catch (err) {
+      console.error('deleteSupplierPost failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    const next = contests.map((ct) => {
-      if (ct.id !== contestId) return ct;
-      return {
-        ...ct,
-        entries: ct.entries.map((ent) => {
-          if (ent.id !== entryId) return ent;
-          const voted = ent.voterIds.includes(currentMember.id);
-          return {
-            ...ent,
-            voterIds: voted
-              ? ent.voterIds.filter((id) => id !== currentMember.id)
-              : [...ent.voterIds, currentMember.id],
-          };
-        }),
-      };
-    });
-    setContests(next);
-    contestsRepo.saveAll(next);
   };
 
+  const submitConsultation: AppContextValue['submitConsultation'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const item: ConsultationRequest = {
+      ...input,
+      memberId: user.uid,
+      id: uid('con'),
+      status: 'pending',
+      createdAt: todayIso(),
+    };
+    try {
+      await createConsultationInCloud(user.uid, item);
+      setConsultations((prev) => [item, ...prev]);
+      showToast('تم إرسال طلب استشارة فتح كافيه، سنتواصل وياك قريباً');
+      return true;
+    } catch (err) {
+      console.error('submitConsultation failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const toggleEventRsvp = async (eventId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const target = events.find((ev) => ev.id === eventId);
+    if (!target) return false;
+    const attending = target.attendeeIds.includes(user.uid);
+    try {
+      await setEventRsvpInCloud(eventId, user.uid, !attending);
+      setEvents((prev) =>
+        prev.map((ev) =>
+          ev.id !== eventId
+            ? ev
+            : {
+                ...ev,
+                attendeeIds: attending
+                  ? ev.attendeeIds.filter((id) => id !== user.uid)
+                  : [...ev.attendeeIds, user.uid],
+              }
+        )
+      );
+      showToast(attending ? 'تم إلغاء تسجيلك في الفعالية' : 'تم تأكيد حضورك في الفعالية');
+      return true;
+    } catch (err) {
+      console.error('toggleEventRsvp failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const submitContestEntry = async (
+    contestId: string,
+    title: string,
+    note: string,
+    photo?: string
+  ): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const targetContest = contests.find((c) => c.id === contestId);
+    if (!targetContest || isContestClosed(targetContest)) {
+      showToast('أُغلقت هذه المسابقة بانتهاء موعدها المحدد', 'error');
+      return false;
+    }
+    const entryId = uid('ce');
+    try {
+      await createContestEntryInCloud(contestId, entryId, user.uid, title, note, photo);
+      setContests((prev) =>
+        prev.map((ct) =>
+          ct.id === contestId
+            ? {
+                ...ct,
+                entries: [
+                  { id: entryId, memberId: user.uid, title: title.trim(), note: note.trim(), photo, voterIds: [] },
+                  ...ct.entries,
+                ],
+              }
+            : ct
+        )
+      );
+      showToast('تم تسجيل مشاركتك في المسابقة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('submitContestEntry failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const toggleContestVote = async (contestId: string, entryId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const targetContest = contests.find((c) => c.id === contestId);
+    if (!targetContest || isContestClosed(targetContest)) {
+      showToast('انتهى موعد التصويت لهذه المسابقة', 'error');
+      return false;
+    }
+    const targetEntry = targetContest.entries.find((e) => e.id === entryId);
+    if (!targetEntry) return false;
+    const voted = targetEntry.voterIds.includes(user.uid);
+    try {
+      await setContestVoteInCloud(contestId, entryId, user.uid, !voted);
+      setContests((prev) =>
+        prev.map((ct) =>
+          ct.id !== contestId
+            ? ct
+            : {
+                ...ct,
+                entries: ct.entries.map((ent) =>
+                  ent.id !== entryId
+                    ? ent
+                    : {
+                        ...ent,
+                        voterIds: voted
+                          ? ent.voterIds.filter((id) => id !== user.uid)
+                          : [...ent.voterIds, user.uid],
+                      }
+                ),
+              }
+        )
+      );
+      return true;
+    } catch (err) {
+      console.error('toggleContestVote failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  // ============================================================================
   // Premium, Notifications, Safety
-  const submitPremiumRequest: AppContextValue['submitPremiumRequest'] = (input) => {
+  // ============================================================================
+
+  const submitPremiumRequest: AppContextValue['submitPremiumRequest'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const item: PremiumPaymentRequest = {
       ...input,
+      memberId: user.uid,
       id: uid('pr'),
       status: 'pending',
       createdAt: todayIso(),
     };
-    const next = [item, ...premiumRequests];
-    setPremiumRequests(next);
-    premiumRequestsRepo.saveAll(next);
-    if (firebaseUser) {
-      void syncPremiumRequestToCloud(firebaseUser.uid, item).catch(() => {});
+    try {
+      await createPremiumRequestInCloud(user.uid, item);
+      setPremiumRequests((prev) => [item, ...prev]);
+      showToast('تم إرسال طلب تفعيل العضوية المميزة للإدارة');
+      return true;
+    } catch (err) {
+      console.error('submitPremiumRequest failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast('تم إرسال طلب تفعيل العضوية المميزة للإدارة');
   };
 
-  const markAllNotificationsRead = () => {
-    if (!currentMember) return;
-    const next = notifications.map((n) => (n.recipientId === currentMember.id ? { ...n, read: true } : n));
-    setNotifications(next);
-    notificationsRepo.saveAll(next);
+  const markAllNotificationsRead = async (): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const unreadIds = notifications
+      .filter((n) => n.recipientId === user.uid && !n.read)
+      .map((n) => n.id);
+    if (unreadIds.length === 0) return true;
+    try {
+      await markNotificationsReadInCloud(unreadIds);
+      setNotifications((prev) =>
+        prev.map((n) => (n.recipientId === user.uid ? { ...n, read: true } : n))
+      );
+      return true;
+    } catch (err) {
+      console.error('markAllNotificationsRead failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const submitReport = (reason: string) => {
-    if (!reportDraft) return;
+  const submitReport = async (reason: string): Promise<boolean> => {
+    if (!reportDraft) return false;
+    const user = requireSignedIn();
+    if (!user) return false;
     const item: ReportItem = {
       id: uid('rep'),
-      reporterId: currentMember?.id || 'guest',
+      reporterId: user.uid,
       targetType: reportDraft.targetType,
       targetId: reportDraft.targetId,
       targetLabel: reportDraft.targetLabel,
@@ -1150,215 +1618,413 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'pending',
       createdAt: todayIso(),
     };
-    const next = [item, ...reports];
-    setReports(next);
-    reportsRepo.saveAll(next);
-    if (firebaseUser) {
-      void syncReportToCloud(firebaseUser.uid, item).catch(() => {});
+    try {
+      await createReportInCloud(user.uid, item);
+      setReports((prev) => [item, ...prev]);
+      setReportDraft(null);
+      showToast('تم استلام البلاغ وسيتم مراجعته من قبل الإدارة');
+      return true;
+    } catch (err) {
+      console.error('submitReport failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    setReportDraft(null);
-    showToast('تم استلام البلاغ وسيتم مراجعته من قبل الإدارة');
   };
 
-  const blockUser = (memberId: string) => {
-    if (blockedUserIds.includes(memberId)) return;
+  const blockUser = async (memberId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (blockedUserIds.includes(memberId)) return true;
     const next = [...blockedUserIds, memberId];
-    setBlockedUserIds(next);
-    blockedUsersRepo.saveAll(next);
-    showToast('تم حظر المستخدم وإخفاء جميع محتوياته');
+    try {
+      await updateBlockedUsersInCloud(user.uid, next);
+      setBlockedUserIds(next);
+      showToast('تم حظر المستخدم وإخفاء جميع محتوياته');
+      return true;
+    } catch (err) {
+      console.error('blockUser failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const unblockUser = (memberId: string) => {
+  const unblockUser = async (memberId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
     const next = blockedUserIds.filter((id) => id !== memberId);
-    setBlockedUserIds(next);
-    blockedUsersRepo.saveAll(next);
-    showToast('تم إلغاء حظر المستخدم');
+    try {
+      await updateBlockedUsersInCloud(user.uid, next);
+      setBlockedUserIds(next);
+      showToast('تم إلغاء حظر المستخدم');
+      return true;
+    } catch (err) {
+      console.error('unblockUser failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  // Admin moderation actions
-  const adminSetMarketStatus = (id: string, status: UsedListing['status']) => {
+  // ============================================================================
+  // Admin Actions (Strictly protected by Firestore Rules + Custom Claims)
+  // ============================================================================
+
+  const adminSetMarketStatus = async (id: string, status: UsedListing['status']): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const listing = marketListings.find((u) => u.id === id);
-    const next = marketListings.map((u) => (u.id === id ? { ...u, status } : u));
-    setMarketListings(next);
-    marketRepo.saveAll(next);
-    if (listing && status === 'approved') {
-      pushNotification({
-        recipientId: listing.sellerId,
-        type: 'approval',
-        title: 'تمت الموافقة على إعلانك في المستعمل',
-        body: `أصبح إعلان "${listing.title}" ظاهراً الآن لجميع الأعضاء.`,
-        targetScreen: { name: 'market' },
-      });
+    try {
+      await updateMarketListingInCloud(id, { status });
+      setMarketListings((prev) => prev.map((u) => (u.id === id ? { ...u, status } : u)));
+      if (listing && status === 'approved') {
+        await pushNotification({
+          recipientId: listing.sellerId,
+          type: 'approval',
+          title: 'تمت الموافقة على إعلانك في المستعمل',
+          body: `أصبح إعلان "${listing.title}" ظاهراً الآن لجميع الأعضاء.`,
+          targetScreen: { name: 'market' },
+        });
+      }
+      showToast(status === 'approved' ? 'تمت الموافقة على الإعلان' : 'تم رفض الإعلان');
+      return true;
+    } catch (err) {
+      console.error('adminSetMarketStatus failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast(status === 'approved' ? 'تمت الموافقة على الإعلان' : 'تم رفض الإعلان');
   };
 
-  const adminSetRoasteryStatus = (id: string, status: Roastery['status']) => {
-    const next = roasteries.map((r) => (r.id === id ? { ...r, status } : r));
-    setRoasteries(next);
-    roasteriesRepo.saveAll(next);
-    showToast(status === 'approved' ? 'تمت الموافقة على المحمصة' : 'تم رفض الطلب');
+  const adminSetRoasteryStatus = async (id: string, status: Roastery['status']): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    try {
+      await updateRoasteryInCloud(id, { status });
+      setRoasteries((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      showToast(status === 'approved' ? 'تمت الموافقة على المحمصة' : 'تم رفض الطلب');
+      return true;
+    } catch (err) {
+      console.error('adminSetRoasteryStatus failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminSetCafeStatus = (id: string, status: NonNullable<Cafe['status']>) => {
+  const adminSetCafeStatus = async (id: string, status: NonNullable<Cafe['status']>): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const target = cafes.find((c) => c.id === id);
-    const next = cafes.map((c) => (c.id === id ? { ...c, status } : c));
-    setCafes(next);
-    cafesRepo.saveAll(next);
-    if (target && target.ownerMemberId && status === 'approved') {
-      pushNotification({
-        recipientId: target.ownerMemberId,
-        type: 'approval',
-        title: 'تمت الموافقة وتفعيل صفحة كافيهك!',
-        body: `أصبح «${target.name}» ظاهراً الآن على الخريطة ويمكنك نشر العروض للأعضاء وفرص العمل.`,
-        targetScreen: { name: 'cafes', cafeId: target.id },
-      });
+    try {
+      await adminSetCafeStatusInCloud(id, status);
+      setCafes((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
+      if (target?.ownerMemberId && status === 'approved') {
+        await pushNotification({
+          recipientId: target.ownerMemberId,
+          type: 'approval',
+          title: 'تمت الموافقة وتفعيل صفحة كافيهك!',
+          body: `أصبح «${target.name}» ظاهراً الآن على الخريطة ويمكنك نشر العروض للأعضاء.`,
+          targetScreen: { name: 'cafes', cafeId: target.id },
+        });
+      }
+      showToast(status === 'approved' ? 'تم التحقق وتفعيل الكافيه' : 'تم رفض طلب الكافيه');
+      return true;
+    } catch (err) {
+      console.error('adminSetCafeStatus failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast(status === 'approved' ? 'تم التحقق وتفعيل الكافيه على الخريطة والدليل' : 'تم رفض طلب الكافيه');
   };
 
-  const adminSetSupplierStatus = (id: string, status: Supplier['status']) => {
+  const adminSetSupplierStatus = async (id: string, status: Supplier['status']): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const target = suppliers.find((s) => s.id === id);
     const trialEnd = calculateSupplierTrialEndDate(todayIso());
-    const next = suppliers.map((s) =>
-      s.id === id
-        ? {
-            ...s,
-            status,
-            ...(status === 'approved'
-              ? {
-                  subscriptionStatus: 'trial' as const,
-                  trialEndsAt: s.trialEndsAt || trialEnd,
-                }
-              : {}),
-          }
-        : s
-    );
-    setSuppliers(next);
-    suppliersRepo.saveAll(next);
-    if (target && target.ownerMemberId && status === 'approved') {
-      pushNotification({
-        recipientId: target.ownerMemberId,
-        type: 'approval',
-        title: 'تم تفعيل حسابك كمجهّز (3 أشهر مجاناً)!',
-        body: `تمت إضافة «${target.name}» على الخريطة لفترة مجانية 3 أشهر حتى ${trialEnd}. يمكنك الآن نشر عروضك ومنتجاتك.`,
-        targetScreen: { name: 'suppliers' },
-      });
+    const patch: Partial<Supplier> =
+      status === 'approved'
+        ? { status, subscriptionStatus: 'trial', trialEndsAt: target?.trialEndsAt || trialEnd }
+        : { status };
+    try {
+      await adminUpdateSupplierInCloud(id, patch);
+      setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+      if (target?.ownerMemberId && status === 'approved') {
+        await pushNotification({
+          recipientId: target.ownerMemberId,
+          type: 'approval',
+          title: 'تم تفعيل حسابك كمجهّز (3 أشهر مجاناً)!',
+          body: `تمت إضافة «${target.name}» لفترة مجانية 3 أشهر حتى ${patch.trialEndsAt}.`,
+          targetScreen: { name: 'suppliers' },
+        });
+      }
+      showToast(status === 'approved' ? `تم اعتماد المجهّز حتى ${patch.trialEndsAt}` : 'تم رفض طلب المجهّز');
+      return true;
+    } catch (err) {
+      console.error('adminSetSupplierStatus failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast(status === 'approved' ? `تم اعتماد المجهّز وتفعيل 3 أشهر مجانية حتى ${trialEnd}` : 'تم رفض طلب المجهّز');
   };
 
-  const adminUpdateSupplierSubscription: AppContextValue['adminUpdateSupplierSubscription'] = (id, patch) => {
-    const next = suppliers.map((s) =>
-      s.id === id
-        ? {
-            ...s,
-            subscriptionStatus: patch.subscriptionStatus,
-            monthlyPlanIQD: patch.monthlyPlanIQD,
-            subscriptionLabel: patch.subscriptionLabel || s.subscriptionLabel || 'شهرياً',
-            subscriptionEndsAt: patch.subscriptionEndsAt || s.subscriptionEndsAt,
-            trialEndsAt: patch.trialEndsAt || s.trialEndsAt,
-          }
-        : s
-    );
-    setSuppliers(next);
-    suppliersRepo.saveAll(next);
-    showToast('تم تحديث تفاصيل اشتراك المجهّز بنجاح');
+  const adminUpdateSupplierSubscription: AppContextValue['adminUpdateSupplierSubscription'] = async (
+    id,
+    patch
+  ) => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    try {
+      await adminUpdateSupplierInCloud(id, patch);
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                subscriptionStatus: patch.subscriptionStatus,
+                monthlyPlanIQD: patch.monthlyPlanIQD,
+                subscriptionLabel: patch.subscriptionLabel || s.subscriptionLabel || 'شهرياً',
+                subscriptionEndsAt: patch.subscriptionEndsAt || s.subscriptionEndsAt,
+                trialEndsAt: patch.trialEndsAt || s.trialEndsAt,
+              }
+            : s
+        )
+      );
+      showToast('تم تحديث تفاصيل اشتراك المجهّز بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateSupplierSubscription failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminSetConsultationStatus = (id: string, status: ConsultationRequest['status']) => {
-    const next = consultations.map((c) => (c.id === id ? { ...c, status } : c));
-    setConsultations(next);
-    consultationsRepo.saveAll(next);
-    showToast('تم تحديث حالة الاستشارة');
+  const adminSetConsultationStatus = async (
+    id: string,
+    status: ConsultationRequest['status']
+  ): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    try {
+      await adminSetConsultationStatusInCloud(id, status);
+      setConsultations((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
+      showToast('تم تحديث حالة الاستشارة');
+      return true;
+    } catch (err) {
+      console.error('adminSetConsultationStatus failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminApprovePremiumRequest = (reqId: string, approved: boolean) => {
+  const adminApprovePremiumRequest = async (reqId: string, approved: boolean): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const req = premiumRequests.find((r) => r.id === reqId);
-    const nextReqs = premiumRequests.map((r) =>
-      r.id === reqId ? { ...r, status: (approved ? 'approved' : 'rejected') as PremiumPaymentRequest['status'] } : r
-    );
-    setPremiumRequests(nextReqs);
-    premiumRequestsRepo.saveAll(nextReqs);
+    const nextStatus: PremiumPaymentRequest['status'] = approved ? 'approved' : 'rejected';
+    try {
+      await adminSetPremiumRequestStatusInCloud(reqId, nextStatus);
+      setPremiumRequests((prev) => prev.map((r) => (r.id === reqId ? { ...r, status: nextStatus } : r)));
 
-    if (req && approved) {
-      const nextYear = new Date();
-      nextYear.setFullYear(nextYear.getFullYear() + 1);
-      const expiryIso = nextYear.toISOString().slice(0, 10);
-      const nextMembers = members.map((m) => (m.id === req.memberId ? { ...m, premiumUntil: expiryIso } : m));
-      persistMembers(nextMembers);
-      pushNotification({
-        recipientId: req.memberId,
-        type: 'approval',
-        title: 'تم تفعيل عضويتك المميزة!',
-        body: `تهانينا! عضويتك المميزة فعّالة الآن حتى تاريخ ${expiryIso}.`,
-        targetScreen: { name: 'profile' },
-      });
+      if (req && approved) {
+        const nextYear = new Date();
+        nextYear.setFullYear(nextYear.getFullYear() + 1);
+        const expiryIso = nextYear.toISOString().slice(0, 10);
+        await adminUpdateMemberInCloud(req.memberId, { premiumUntil: expiryIso });
+        setMembers((prev) =>
+          prev.map((m) => (m.id === req.memberId ? { ...m, premiumUntil: expiryIso } : m))
+        );
+        await pushNotification({
+          recipientId: req.memberId,
+          type: 'approval',
+          title: 'تم تفعيل عضويتك المميزة!',
+          body: `تهانينا! عضويتك المميزة فعّالة الآن حتى تاريخ ${expiryIso}.`,
+          targetScreen: { name: 'profile' },
+        });
+      }
+      showToast(approved ? 'تم تفعيل العضوية المميزة لمدة سنة' : 'تم رفض طلب الدفع');
+      return true;
+    } catch (err) {
+      console.error('adminApprovePremiumRequest failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
     }
-    showToast(approved ? 'تم تفعيل العضوية المميزة لمدة سنة' : 'تم رفض طلب الدفع');
   };
 
-  const adminResolveReport = (reportId: string, status: ReportItem['status']) => {
-    const next = reports.map((r) => (r.id === reportId ? { ...r, status } : r));
-    setReports(next);
-    reportsRepo.saveAll(next);
-    showToast('تمت معالجة البلاغ');
+  const adminResolveReport = async (reportId: string, status: ReportItem['status']): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    try {
+      await adminSetReportStatusInCloud(reportId, status);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status } : r)));
+      showToast('تمت معالجة البلاغ');
+      return true;
+    } catch (err) {
+      console.error('adminResolveReport failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminToggleVerified = (memberId: string) => {
-    const next = members.map((m) => (m.id === memberId ? { ...m, verified: !m.verified } : m));
-    persistMembers(next);
-    showToast('تم تحديث شارة التوثيق');
+  const adminToggleVerified = async (memberId: string): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    const target = members.find((m) => m.id === memberId);
+    if (!target) return false;
+    const nextVerified = !target.verified;
+    try {
+      await adminUpdateMemberInCloud(memberId, { verified: nextVerified });
+      setMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, verified: nextVerified } : m)));
+      showToast('تم تحديث شارة التوثيق');
+      return true;
+    } catch (err) {
+      console.error('adminToggleVerified failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminSetPremiumExpiry = (memberId: string, expiryIso: string) => {
-    const next = members.map((m) => (m.id === memberId ? { ...m, premiumUntil: expiryIso || undefined } : m));
-    persistMembers(next);
-    showToast('تم تحديث تاريخ العضوية المميزة');
+  const adminSetPremiumExpiry = async (memberId: string, expiryIso: string): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    try {
+      await adminUpdateMemberInCloud(memberId, { premiumUntil: expiryIso || '' });
+      setMembers((prev) =>
+        prev.map((m) => (m.id === memberId ? { ...m, premiumUntil: expiryIso || undefined } : m))
+      );
+      showToast('تم تحديث تاريخ العضوية المميزة');
+      return true;
+    } catch (err) {
+      console.error('adminSetPremiumExpiry failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminSetBaristaOfTheWeek = (memberId: string, note: string) => {
-    const nextCfg = { ...config, baristaOfTheWeekId: memberId, baristaOfTheWeekNote: note };
-    setConfig(nextCfg);
-    configRepo.set(nextCfg);
-    showToast('تم تحديث باريستا الأسبوع بنجاح');
+  const adminSetBaristaOfTheWeek = async (memberId: string, note: string): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    const nextCfg: AppConfig = { ...config, baristaOfTheWeekId: memberId, baristaOfTheWeekNote: note };
+    try {
+      await saveAppConfigInCloud(nextCfg);
+      setConfig(nextCfg);
+      showToast('تم تحديث باريستا الأسبوع بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminSetBaristaOfTheWeek failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminCreateEvent: AppContextValue['adminCreateEvent'] = (event) => {
+  const adminUpdatePaymentConfig = async (
+    paymentEnabled: boolean,
+    paymentAccountLabel: string
+  ): Promise<boolean> => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
+    const nextCfg: AppConfig = {
+      ...config,
+      paymentEnabled,
+      paymentAccountLabel: paymentAccountLabel.trim(),
+    };
+    try {
+      await saveAppConfigInCloud(nextCfg);
+      setConfig(nextCfg);
+      showToast('تم تحديث إعدادات الدفع بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdatePaymentConfig failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminCreateEvent: AppContextValue['adminCreateEvent'] = async (event) => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const item: EventItem = { ...event, id: uid('ev'), attendeeIds: [] };
-    const next = [item, ...events];
-    setEvents(next);
-    eventsRepo.saveAll(next);
-    showToast('تمت إضافة الفعالية الجديدة');
+    try {
+      await createEventInCloud(item);
+      setEvents((prev) => [item, ...prev]);
+      showToast('تمت إضافة الفعالية الجديدة');
+      return true;
+    } catch (err) {
+      console.error('adminCreateEvent failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminCreateContest: AppContextValue['adminCreateContest'] = (contest) => {
+  const adminCreateContest: AppContextValue['adminCreateContest'] = async (contest) => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const item: Contest = { ...contest, id: uid('ct'), entries: [] };
-    const next = [item, ...contests];
-    setContests(next);
-    contestsRepo.saveAll(next);
-    showToast('تم إطلاق المسابقة الجديدة');
+    try {
+      await createContestInCloud(item);
+      setContests((prev) => [item, ...prev]);
+      showToast('تم إطلاق المسابقة الجديدة');
+      return true;
+    } catch (err) {
+      console.error('adminCreateContest failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
-  const adminCreateLesson: AppContextValue['adminCreateLesson'] = (lesson) => {
+  const adminCreateLesson: AppContextValue['adminCreateLesson'] = async (lesson) => {
+    if (!isAdminUser) {
+      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+      return false;
+    }
     const item: Lesson = { ...lesson, id: uid('les') };
-    const next = [item, ...lessons];
-    setLessons(next);
-    lessonsRepo.saveAll(next);
-    showToast('تمت إضافة الدرس الجديد');
+    try {
+      await createLessonInCloud(item);
+      setLessons((prev) => [item, ...prev]);
+      showToast('تمت إضافة الدرس الجديد');
+      return true;
+    } catch (err) {
+      console.error('adminCreateLesson failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
   };
 
   const unreadNotificationsCount = useMemo(() => {
-    if (!currentMember) return 0;
-    return notifications.filter((n) => n.recipientId === currentMember.id && !n.read).length;
-  }, [notifications, currentMember]);
+    if (!firebaseUser) return 0;
+    return notifications.filter((n) => n.recipientId === firebaseUser.uid && !n.read).length;
+  }, [notifications, firebaseUser]);
 
   const value: AppContextValue = {
     lang,
     setLang,
     t: TRANSLATIONS[lang],
     roleMode,
-    setRoleMode,
+    isAdminUser,
+    needsProfileCompletion,
     currentMember,
     route,
     activeTab,
@@ -1372,7 +2038,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuthModalOpen,
     firebaseUser,
     authReady,
+    dataLoading,
+    dataError,
+    reloadData,
     signInWithGoogle,
+    sendPhoneOtp,
+    verifyPhoneOtp,
     signOutCloud,
     reportDraft,
     openReportModal: setReportDraft,
@@ -1404,7 +2075,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     unreadNotificationsCount,
     registerMember,
     updateMemberProfile,
-    addPoints,
     applyRoastery,
     updateRoastery,
     addCrop,
@@ -1458,6 +2128,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminToggleVerified,
     adminSetPremiumExpiry,
     adminSetBaristaOfTheWeek,
+    adminUpdatePaymentConfig,
     adminCreateEvent,
     adminCreateContest,
     adminCreateLesson,

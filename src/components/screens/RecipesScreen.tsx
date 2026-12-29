@@ -584,6 +584,8 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                   <img
                     src={recipePhoto}
                     alt="معاينة صورة الوصفة"
+                    loading="lazy"
+                    decoding="async"
                     className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]"
                   />
                   <label className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/70 text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#C49A3F]">
@@ -957,6 +959,8 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                   <img
                     src={grPhoto}
                     alt="معاينة صورة الطاحونة"
+                    loading="lazy"
+                    decoding="async"
                     className="w-14 h-14 rounded-xl object-cover border border-[#E6D8C6]"
                   />
                   <label className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/70 text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#C49A3F]">

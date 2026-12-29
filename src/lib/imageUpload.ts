@@ -1,15 +1,22 @@
 /**
- * Client-side canvas image compressor so uploaded member photos, recipe photos,
- * market photos, and contest entries stay lightweight (~40-80KB JPEG) and never
- * exhaust browser storage or exceed document budgets.
+ * Client-side canvas image compressor: converts uploaded images to WebP
+ * (falling back to JPEG if WebP encoding isn't supported) and ensures the
+ * final payload stays under 150 KB so Firestore docs and mobile loads stay fast.
  */
+const MAX_UPLOAD_BYTES = 145 * 1024;
+
+function estimateDataUrlBytes(dataUrl: string): number {
+  const base64 = dataUrl.split(',')[1] || '';
+  return Math.ceil((base64.length * 3) / 4);
+}
+
 export async function compressImageFile(
   file: File,
   options: { maxWidth?: number; maxHeight?: number; quality?: number } = {}
 ): Promise<string> {
   const maxWidth = options.maxWidth ?? 900;
   const maxHeight = options.maxHeight ?? 900;
-  const quality = options.quality ?? 0.74;
+  const initialQuality = options.quality ?? 0.76;
 
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -47,8 +54,17 @@ export async function compressImageFile(
       ctx.fillStyle = '#FFFDF9';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
+
       try {
-        resolve(canvas.toDataURL('image/jpeg', quality));
+        const supportsWebp = canvas.toDataURL('image/webp', 0.7).startsWith('data:image/webp');
+        const mime = supportsWebp ? 'image/webp' : 'image/jpeg';
+        let q = initialQuality;
+        let out = canvas.toDataURL(mime, q);
+        while (estimateDataUrlBytes(out) > MAX_UPLOAD_BYTES && q > 0.32) {
+          q = Number((q - 0.1).toFixed(2));
+          out = canvas.toDataURL(mime, q);
+        }
+        resolve(out);
       } catch {
         resolve(rawDataUrl);
       }

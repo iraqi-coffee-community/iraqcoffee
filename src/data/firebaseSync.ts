@@ -1,6 +1,14 @@
-import { signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  ConfirmationResult,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -8,23 +16,104 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import {
+  AppConfig,
+  BrewMethod,
+  Cafe,
+  CafeOffer,
+  CafeRating,
   CommunityPost,
+  ConsultationRequest,
+  Contest,
+  ContestEntry,
+  Crop,
+  EventItem,
+  ExpertAnswer,
+  ExpertQuestion,
+  Grinder,
+  GrinderType,
+  IraqiGovernorate,
+  JobPosting,
+  Lesson,
   Member,
+  MemberCategory,
+  MemberLevel,
+  NotificationItem,
+  PassportStamp,
   PersonalBean,
+  PersonalBeanRecipe,
+  PostComment,
   PremiumPaymentRequest,
   Recipe,
   ReportItem,
+  Roastery,
+  SalaryEntry,
+  ScreenRoute,
+  Supplier,
+  SupplierCategory,
+  SupplierPost,
+  SupplierPostType,
+  SupplierSubscriptionStatus,
+  TastingJournalEntry,
   UsedListing,
 } from '../types';
+import { SEED_CONFIG } from './seed';
 
-export interface CloudMemberRecord {
-  publicDoc: Record<string, unknown> | null;
-  privateDoc: Record<string, unknown> | null;
+const OWNER_ADMIN_EMAIL = 'coffeano.iq@gmail.com';
+
+const sanitizeId = (raw: string): string =>
+  raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `id_${Date.now()}`;
+
+const toIsoDate = (val: unknown): string => {
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString().slice(0, 10);
+  }
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+  }
+  if (typeof val === 'string' && val.length >= 8) {
+    return val.slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+};
+
+const stripUndefined = <T extends Record<string, unknown>>(obj: T): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+};
+
+// Keep phone matching Firestore rule `^07[3-9][0-9]{8}$`
+const normalizePhoneForRule = (raw: string): string => {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('9647') && digits.length === 13) return `0${digits.slice(3)}`;
+  if (digits.startsWith('07') && digits.length === 11) return digits;
+  return digits.slice(0, 15);
+};
+
+// ============================================================================
+// Authentication (Google Sign-In + Real Firebase Phone Auth + Custom Claims)
+// ============================================================================
+
+let activeRecaptcha: RecaptchaVerifier | null = null;
+
+export function clearPhoneRecaptcha(): void {
+  if (activeRecaptcha) {
+    try {
+      activeRecaptcha.clear();
+    } catch {
+      // ignore cleanup errors
+    }
+    activeRecaptcha = null;
+  }
 }
 
 export async function signInWithGoogleFirebase(): Promise<User> {
@@ -32,235 +121,1815 @@ export async function signInWithGoogleFirebase(): Promise<User> {
   return result.user;
 }
 
+export async function sendPhoneOtpFirebase(
+  phoneE164: string,
+  containerId = 'iqc-recaptcha-container'
+): Promise<ConfirmationResult> {
+  clearPhoneRecaptcha();
+  const containerEl = document.getElementById(containerId);
+  if (!containerEl) {
+    throw new Error('لم يتم العثور على عنصر التحقق الأمني (reCAPTCHA). أعد المحاولة.');
+  }
+  activeRecaptcha = new RecaptchaVerifier(auth, containerEl, {
+    size: 'invisible',
+  });
+  await activeRecaptcha.render();
+  return signInWithPhoneNumber(auth, phoneE164, activeRecaptcha);
+}
+
+export async function confirmPhoneOtpFirebase(
+  confirmation: ConfirmationResult,
+  smsCode: string
+): Promise<User> {
+  const cred = await confirmation.confirm(smsCode.trim());
+  clearPhoneRecaptcha();
+  return cred.user;
+}
+
 export async function signOutFirebase(): Promise<void> {
+  clearPhoneRecaptcha();
   await signOut(auth);
 }
 
-export async function fetchMemberFromCloud(uid: string): Promise<CloudMemberRecord> {
-  const pubPath = `members_public/${uid}`;
-  const privPath = `members_private/${uid}`;
+/**
+ * Resolves admin status primarily from Firebase Custom Claims (`admin: true`),
+ * backed by `admins/{uid}` allowlist and verified owner email matching firestore.rules.
+ */
+export async function resolveIsAdmin(user: User): Promise<boolean> {
   try {
-    const [pubSnap, privSnap] = await Promise.all([
-      getDoc(doc(db, 'members_public', uid)),
-      getDoc(doc(db, 'members_private', uid)),
-    ]);
-    return {
-      publicDoc: pubSnap.exists() ? pubSnap.data() : null,
-      privateDoc: privSnap.exists() ? privSnap.data() : null,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `${pubPath} | ${privPath}`);
+    const tokenResult = await user.getIdTokenResult();
+    if (tokenResult.claims?.admin === true) return true;
+  } catch {
+    // continue to fallback checks
   }
+  if (user.emailVerified && user.email?.toLowerCase() === OWNER_ADMIN_EMAIL) {
+    return true;
+  }
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    if (adminSnap.exists()) return true;
+  } catch {
+    // non-admin or offline
+  }
+  return false;
 }
 
-export async function upsertMemberToCloud(uid: string, member: Member, email?: string): Promise<void> {
+// ============================================================================
+// Firestore Full Data Hydration (Public + Authenticated)
+// ============================================================================
+
+export interface PublicDirectoryPayload {
+  roasteries: Roastery[];
+  crops: Crop[];
+  grinders: Grinder[];
+  recipes: Recipe[];
+  marketListings: UsedListing[];
+  cafes: Cafe[];
+  suppliers: Supplier[];
+  events: EventItem[];
+  contests: Contest[];
+  lessons: Lesson[];
+  config: AppConfig;
+}
+
+export interface AuthenticatedPayload {
+  members: Member[];
+  ownMemberExists: boolean;
+  blockedUserIds: string[];
+  posts: CommunityPost[];
+  questions: ExpertQuestion[];
+  jobs: JobPosting[];
+  salaries: SalaryEntry[];
+  consultations: ConsultationRequest[];
+  personalBeans: PersonalBean[];
+  passportStamps: PassportStamp[];
+  journalEntries: TastingJournalEntry[];
+  notifications: NotificationItem[];
+  reports: ReportItem[];
+  premiumRequests: PremiumPaymentRequest[];
+  // Additional non-approved or private-enriched records visible to owner/admin
+  extraRoasteries: Roastery[];
+  extraMarketListings: UsedListing[];
+  extraCafes: Cafe[];
+  extraSuppliers: Supplier[];
+  cafePrivatePhones: Record<string, string>;
+  supplierPrivatePhones: Record<string, string>;
+}
+
+const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => ({
+  id,
+  name: String(d.name || ''),
+  city: (d.city || 'بغداد') as IraqiGovernorate,
+  about: String(d.about || ''),
+  phone: String(d.phone || ''),
+  instagram: String(d.instagram || ''),
+  address: String(d.address || ''),
+  logoText: String(d.logoText || String(d.name || '').slice(0, 2)),
+  coverImage: d.coverImage ? String(d.coverImage) : undefined,
+  isOfficialSponsor: Boolean(d.isOfficialSponsor),
+  status: (d.status || 'approved') as Roastery['status'],
+  createdAt: toIsoDate(d.createdAt),
+});
+
+const mapCrop = (id: string, d: Record<string, unknown>): Crop => ({
+  id,
+  roasteryId: String(d.roasteryId || ''),
+  name: String(d.name || ''),
+  origin: String(d.origin || ''),
+  region: String(d.region || ''),
+  process: String(d.process || ''),
+  variety: String(d.variety || ''),
+  altitude: String(d.altitude || ''),
+  roastLevel: (d.roastLevel || 'متوسط') as Crop['roastLevel'],
+  tastingNotes: Array.isArray(d.tastingNotes) ? d.tastingNotes.map(String) : [],
+  priceIQD: Number(d.priceIQD || 0),
+  weightGrams: Number(d.weightGrams || 250),
+  photo: d.photo ? String(d.photo) : undefined,
+  available: d.available !== false,
+});
+
+const mapGrinder = (id: string, d: Record<string, unknown>): Grinder => ({
+  id,
+  name: String(d.name || ''),
+  brand: String(d.brand || ''),
+  type: (d.type || 'يدوية') as GrinderType,
+  addedByMemberId: String(d.addedByMemberId || ''),
+});
+
+const mapRecipe = (id: string, d: Record<string, unknown>): Recipe => ({
+  id,
+  authorId: String(d.authorUid || ''),
+  title: String(d.title || ''),
+  cropId: d.cropId ? String(d.cropId) : undefined,
+  customCoffeeName: d.customCoffeeName ? String(d.customCoffeeName) : undefined,
+  method: (d.method || 'V60') as BrewMethod,
+  doseGrams: Number(d.doseGrams || 16),
+  yieldGrams: typeof d.yieldGrams === 'number' ? d.yieldGrams : undefined,
+  waterMl: Number(d.waterMl || 250),
+  tempC: Number(d.tempC || 92),
+  timeDisplay: String(d.timeDisplay || '2:45'),
+  grinderId: String(d.grinderId || ''),
+  grindSetting: String(d.grindSetting || ''),
+  steps: Array.isArray(d.steps) ? d.steps.map(String) : [],
+  photo: d.photo ? String(d.photo) : undefined,
+  createdAt: toIsoDate(d.createdAt),
+});
+
+const mapMarketListing = (id: string, d: Record<string, unknown>): UsedListing => ({
+  id,
+  sellerId: String(d.sellerUid || ''),
+  title: String(d.title || ''),
+  description: String(d.description || ''),
+  priceIQD: Number(d.priceIQD || 0),
+  governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+  photos: Array.isArray(d.photos) ? d.photos.map(String) : [],
+  contact: String(d.contact || ''),
+  status: (d.status || 'pending') as UsedListing['status'],
+  createdAt: toIsoDate(d.createdAt),
+  updatedAt: toIsoDate(d.updatedAt || d.createdAt),
+});
+
+const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => ({
+  id,
+  name: String(d.name || ''),
+  governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+  neighborhood: String(d.neighborhood || ''),
+  about: String(d.about || ''),
+  specialty: String(d.specialty || ''),
+  photo: d.photo ? String(d.photo) : undefined,
+  status: (d.status || 'approved') as NonNullable<Cafe['status']>,
+  ownerMemberId: d.ownerUid ? String(d.ownerUid) : undefined,
+  instagram: d.instagram ? String(d.instagram) : undefined,
+  lat: typeof d.lat === 'number' ? d.lat : undefined,
+  lng: typeof d.lng === 'number' ? d.lng : undefined,
+  ratings: [],
+  offers: [],
+  createdAt: toIsoDate(d.createdAt),
+});
+
+const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => ({
+  id,
+  name: String(d.name || ''),
+  category: (d.category || 'بن ومحاصيل') as SupplierCategory,
+  governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+  address: d.address ? String(d.address) : undefined,
+  about: String(d.about || ''),
+  contact: String(d.contact || ''),
+  ownerMemberId: d.ownerUid ? String(d.ownerUid) : undefined,
+  lat: typeof d.lat === 'number' ? d.lat : undefined,
+  lng: typeof d.lng === 'number' ? d.lng : undefined,
+  monthlyPlanIQD: Number(d.monthlyPlanIQD || 0),
+  subscriptionStatus: (d.subscriptionStatus || 'trial') as SupplierSubscriptionStatus,
+  trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
+  subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
+  subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
+  posts: [],
+  status: (d.status || 'approved') as Supplier['status'],
+  createdAt: toIsoDate(d.createdAt),
+});
+
+export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload> {
+  const [
+    roasteriesSnap,
+    cropsSnap,
+    grindersSnap,
+    recipesSnap,
+    marketSnap,
+    cafesSnap,
+    cafeRatingsSnap,
+    cafeOffersSnap,
+    suppliersSnap,
+    supplierPostsSnap,
+    eventsSnap,
+    eventRsvpsSnap,
+    contestsSnap,
+    contestEntriesSnap,
+    contestVotesSnap,
+    lessonsSnap,
+    configSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'roasteries'), where('status', '==', 'approved'), limit(100))),
+    getDocs(query(collection(db, 'crops'), where('priceIQD', '>=', 0), limit(200))),
+    getDocs(query(collection(db, 'grinders'), where('type', 'in', ['يدوية', 'كهربائية', 'تجارية']), limit(100))),
+    getDocs(query(collection(db, 'recipes'), where('doseGrams', '>', 0), limit(150))),
+    getDocs(query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150))),
+    getDocs(query(collection(db, 'cafes'), where('status', '==', 'approved'), limit(150))),
+    getDocs(query(collection(db, 'cafe_ratings'), where('coffee', '>=', 1), limit(400))),
+    getDocs(query(collection(db, 'cafe_offers'), where('title', '>', ''), limit(200))),
+    getDocs(query(collection(db, 'suppliers'), where('status', '==', 'approved'), limit(150))),
+    getDocs(query(collection(db, 'supplier_posts'), where('title', '>', ''), limit(200))),
+    getDocs(query(collection(db, 'events'), where('date', '>=', '2000-01-01'), limit(100))),
+    getDocs(query(collection(db, 'event_rsvps'), where('userUid', '>', ''), limit(500))),
+    getDocs(query(collection(db, 'contests'), where('deadline', '>=', '2000-01-01'), limit(50))),
+    getDocs(query(collection(db, 'contest_entries'), where('title', '>', ''), limit(300))),
+    getDocs(query(collection(db, 'contest_votes'), where('voterUid', '>', ''), limit(600))),
+    getDocs(query(collection(db, 'lessons'), where('durationMin', '>=', 1), limit(100))),
+    getDoc(doc(db, 'app_config', 'main')).catch(() => null),
+  ]);
+
+  const ratingsByCafe = new Map<string, CafeRating[]>();
+  cafeRatingsSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const cafeId = String(d.cafeId || '');
+    if (!cafeId) return;
+    const item: CafeRating = {
+      id: docSnap.id,
+      memberId: String(d.memberUid || ''),
+      coffee: Number(d.coffee || 5),
+      service: Number(d.service || 5),
+      place: Number(d.place || 5),
+      note: d.note ? String(d.note) : undefined,
+      createdAt: toIsoDate(d.createdAt),
+    };
+    const arr = ratingsByCafe.get(cafeId) || [];
+    arr.push(item);
+    ratingsByCafe.set(cafeId, arr);
+  });
+
+  const offersByCafe = new Map<string, CafeOffer[]>();
+  cafeOffersSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const cafeId = String(d.cafeId || '');
+    if (!cafeId) return;
+    const item: CafeOffer = {
+      id: docSnap.id,
+      title: String(d.title || ''),
+      details: String(d.details || ''),
+      discountLabel: d.discountLabel ? String(d.discountLabel) : undefined,
+      memberCardRequired: d.memberCardRequired !== false,
+      validUntil: d.validUntil ? String(d.validUntil) : undefined,
+      createdAt: toIsoDate(d.createdAt),
+    };
+    const arr = offersByCafe.get(cafeId) || [];
+    arr.push(item);
+    offersByCafe.set(cafeId, arr);
+  });
+
+  const cafes = cafesSnap.docs.map((docSnap) => {
+    const base = mapCafeBase(docSnap.id, docSnap.data());
+    return {
+      ...base,
+      ratings: ratingsByCafe.get(docSnap.id) || [],
+      offers: offersByCafe.get(docSnap.id) || [],
+    };
+  });
+
+  const postsBySupplier = new Map<string, SupplierPost[]>();
+  supplierPostsSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const supplierId = String(d.supplierId || '');
+    if (!supplierId) return;
+    const item: SupplierPost = {
+      id: docSnap.id,
+      type: (d.type || 'عرض خاص') as SupplierPostType,
+      title: String(d.title || ''),
+      details: String(d.details || ''),
+      priceIQD: typeof d.priceIQD === 'number' ? d.priceIQD : undefined,
+      createdAt: toIsoDate(d.createdAt),
+    };
+    const arr = postsBySupplier.get(supplierId) || [];
+    arr.push(item);
+    postsBySupplier.set(supplierId, arr);
+  });
+
+  const suppliers = suppliersSnap.docs.map((docSnap) => {
+    const base = mapSupplierBase(docSnap.id, docSnap.data());
+    return {
+      ...base,
+      posts: postsBySupplier.get(docSnap.id) || [],
+    };
+  });
+
+  const rsvpsByEvent = new Map<string, string[]>();
+  eventRsvpsSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const evId = String(d.eventId || '');
+    const uId = String(d.userUid || '');
+    if (!evId || !uId) return;
+    const arr = rsvpsByEvent.get(evId) || [];
+    if (!arr.includes(uId)) arr.push(uId);
+    rsvpsByEvent.set(evId, arr);
+  });
+
+  const events: EventItem[] = eventsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      title: String(d.title || ''),
+      date: String(d.date || ''),
+      time: String(d.time || ''),
+      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+      location: String(d.location || ''),
+      description: String(d.description || ''),
+      attendeeIds: rsvpsByEvent.get(docSnap.id) || [],
+    };
+  });
+
+  const votesByEntry = new Map<string, string[]>();
+  contestVotesSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const entryId = String(d.entryId || '');
+    const voterUid = String(d.voterUid || '');
+    if (!entryId || !voterUid) return;
+    const arr = votesByEntry.get(entryId) || [];
+    if (!arr.includes(voterUid)) arr.push(voterUid);
+    votesByEntry.set(entryId, arr);
+  });
+
+  const entriesByContest = new Map<string, ContestEntry[]>();
+  contestEntriesSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const contestId = String(d.contestId || '');
+    if (!contestId) return;
+    const item: ContestEntry = {
+      id: docSnap.id,
+      memberId: String(d.memberUid || ''),
+      title: String(d.title || ''),
+      note: String(d.note || ''),
+      photo: d.photo ? String(d.photo) : undefined,
+      voterIds: votesByEntry.get(docSnap.id) || [],
+    };
+    const arr = entriesByContest.get(contestId) || [];
+    arr.push(item);
+    entriesByContest.set(contestId, arr);
+  });
+
+  const contests: Contest[] = contestsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      title: String(d.title || ''),
+      category: (d.category || 'لاتيه آرت') as Contest['category'],
+      prize: String(d.prize || ''),
+      deadline: String(d.deadline || ''),
+      description: String(d.description || ''),
+      bannerImage: d.bannerImage ? String(d.bannerImage) : undefined,
+      active: d.active !== false,
+      entries: entriesByContest.get(docSnap.id) || [],
+    };
+  });
+
+  const lessons: Lesson[] = lessonsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      title: String(d.title || ''),
+      level: (d.level || 'مبتدئ') as MemberLevel,
+      durationMin: Number(d.durationMin || 5),
+      instructor: String(d.instructor || ''),
+      summary: String(d.summary || ''),
+      body: Array.isArray(d.body) ? d.body.map(String) : [],
+    };
+  });
+
+  const cfgData = configSnap && configSnap.exists() ? configSnap.data() : null;
+  const config: AppConfig = {
+    baristaOfTheWeekId: cfgData?.baristaOfTheWeekId ? String(cfgData.baristaOfTheWeekId) : '',
+    baristaOfTheWeekNote: cfgData?.baristaOfTheWeekNote ? String(cfgData.baristaOfTheWeekNote) : '',
+    nextMemberSeq: SEED_CONFIG.nextMemberSeq,
+    paymentEnabled: Boolean(cfgData?.paymentEnabled),
+    paymentAccountLabel: cfgData?.paymentAccountLabel ? String(cfgData.paymentAccountLabel) : '',
+  };
+
+  return {
+    roasteries: roasteriesSnap.docs.map((d) => mapRoastery(d.id, d.data())),
+    crops: cropsSnap.docs.map((d) => mapCrop(d.id, d.data())),
+    grinders: grindersSnap.docs.map((d) => mapGrinder(d.id, d.data())),
+    recipes: recipesSnap.docs.map((d) => mapRecipe(d.id, d.data())),
+    marketListings: marketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
+    cafes,
+    suppliers,
+    events,
+    contests,
+    lessons,
+    config,
+  };
+}
+
+export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Promise<AuthenticatedPayload> {
+  const [
+    membersPubSnap,
+    ownPrivSnap,
+    allPrivSnap,
+    personalBeansSnap,
+    passportSnap,
+    journalSnap,
+    notificationsSnap,
+    postsSnap,
+    commentsSnap,
+    likesSnap,
+    questionsSnap,
+    answersSnap,
+    jobsSnap,
+    salariesSnap,
+    consultationsSnap,
+    premiumReqSnap,
+    reportsSnap,
+    extraRoasteriesSnap,
+    extraMarketSnap,
+    extraCafesSnap,
+    extraSuppliersSnap,
+    cafesPrivSnap,
+    suppliersPrivSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
+    getDoc(doc(db, 'members_private', uid)).catch(() => null),
+    isAdmin ? getDocs(query(collection(db, 'members_private'), limit(250))) : Promise.resolve(null),
+    getDocs(query(collection(db, 'members_private', uid, 'personal_beans'), where('ownerUid', '==', uid), limit(100))).catch(() => null),
+    getDocs(query(collection(db, 'members_private', uid, 'passport_stamps'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
+    getDocs(query(collection(db, 'members_private', uid, 'tasting_journals'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
+    isAdmin
+      ? getDocs(query(collection(db, 'notifications'), limit(150)))
+      : getDocs(query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(100))),
+    getDocs(query(collection(db, 'posts'), where('content', '>', ''), limit(150))),
+    getDocs(query(collection(db, 'post_comments'), where('content', '>', ''), limit(400))),
+    getDocs(query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(600))),
+    getDocs(query(collection(db, 'questions'), where('title', '>', ''), limit(150))),
+    getDocs(query(collection(db, 'question_answers'), where('content', '>', ''), limit(300))),
+    getDocs(query(collection(db, 'jobs'), where('type', 'in', ['opening', 'shift']), limit(150))),
+    getDocs(query(collection(db, 'salaries'), where('monthlyIQD', '>=', 50000), limit(200))),
+    isAdmin
+      ? getDocs(query(collection(db, 'consultations'), limit(150)))
+      : getDocs(query(collection(db, 'consultations'), where('memberUid', '==', uid), limit(50))),
+    isAdmin
+      ? getDocs(query(collection(db, 'premium_requests'), limit(150)))
+      : getDocs(query(collection(db, 'premium_requests'), where('memberUid', '==', uid), limit(50))),
+    isAdmin
+      ? getDocs(query(collection(db, 'reports'), limit(150)))
+      : getDocs(query(collection(db, 'reports'), where('reporterUid', '==', uid), limit(50))),
+    isAdmin
+      ? getDocs(query(collection(db, 'roasteries'), limit(150)))
+      : getDocs(query(collection(db, 'roasteries'), where('ownerUid', '==', uid), limit(50))),
+    isAdmin
+      ? getDocs(query(collection(db, 'market_listings'), limit(200)))
+      : getDocs(query(collection(db, 'market_listings'), where('sellerUid', '==', uid), limit(50))),
+    isAdmin
+      ? getDocs(query(collection(db, 'cafes'), limit(200)))
+      : getDocs(query(collection(db, 'cafes'), where('ownerUid', '==', uid), limit(50))),
+    isAdmin
+      ? getDocs(query(collection(db, 'suppliers'), limit(200)))
+      : getDocs(query(collection(db, 'suppliers'), where('ownerUid', '==', uid), limit(50))),
+    isAdmin ? getDocs(query(collection(db, 'cafes_private'), limit(200))) : Promise.resolve(null),
+    isAdmin ? getDocs(query(collection(db, 'suppliers_private'), limit(200))) : Promise.resolve(null),
+  ]);
+
+  const privByUid = new Map<string, Record<string, unknown>>();
+  if (ownPrivSnap && ownPrivSnap.exists()) {
+    privByUid.set(uid, ownPrivSnap.data());
+  }
+  if (allPrivSnap) {
+    allPrivSnap.docs.forEach((d) => privByUid.set(d.id, d.data()));
+  }
+
+  let ownMemberExists = false;
+  const members: Member[] = membersPubSnap.docs.map((docSnap) => {
+    const pub = docSnap.data();
+    const priv = privByUid.get(docSnap.id);
+    if (docSnap.id === uid) ownMemberExists = true;
+    return {
+      id: docSnap.id,
+      memberNumber: String(pub.memberNumber || 'IQC-000000'),
+      fullName: String(pub.fullName || ''),
+      category: (pub.category || 'محب للقهوة') as MemberCategory,
+      governorate: (pub.governorate || 'بغداد') as IraqiGovernorate,
+      workplace: String(pub.workplace || ''),
+      bio: String(pub.bio || ''),
+      phone: priv?.phone ? String(priv.phone) : '',
+      consentTonBonContact: priv ? Boolean(priv.consentTonBonContact) : false,
+      photo: pub.photo ? String(pub.photo) : undefined,
+      portfolioPhotos: Array.isArray(pub.portfolioPhotos) ? pub.portfolioPhotos.map(String) : [],
+      lookingForWork: Boolean(pub.lookingForWork),
+      gearList: Array.isArray(pub.gearList) ? pub.gearList.map(String) : [],
+      points: Number(pub.points || 0),
+      verified: Boolean(pub.verified),
+      premiumUntil: pub.premiumUntil ? String(pub.premiumUntil) : undefined,
+      isAdmin: docSnap.id === uid ? isAdmin : undefined,
+      createdAt: toIsoDate(pub.createdAt),
+    };
+  });
+
+  const ownPrivData = privByUid.get(uid);
+  const blockedUserIds = Array.isArray(ownPrivData?.blockedUserIds)
+    ? (ownPrivData.blockedUserIds as unknown[]).map(String)
+    : [];
+
+  const commentsByPost = new Map<string, PostComment[]>();
+  commentsSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const postId = String(d.postId || '');
+    if (!postId) return;
+    const arr = commentsByPost.get(postId) || [];
+    arr.push({
+      id: docSnap.id,
+      authorId: String(d.authorUid || ''),
+      content: String(d.content || ''),
+      createdAt: toIsoDate(d.createdAt),
+    });
+    commentsByPost.set(postId, arr);
+  });
+
+  const likesByPost = new Map<string, string[]>();
+  likesSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const postId = String(d.postId || '');
+    const userUid = String(d.userUid || '');
+    if (!postId || !userUid) return;
+    const arr = likesByPost.get(postId) || [];
+    if (!arr.includes(userUid)) arr.push(userUid);
+    likesByPost.set(postId, arr);
+  });
+
+  const posts: CommunityPost[] = postsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      authorId: String(d.authorUid || ''),
+      content: String(d.content || ''),
+      photo: d.photo ? String(d.photo) : undefined,
+      likes: likesByPost.get(docSnap.id) || [],
+      comments: commentsByPost.get(docSnap.id) || [],
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const answersByQuestion = new Map<string, ExpertAnswer[]>();
+  answersSnap.docs.forEach((docSnap) => {
+    const d = docSnap.data();
+    const qId = String(d.questionId || '');
+    if (!qId) return;
+    const arr = answersByQuestion.get(qId) || [];
+    arr.push({
+      id: docSnap.id,
+      expertId: String(d.expertUid || ''),
+      content: String(d.content || ''),
+      createdAt: toIsoDate(d.createdAt),
+    });
+    answersByQuestion.set(qId, arr);
+  });
+
+  const questions: ExpertQuestion[] = questionsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      authorId: String(d.authorUid || ''),
+      title: String(d.title || ''),
+      details: String(d.details || ''),
+      bestAnswerId: d.bestAnswerId ? String(d.bestAnswerId) : undefined,
+      answers: answersByQuestion.get(docSnap.id) || [],
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const jobs: JobPosting[] = jobsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      authorId: String(d.authorUid || ''),
+      cafeId: d.cafeId ? String(d.cafeId) : undefined,
+      type: (d.type || 'opening') as JobPosting['type'],
+      title: String(d.title || ''),
+      placeName: String(d.placeName || ''),
+      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+      salaryText: String(d.salaryText || ''),
+      shiftDate: d.shiftDate ? String(d.shiftDate) : undefined,
+      description: String(d.description || ''),
+      contact: String(d.contact || ''),
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const salaries: SalaryEntry[] = salariesSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+      role: String(d.role || ''),
+      monthlyIQD: Number(d.monthlyIQD || 0),
+      experienceYears: Number(d.experienceYears || 0),
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const consultations: ConsultationRequest[] = consultationsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      memberId: String(d.memberUid || ''),
+      applicantName: String(d.applicantName || ''),
+      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+      budgetRange: String(d.budgetRange || ''),
+      concept: String(d.concept || ''),
+      phone: String(d.phone || ''),
+      status: (d.status || 'pending') as ConsultationRequest['status'],
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const personalBeans: PersonalBean[] = (personalBeansSnap?.docs || []).map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      ownerId: String(d.ownerUid || uid),
+      beanName: String(d.beanName || ''),
+      roasteryName: String(d.roasteryName || ''),
+      grindSetting: String(d.grindSetting || ''),
+      method: (d.method || 'V60') as BrewMethod,
+      rating: Number(d.rating || 4),
+      notes: String(d.notes || ''),
+      recipes: Array.isArray(d.recipes) ? (d.recipes as PersonalBeanRecipe[]) : undefined,
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const passportStamps: PassportStamp[] = (passportSnap?.docs || []).map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      ownerId: String(d.ownerUid || uid),
+      targetType: (d.targetType || 'cafe') as 'cafe' | 'roastery',
+      targetId: String(d.targetId || ''),
+      targetName: String(d.targetName || ''),
+      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+      stampedAt: String(d.stampedAt || toIsoDate(d.createdAt)),
+    };
+  });
+
+  const journalEntries: TastingJournalEntry[] = (journalSnap?.docs || []).map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      memberId: String(d.ownerUid || uid),
+      cafeId: d.cafeId ? String(d.cafeId) : undefined,
+      cafeName: d.cafeName ? String(d.cafeName) : undefined,
+      coffeeName: String(d.coffeeName || ''),
+      roasterName: String(d.roasterName || ''),
+      method: (d.method || 'V60') as BrewMethod,
+      acidity: Number(d.acidity || 3),
+      sweetness: Number(d.sweetness || 3),
+      body: Number(d.body || 3),
+      overall: Number(d.overall || 3),
+      notes: String(d.notes || ''),
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const notifications: NotificationItem[] = notificationsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
+    return {
+      id: docSnap.id,
+      recipientId: String(d.recipientUid || ''),
+      type: (d.type || 'system') as NotificationItem['type'],
+      title: String(d.title || ''),
+      body: String(d.body || ''),
+      read: Boolean(d.read),
+      targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const reports: ReportItem[] = reportsSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      reporterId: String(d.reporterUid || ''),
+      targetType: (d.targetType || 'post') as ReportItem['targetType'],
+      targetId: String(d.targetId || ''),
+      targetLabel: String(d.targetLabel || ''),
+      reason: String(d.reason || ''),
+      status: (d.status || 'pending') as ReportItem['status'],
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const premiumRequests: PremiumPaymentRequest[] = premiumReqSnap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      memberId: String(d.memberUid || ''),
+      paymentMethod: (d.paymentMethod || 'تحويل ماستركارد') as PremiumPaymentRequest['paymentMethod'],
+      referenceCode: String(d.reference || ''),
+      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+      amountIQD: Number(d.amountIQD || 25000),
+      status: (d.status || 'pending') as PremiumPaymentRequest['status'],
+      createdAt: toIsoDate(d.createdAt),
+    };
+  });
+
+  const cafePrivatePhones: Record<string, string> = {};
+  (cafesPrivSnap?.docs || []).forEach((d) => {
+    const phone = d.data().ownerPhone;
+    if (phone) cafePrivatePhones[d.id] = String(phone);
+  });
+
+  const supplierPrivatePhones: Record<string, string> = {};
+  (suppliersPrivSnap?.docs || []).forEach((d) => {
+    const phone = d.data().ownerPhone;
+    if (phone) supplierPrivatePhones[d.id] = String(phone);
+  });
+
+  return {
+    members,
+    ownMemberExists,
+    blockedUserIds,
+    posts,
+    questions,
+    jobs,
+    salaries,
+    consultations,
+    personalBeans,
+    passportStamps,
+    journalEntries,
+    notifications,
+    reports,
+    premiumRequests,
+    extraRoasteries: extraRoasteriesSnap.docs.map((d) => mapRoastery(d.id, d.data())),
+    extraMarketListings: extraMarketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
+    extraCafes: extraCafesSnap.docs.map((d) => mapCafeBase(d.id, d.data())),
+    extraSuppliers: extraSuppliersSnap.docs.map((d) => mapSupplierBase(d.id, d.data())),
+    cafePrivatePhones,
+    supplierPrivatePhones,
+  };
+}
+
+// ============================================================================
+// Firestore Write Operations (Strict Schema + Server Timestamps + Error Propagation)
+// ============================================================================
+
+export async function createMemberInCloud(uid: string, member: Member, email?: string): Promise<void> {
   const pubRef = doc(db, 'members_public', uid);
   const privRef = doc(db, 'members_private', uid);
-
   try {
-    const existingPub = await getDoc(pubRef);
-    if (!existingPub.exists()) {
-      await setDoc(pubRef, {
+    const batch = writeBatch(db);
+    batch.set(
+      pubRef,
+      stripUndefined({
         uid,
         memberNumber: member.memberNumber,
-        fullName: member.fullName.slice(0, 100),
+        fullName: member.fullName.trim().slice(0, 100),
         category: member.category.slice(0, 60),
         governorate: member.governorate.slice(0, 40),
-        workplace: (member.workplace || '').slice(0, 120),
-        bio: (member.bio || '').slice(0, 600),
+        workplace: (member.workplace || '').trim().slice(0, 120),
+        bio: (member.bio || '').trim().slice(0, 600),
+        photo: member.photo ? member.photo.slice(0, 210000) : '',
+        portfolioPhotos: (member.portfolioPhotos || []).slice(0, 6),
         lookingForWork: Boolean(member.lookingForWork),
+        gearList: (member.gearList || []).slice(0, 20),
         verified: false,
         points: 0,
         premiumUntil: '',
-        gearCount: Math.min(100, member.gearList.length),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(pubRef, {
-        fullName: member.fullName.slice(0, 100),
-        category: member.category.slice(0, 60),
-        governorate: member.governorate.slice(0, 40),
-        workplace: (member.workplace || '').slice(0, 120),
-        bio: (member.bio || '').slice(0, 600),
-        lookingForWork: Boolean(member.lookingForWork),
-        gearCount: Math.min(100, member.gearList.length),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    const existingPriv = await getDoc(privRef);
-    if (!existingPriv.exists()) {
-      await setDoc(privRef, {
+      })
+    );
+    batch.set(
+      privRef,
+      stripUndefined({
         uid,
-        phone: member.phone,
+        phone: normalizePhoneForRule(member.phone),
         email: (email || '').slice(0, 160),
-        consentTonBonContact: true,
+        // Respect user's exact choice (never hardcoded true!)
+        consentTonBonContact: Boolean(member.consentTonBonContact),
+        blockedUserIds: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(privRef, {
-        phone: member.phone,
-        email: (email || '').slice(0, 160),
-        updatedAt: serverTimestamp(),
-      });
+      })
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `members_public/${uid}`);
+  }
+}
+
+export async function updateMemberProfileInCloud(
+  uid: string,
+  patch: Partial<Member>,
+  email?: string
+): Promise<void> {
+  const pubRef = doc(db, 'members_public', uid);
+  const privRef = doc(db, 'members_private', uid);
+  try {
+    const pubPatch: Record<string, unknown> = {};
+    if (patch.fullName !== undefined) pubPatch.fullName = patch.fullName.trim().slice(0, 100);
+    if (patch.category !== undefined) pubPatch.category = patch.category.slice(0, 60);
+    if (patch.governorate !== undefined) pubPatch.governorate = patch.governorate.slice(0, 40);
+    if (patch.workplace !== undefined) pubPatch.workplace = patch.workplace.trim().slice(0, 120);
+    if (patch.bio !== undefined) pubPatch.bio = patch.bio.trim().slice(0, 600);
+    if (patch.photo !== undefined) pubPatch.photo = (patch.photo || '').slice(0, 210000);
+    if (patch.portfolioPhotos !== undefined) pubPatch.portfolioPhotos = patch.portfolioPhotos.slice(0, 6);
+    if (patch.lookingForWork !== undefined) pubPatch.lookingForWork = Boolean(patch.lookingForWork);
+    if (patch.gearList !== undefined) pubPatch.gearList = patch.gearList.slice(0, 20);
+
+    if (Object.keys(pubPatch).length > 0) {
+      pubPatch.updatedAt = serverTimestamp();
+      await updateDoc(pubRef, pubPatch);
+    }
+
+    const privPatch: Record<string, unknown> = {};
+    if (patch.phone !== undefined) privPatch.phone = normalizePhoneForRule(patch.phone);
+    if (patch.consentTonBonContact !== undefined) privPatch.consentTonBonContact = Boolean(patch.consentTonBonContact);
+    if (email !== undefined) privPatch.email = email.slice(0, 160);
+
+    if (Object.keys(privPatch).length > 0) {
+      privPatch.updatedAt = serverTimestamp();
+      await updateDoc(privRef, privPatch);
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `members_public/${uid}`);
+    handleFirestoreError(error, OperationType.UPDATE, `members_public/${uid}`);
   }
 }
 
-export async function syncRecipeToCloud(uid: string, authorName: string, recipe: Recipe): Promise<void> {
-  const safeId = recipe.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const path = `recipes/${safeId}`;
+export async function updateBlockedUsersInCloud(uid: string, blockedUserIds: string[]): Promise<void> {
   try {
-    await setDoc(doc(db, 'recipes', safeId), {
+    await updateDoc(doc(db, 'members_private', uid), {
+      blockedUserIds: blockedUserIds.slice(0, 50),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members_private/${uid}`);
+  }
+}
+
+export async function adminUpdateMemberInCloud(
+  memberId: string,
+  patch: { verified?: boolean; premiumUntil?: string; points?: number }
+): Promise<void> {
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.verified !== undefined) update.verified = Boolean(patch.verified);
+    if (patch.premiumUntil !== undefined) update.premiumUntil = patch.premiumUntil.slice(0, 30);
+    if (patch.points !== undefined) update.points = Math.max(0, Math.min(1000000, Math.round(patch.points)));
+    await updateDoc(doc(db, 'members_public', memberId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members_public/${memberId}`);
+  }
+}
+
+// Roasteries & Crops
+export async function createRoasteryInCloud(uid: string, roastery: Roastery, isAdmin: boolean): Promise<void> {
+  const safeId = sanitizeId(roastery.id);
+  try {
+    await setDoc(
+      doc(db, 'roasteries', safeId),
+      stripUndefined({
+        ownerUid: uid,
+        name: roastery.name.trim().slice(0, 120),
+        city: roastery.city.slice(0, 40),
+        about: roastery.about.trim().slice(0, 1000),
+        phone: (roastery.phone || '').slice(0, 30),
+        instagram: (roastery.instagram || '').slice(0, 120),
+        address: (roastery.address || '').slice(0, 200),
+        logoText: (roastery.logoText || roastery.name.slice(0, 2)).slice(0, 10),
+        coverImage: roastery.coverImage ? roastery.coverImage.slice(0, 210000) : '',
+        isOfficialSponsor: isAdmin ? Boolean(roastery.isOfficialSponsor) : false,
+        status: isAdmin ? roastery.status : 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `roasteries/${safeId}`);
+  }
+}
+
+export async function updateRoasteryInCloud(id: string, patch: Partial<Roastery>): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 120);
+    if (patch.city !== undefined) update.city = patch.city.slice(0, 40);
+    if (patch.about !== undefined) update.about = patch.about.trim().slice(0, 1000);
+    if (patch.phone !== undefined) update.phone = patch.phone.slice(0, 30);
+    if (patch.instagram !== undefined) update.instagram = patch.instagram.slice(0, 120);
+    if (patch.address !== undefined) update.address = patch.address.slice(0, 200);
+    if (patch.logoText !== undefined) update.logoText = patch.logoText.slice(0, 10);
+    if (patch.coverImage !== undefined) update.coverImage = (patch.coverImage || '').slice(0, 210000);
+    if (patch.status !== undefined) update.status = patch.status;
+    await updateDoc(doc(db, 'roasteries', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `roasteries/${safeId}`);
+  }
+}
+
+export async function createCropInCloud(uid: string, crop: Crop): Promise<void> {
+  const safeId = sanitizeId(crop.id);
+  try {
+    await setDoc(
+      doc(db, 'crops', safeId),
+      stripUndefined({
+        authorUid: uid,
+        roasteryId: sanitizeId(crop.roasteryId),
+        name: crop.name.trim().slice(0, 120),
+        origin: crop.origin.trim().slice(0, 80),
+        region: (crop.region || '').trim().slice(0, 80),
+        process: crop.process.trim().slice(0, 80),
+        variety: (crop.variety || '').trim().slice(0, 80),
+        altitude: (crop.altitude || '').trim().slice(0, 40),
+        roastLevel: (crop.roastLevel || 'متوسط').slice(0, 40),
+        tastingNotes: (crop.tastingNotes || []).slice(0, 10),
+        priceIQD: Math.max(0, Math.min(10000000, Number(crop.priceIQD) || 0)),
+        weightGrams: Math.max(10, Math.min(50000, Number(crop.weightGrams) || 250)),
+        photo: crop.photo ? crop.photo.slice(0, 210000) : '',
+        available: crop.available !== false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `crops/${safeId}`);
+  }
+}
+
+export async function updateCropInCloud(id: string, patch: Partial<Crop>): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 120);
+    if (patch.origin !== undefined) update.origin = patch.origin.trim().slice(0, 80);
+    if (patch.region !== undefined) update.region = patch.region.trim().slice(0, 80);
+    if (patch.process !== undefined) update.process = patch.process.trim().slice(0, 80);
+    if (patch.variety !== undefined) update.variety = patch.variety.trim().slice(0, 80);
+    if (patch.altitude !== undefined) update.altitude = patch.altitude.trim().slice(0, 40);
+    if (patch.roastLevel !== undefined) update.roastLevel = patch.roastLevel.slice(0, 40);
+    if (patch.tastingNotes !== undefined) update.tastingNotes = patch.tastingNotes.slice(0, 10);
+    if (patch.priceIQD !== undefined) update.priceIQD = Math.max(0, Math.min(10000000, Number(patch.priceIQD) || 0));
+    if (patch.weightGrams !== undefined) update.weightGrams = Math.max(10, Math.min(50000, Number(patch.weightGrams) || 250));
+    if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
+    if (patch.available !== undefined) update.available = Boolean(patch.available);
+    await updateDoc(doc(db, 'crops', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `crops/${safeId}`);
+  }
+}
+
+// Grinders & Recipes
+export async function createGrinderInCloud(uid: string, grinder: Grinder): Promise<void> {
+  const safeId = sanitizeId(grinder.id);
+  try {
+    await setDoc(doc(db, 'grinders', safeId), {
+      addedByMemberId: uid,
+      name: grinder.name.trim().slice(0, 100),
+      brand: grinder.brand.trim().slice(0, 80),
+      type: grinder.type,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `grinders/${safeId}`);
+  }
+}
+
+export async function createRecipeInCloud(uid: string, authorName: string, recipe: Recipe): Promise<void> {
+  const safeId = sanitizeId(recipe.id);
+  try {
+    await setDoc(
+      doc(db, 'recipes', safeId),
+      stripUndefined({
+        authorUid: uid,
+        authorName: authorName.trim().slice(0, 100),
+        title: recipe.title.trim().slice(0, 140),
+        method: recipe.method.slice(0, 40),
+        cropId: (recipe.cropId || '').slice(0, 128),
+        customCoffeeName: (recipe.customCoffeeName || '').slice(0, 120),
+        doseGrams: Math.max(1, Math.min(500, Number(recipe.doseGrams) || 16)),
+        yieldGrams: typeof recipe.yieldGrams === 'number' ? Math.max(0, Math.min(5000, recipe.yieldGrams)) : undefined,
+        waterMl: Math.max(1, Math.min(5000, Number(recipe.waterMl) || 250)),
+        tempC: Math.max(1, Math.min(100, Number(recipe.tempC) || 92)),
+        timeDisplay: (recipe.timeDisplay || '2:45').slice(0, 20),
+        grinderId: (recipe.grinderId || '').slice(0, 128),
+        grindSetting: (recipe.grindSetting || 'متوسط').slice(0, 80),
+        steps: (recipe.steps || []).slice(0, 12).map((s) => s.slice(0, 250)),
+        photo: recipe.photo ? recipe.photo.slice(0, 210000) : '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `recipes/${safeId}`);
+  }
+}
+
+export async function updateRecipeInCloud(id: string, patch: Partial<Recipe>): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
+    if (patch.method !== undefined) update.method = patch.method.slice(0, 40);
+    if (patch.cropId !== undefined) update.cropId = (patch.cropId || '').slice(0, 128);
+    if (patch.customCoffeeName !== undefined) update.customCoffeeName = (patch.customCoffeeName || '').slice(0, 120);
+    if (patch.doseGrams !== undefined) update.doseGrams = Math.max(1, Math.min(500, Number(patch.doseGrams) || 16));
+    if (patch.yieldGrams !== undefined) update.yieldGrams = Math.max(0, Math.min(5000, Number(patch.yieldGrams) || 0));
+    if (patch.waterMl !== undefined) update.waterMl = Math.max(1, Math.min(5000, Number(patch.waterMl) || 250));
+    if (patch.tempC !== undefined) update.tempC = Math.max(1, Math.min(100, Number(patch.tempC) || 92));
+    if (patch.timeDisplay !== undefined) update.timeDisplay = patch.timeDisplay.slice(0, 20);
+    if (patch.grinderId !== undefined) update.grinderId = (patch.grinderId || '').slice(0, 128);
+    if (patch.grindSetting !== undefined) update.grindSetting = patch.grindSetting.slice(0, 80);
+    if (patch.steps !== undefined) update.steps = patch.steps.slice(0, 12).map((s) => s.slice(0, 250));
+    if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
+    await updateDoc(doc(db, 'recipes', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `recipes/${safeId}`);
+  }
+}
+
+export async function deleteRecipeInCloud(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'recipes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `recipes/${safeId}`);
+  }
+}
+
+// Community Posts, Comments & Likes
+export async function createPostInCloud(uid: string, authorName: string, post: CommunityPost): Promise<void> {
+  const safeId = sanitizeId(post.id);
+  try {
+    await setDoc(
+      doc(db, 'posts', safeId),
+      stripUndefined({
+        authorUid: uid,
+        authorName: authorName.trim().slice(0, 100),
+        content: post.content.trim().slice(0, 2000),
+        photo: post.photo ? post.photo.slice(0, 210000) : '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `posts/${safeId}`);
+  }
+}
+
+export async function deletePostInCloud(postId: string): Promise<void> {
+  const safeId = sanitizeId(postId);
+  try {
+    await deleteDoc(doc(db, 'posts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `posts/${safeId}`);
+  }
+}
+
+export async function setPostLikeInCloud(postId: string, uid: string, shouldLike: boolean): Promise<void> {
+  const safePostId = sanitizeId(postId);
+  const likeId = `${safePostId}_${uid}`;
+  try {
+    if (shouldLike) {
+      await setDoc(doc(db, 'post_likes', likeId), {
+        postId: safePostId,
+        userUid: uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(doc(db, 'post_likes', likeId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, shouldLike ? OperationType.CREATE : OperationType.DELETE, `post_likes/${likeId}`);
+  }
+}
+
+export async function createPostCommentInCloud(
+  commentId: string,
+  postId: string,
+  uid: string,
+  content: string
+): Promise<void> {
+  const safeId = sanitizeId(commentId);
+  try {
+    await setDoc(doc(db, 'post_comments', safeId), {
+      postId: sanitizeId(postId),
       authorUid: uid,
-      authorName: authorName.slice(0, 100),
-      title: recipe.title.slice(0, 140),
-      method: recipe.method.slice(0, 40),
-      cropId: (recipe.cropId || '').slice(0, 80),
-      customCoffeeName: (recipe.customCoffeeName || '').slice(0, 120),
-      doseGrams: Math.max(1, Math.min(500, Number(recipe.doseGrams) || 16)),
-      waterMl: Math.max(1, Math.min(5000, Number(recipe.waterMl) || 250)),
-      tempC: Math.max(1, Math.min(100, Number(recipe.tempC) || 92)),
-      timeDisplay: recipe.timeDisplay.slice(0, 20),
-      grinderId: (recipe.grinderId || '').slice(0, 80),
-      grindSetting: (recipe.grindSetting || 'متوسط').slice(0, 80),
-      steps: recipe.steps.slice(0, 12).map((s) => s.slice(0, 250)),
+      content: content.trim().slice(0, 800),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `post_comments/${safeId}`);
+  }
+}
+
+// Questions & Expert Answers
+export async function createQuestionInCloud(uid: string, question: ExpertQuestion): Promise<void> {
+  const safeId = sanitizeId(question.id);
+  try {
+    await setDoc(doc(db, 'questions', safeId), {
+      authorUid: uid,
+      title: question.title.trim().slice(0, 180),
+      details: (question.details || '').trim().slice(0, 1500),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, `questions/${safeId}`);
   }
 }
 
-export async function syncPostToCloud(uid: string, authorName: string, post: CommunityPost): Promise<void> {
-  const safeId = post.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const path = `posts/${safeId}`;
+export async function createQuestionAnswerInCloud(
+  answerId: string,
+  questionId: string,
+  expertUid: string,
+  content: string
+): Promise<void> {
+  const safeId = sanitizeId(answerId);
   try {
-    await setDoc(doc(db, 'posts', safeId), {
-      authorUid: uid,
-      authorName: authorName.slice(0, 100),
-      content: post.content.slice(0, 2000),
-      tags: [],
-      likesCount: 0,
+    await setDoc(doc(db, 'question_answers', safeId), {
+      questionId: sanitizeId(questionId),
+      expertUid,
+      content: content.trim().slice(0, 1500),
       createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `question_answers/${safeId}`);
+  }
+}
+
+export async function markBestAnswerInCloud(questionId: string, answerId: string): Promise<void> {
+  const safeId = sanitizeId(questionId);
+  try {
+    await updateDoc(doc(db, 'questions', safeId), {
+      bestAnswerId: sanitizeId(answerId),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, `questions/${safeId}`);
   }
 }
 
-export async function syncMarketListingToCloud(
+// Jobs & Salaries
+export async function createJobInCloud(uid: string, job: JobPosting): Promise<void> {
+  const safeId = sanitizeId(job.id);
+  try {
+    await setDoc(
+      doc(db, 'jobs', safeId),
+      stripUndefined({
+        authorUid: uid,
+        cafeId: job.cafeId ? sanitizeId(job.cafeId) : undefined,
+        type: job.type,
+        title: job.title.trim().slice(0, 140),
+        placeName: job.placeName.trim().slice(0, 120),
+        governorate: job.governorate.slice(0, 40),
+        salaryText: job.salaryText.trim().slice(0, 100),
+        shiftDate: job.shiftDate ? job.shiftDate.trim().slice(0, 30) : undefined,
+        description: (job.description || '').trim().slice(0, 1500),
+        contact: job.contact.trim().slice(0, 140),
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `jobs/${safeId}`);
+  }
+}
+
+export async function createSalaryInCloud(uid: string, entry: SalaryEntry): Promise<void> {
+  const safeId = sanitizeId(entry.id);
+  try {
+    await setDoc(doc(db, 'salaries', safeId), {
+      submittedByUid: uid,
+      governorate: entry.governorate.slice(0, 40),
+      role: entry.role.trim().slice(0, 80),
+      monthlyIQD: Math.max(50000, Math.min(20000000, Number(entry.monthlyIQD) || 50000)),
+      experienceYears: Math.max(0, Math.min(50, Number(entry.experienceYears) || 0)),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `salaries/${safeId}`);
+  }
+}
+
+// Market Listings
+export async function createMarketListingInCloud(
   uid: string,
   sellerName: string,
   listing: UsedListing
 ): Promise<void> {
-  const safeId = listing.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const path = `market_listings/${safeId}`;
+  const safeId = sanitizeId(listing.id);
   try {
     await setDoc(doc(db, 'market_listings', safeId), {
       sellerUid: uid,
-      sellerName: sellerName.slice(0, 100),
-      title: listing.title.slice(0, 140),
-      description: listing.description.slice(0, 1200),
+      sellerName: sellerName.trim().slice(0, 100),
+      title: listing.title.trim().slice(0, 140),
+      description: listing.description.trim().slice(0, 1200),
       priceIQD: Math.max(5000, Math.min(100000000, Number(listing.priceIQD) || 5000)),
       governorate: listing.governorate.slice(0, 40),
+      contact: (listing.contact || '').trim().slice(0, 140),
+      photos: (listing.photos || []).slice(0, 4),
       status: 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, `market_listings/${safeId}`);
   }
 }
 
-export async function syncPremiumRequestToCloud(uid: string, req: PremiumPaymentRequest): Promise<void> {
-  const safeId = req.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const path = `premium_requests/${safeId}`;
+export async function updateMarketListingInCloud(
+  id: string,
+  patch: Partial<UsedListing> & { status?: UsedListing['status'] }
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
+    if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1200);
+    if (patch.priceIQD !== undefined) update.priceIQD = Math.max(5000, Math.min(100000000, Number(patch.priceIQD) || 5000));
+    if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
+    if (patch.contact !== undefined) update.contact = patch.contact.trim().slice(0, 140);
+    if (patch.photos !== undefined) update.photos = patch.photos.slice(0, 4);
+    if (patch.status !== undefined) update.status = patch.status;
+    await updateDoc(doc(db, 'market_listings', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `market_listings/${safeId}`);
+  }
+}
+
+// Cafes, Private Phone, Ratings & Offers
+export async function createCafeInCloud(uid: string, cafe: Cafe, isAdmin: boolean): Promise<void> {
+  const safeId = sanitizeId(cafe.id);
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'cafes', safeId),
+      stripUndefined({
+        ownerUid: uid,
+        name: cafe.name.trim().slice(0, 120),
+        governorate: cafe.governorate.slice(0, 40),
+        neighborhood: cafe.neighborhood.trim().slice(0, 120),
+        about: (cafe.about || '').trim().slice(0, 1000),
+        specialty: (cafe.specialty || '').trim().slice(0, 160),
+        photo: cafe.photo ? cafe.photo.slice(0, 210000) : '',
+        instagram: (cafe.instagram || '').trim().slice(0, 120),
+        lat: typeof cafe.lat === 'number' && cafe.lat >= 28 && cafe.lat <= 38 ? cafe.lat : undefined,
+        lng: typeof cafe.lng === 'number' && cafe.lng >= 38 && cafe.lng <= 49 ? cafe.lng : undefined,
+        status: isAdmin ? cafe.status || 'approved' : 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    if (cafe.ownerPhone) {
+      batch.set(doc(db, 'cafes_private', safeId), {
+        cafeId: safeId,
+        ownerUid: uid,
+        ownerPhone: normalizePhoneForRule(cafe.ownerPhone),
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafes/${safeId}`);
+  }
+}
+
+export async function adminSetCafeStatusInCloud(cafeId: string, status: NonNullable<Cafe['status']>): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    await updateDoc(doc(db, 'cafes', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafes/${safeId}`);
+  }
+}
+
+export async function createCafeRatingInCloud(uid: string, cafeId: string, rating: CafeRating): Promise<void> {
+  const safeId = sanitizeId(rating.id);
+  try {
+    await setDoc(
+      doc(db, 'cafe_ratings', safeId),
+      stripUndefined({
+        cafeId: sanitizeId(cafeId),
+        memberUid: uid,
+        coffee: Math.max(1, Math.min(5, Number(rating.coffee) || 5)),
+        service: Math.max(1, Math.min(5, Number(rating.service) || 5)),
+        place: Math.max(1, Math.min(5, Number(rating.place) || 5)),
+        note: rating.note ? rating.note.trim().slice(0, 500) : '',
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_ratings/${safeId}`);
+  }
+}
+
+export async function createCafeOfferInCloud(uid: string, cafeId: string, offer: CafeOffer): Promise<void> {
+  const safeId = sanitizeId(offer.id);
+  try {
+    await setDoc(
+      doc(db, 'cafe_offers', safeId),
+      stripUndefined({
+        cafeId: sanitizeId(cafeId),
+        ownerUid: uid,
+        title: offer.title.trim().slice(0, 140),
+        details: (offer.details || '').trim().slice(0, 600),
+        discountLabel: (offer.discountLabel || '').trim().slice(0, 60),
+        memberCardRequired: offer.memberCardRequired !== false,
+        validUntil: (offer.validUntil || '').slice(0, 30),
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_offers/${safeId}`);
+  }
+}
+
+export async function deleteCafeOfferInCloud(offerId: string): Promise<void> {
+  const safeId = sanitizeId(offerId);
+  try {
+    await deleteDoc(doc(db, 'cafe_offers', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafe_offers/${safeId}`);
+  }
+}
+
+// Suppliers, Private Phone & Supplier Posts
+export async function createSupplierInCloud(uid: string, supplier: Supplier, isAdmin: boolean): Promise<void> {
+  const safeId = sanitizeId(supplier.id);
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'suppliers', safeId),
+      stripUndefined({
+        ownerUid: uid,
+        name: supplier.name.trim().slice(0, 120),
+        category: supplier.category.slice(0, 60),
+        governorate: supplier.governorate.slice(0, 40),
+        address: (supplier.address || '').trim().slice(0, 200),
+        about: (supplier.about || '').trim().slice(0, 1000),
+        contact: (supplier.contact || '').trim().slice(0, 140),
+        lat: typeof supplier.lat === 'number' && supplier.lat >= 28 && supplier.lat <= 38 ? supplier.lat : undefined,
+        lng: typeof supplier.lng === 'number' && supplier.lng >= 38 && supplier.lng <= 49 ? supplier.lng : undefined,
+        monthlyPlanIQD: Math.max(0, Math.min(10000000, Number(supplier.monthlyPlanIQD) || 0)),
+        subscriptionStatus: supplier.subscriptionStatus || 'trial',
+        trialEndsAt: (supplier.trialEndsAt || '').slice(0, 30),
+        subscriptionEndsAt: (supplier.subscriptionEndsAt || '').slice(0, 30),
+        subscriptionLabel: (supplier.subscriptionLabel || '').slice(0, 40),
+        status: isAdmin ? supplier.status : 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    if (supplier.ownerPhone) {
+      batch.set(doc(db, 'suppliers_private', safeId), {
+        supplierId: safeId,
+        ownerUid: uid,
+        ownerPhone: normalizePhoneForRule(supplier.ownerPhone),
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `suppliers/${safeId}`);
+  }
+}
+
+export async function adminUpdateSupplierInCloud(
+  supplierId: string,
+  patch: Partial<Supplier>
+): Promise<void> {
+  const safeId = sanitizeId(supplierId);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.status !== undefined) update.status = patch.status;
+    if (patch.subscriptionStatus !== undefined) update.subscriptionStatus = patch.subscriptionStatus;
+    if (patch.monthlyPlanIQD !== undefined) {
+      update.monthlyPlanIQD = Math.max(0, Math.min(10000000, Number(patch.monthlyPlanIQD) || 0));
+    }
+    if (patch.trialEndsAt !== undefined) update.trialEndsAt = patch.trialEndsAt.slice(0, 30);
+    if (patch.subscriptionEndsAt !== undefined) update.subscriptionEndsAt = patch.subscriptionEndsAt.slice(0, 30);
+    if (patch.subscriptionLabel !== undefined) update.subscriptionLabel = patch.subscriptionLabel.slice(0, 40);
+    await updateDoc(doc(db, 'suppliers', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `suppliers/${safeId}`);
+  }
+}
+
+export async function createSupplierPostInCloud(uid: string, supplierId: string, post: SupplierPost): Promise<void> {
+  const safeId = sanitizeId(post.id);
+  try {
+    await setDoc(
+      doc(db, 'supplier_posts', safeId),
+      stripUndefined({
+        supplierId: sanitizeId(supplierId),
+        ownerUid: uid,
+        type: post.type,
+        title: post.title.trim().slice(0, 140),
+        details: (post.details || '').trim().slice(0, 800),
+        priceIQD: typeof post.priceIQD === 'number' ? Math.max(0, Math.min(100000000, post.priceIQD)) : undefined,
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `supplier_posts/${safeId}`);
+  }
+}
+
+export async function deleteSupplierPostInCloud(postId: string): Promise<void> {
+  const safeId = sanitizeId(postId);
+  try {
+    await deleteDoc(doc(db, 'supplier_posts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `supplier_posts/${safeId}`);
+  }
+}
+
+// Consultations
+export async function createConsultationInCloud(uid: string, req: ConsultationRequest): Promise<void> {
+  const safeId = sanitizeId(req.id);
+  try {
+    await setDoc(doc(db, 'consultations', safeId), {
+      memberUid: uid,
+      applicantName: req.applicantName.trim().slice(0, 100),
+      governorate: req.governorate.slice(0, 40),
+      budgetRange: req.budgetRange.trim().slice(0, 80),
+      concept: req.concept.trim().slice(0, 1500),
+      phone: normalizePhoneForRule(req.phone),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `consultations/${safeId}`);
+  }
+}
+
+export async function adminSetConsultationStatusInCloud(
+  id: string,
+  status: ConsultationRequest['status']
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await updateDoc(doc(db, 'consultations', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `consultations/${safeId}`);
+  }
+}
+
+// Personal Beans, Passport Stamps, Tasting Journals
+export async function createPersonalBeanInCloud(uid: string, bean: PersonalBean): Promise<void> {
+  const safeId = sanitizeId(bean.id);
+  try {
+    await setDoc(doc(db, 'members_private', uid, 'personal_beans', safeId), {
+      ownerUid: uid,
+      beanName: bean.beanName.trim().slice(0, 120),
+      roasteryName: bean.roasteryName.trim().slice(0, 120),
+      grindSetting: (bean.grindSetting || '').trim().slice(0, 80),
+      method: bean.method.slice(0, 40),
+      rating: Math.max(1, Math.min(5, Number(bean.rating) || 4)),
+      notes: (bean.notes || '').trim().slice(0, 500),
+      recipes: (bean.recipes || []).slice(0, 20),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `members_private/${uid}/personal_beans/${safeId}`);
+  }
+}
+
+export async function updatePersonalBeanInCloud(uid: string, bean: PersonalBean): Promise<void> {
+  const safeId = sanitizeId(bean.id);
+  try {
+    await updateDoc(doc(db, 'members_private', uid, 'personal_beans', safeId), {
+      beanName: bean.beanName.trim().slice(0, 120),
+      roasteryName: bean.roasteryName.trim().slice(0, 120),
+      grindSetting: (bean.grindSetting || '').trim().slice(0, 80),
+      method: bean.method.slice(0, 40),
+      rating: Math.max(1, Math.min(5, Number(bean.rating) || 4)),
+      notes: (bean.notes || '').trim().slice(0, 500),
+      recipes: (bean.recipes || []).slice(0, 20),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members_private/${uid}/personal_beans/${safeId}`);
+  }
+}
+
+export async function deletePersonalBeanInCloud(uid: string, beanId: string): Promise<void> {
+  const safeId = sanitizeId(beanId);
+  try {
+    await deleteDoc(doc(db, 'members_private', uid, 'personal_beans', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `members_private/${uid}/personal_beans/${safeId}`);
+  }
+}
+
+export async function createPassportStampInCloud(uid: string, stamp: PassportStamp): Promise<void> {
+  const safeId = sanitizeId(stamp.id);
+  try {
+    await setDoc(doc(db, 'members_private', uid, 'passport_stamps', safeId), {
+      ownerUid: uid,
+      targetType: stamp.targetType,
+      targetId: sanitizeId(stamp.targetId),
+      targetName: stamp.targetName.trim().slice(0, 140),
+      governorate: stamp.governorate.slice(0, 40),
+      stampedAt: stamp.stampedAt.slice(0, 30),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `members_private/${uid}/passport_stamps/${safeId}`);
+  }
+}
+
+export async function deletePassportStampInCloud(uid: string, stampId: string): Promise<void> {
+  const safeId = sanitizeId(stampId);
+  try {
+    await deleteDoc(doc(db, 'members_private', uid, 'passport_stamps', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `members_private/${uid}/passport_stamps/${safeId}`);
+  }
+}
+
+export async function createJournalEntryInCloud(uid: string, entry: TastingJournalEntry): Promise<void> {
+  const safeId = sanitizeId(entry.id);
+  try {
+    await setDoc(
+      doc(db, 'members_private', uid, 'tasting_journals', safeId),
+      stripUndefined({
+        ownerUid: uid,
+        cafeId: entry.cafeId ? sanitizeId(entry.cafeId) : undefined,
+        cafeName: entry.cafeName ? entry.cafeName.trim().slice(0, 140) : undefined,
+        coffeeName: entry.coffeeName.trim().slice(0, 120),
+        roasterName: (entry.roasterName || '').trim().slice(0, 120),
+        method: entry.method.slice(0, 40),
+        acidity: Math.max(1, Math.min(5, Number(entry.acidity) || 3)),
+        sweetness: Math.max(1, Math.min(5, Number(entry.sweetness) || 3)),
+        body: Math.max(1, Math.min(5, Number(entry.body) || 3)),
+        overall: Math.max(1, Math.min(5, Number(entry.overall) || 3)),
+        notes: (entry.notes || '').trim().slice(0, 800),
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `members_private/${uid}/tasting_journals/${safeId}`);
+  }
+}
+
+// Events, Contests, Lessons
+export async function createEventInCloud(event: EventItem): Promise<void> {
+  const safeId = sanitizeId(event.id);
+  try {
+    await setDoc(doc(db, 'events', safeId), {
+      title: event.title.trim().slice(0, 160),
+      date: event.date.slice(0, 10),
+      time: event.time.trim().slice(0, 40),
+      governorate: event.governorate.slice(0, 40),
+      location: event.location.trim().slice(0, 200),
+      description: (event.description || '').trim().slice(0, 1200),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `events/${safeId}`);
+  }
+}
+
+export async function setEventRsvpInCloud(eventId: string, uid: string, attending: boolean): Promise<void> {
+  const safeEventId = sanitizeId(eventId);
+  const rsvpId = `${safeEventId}_${uid}`;
+  try {
+    if (attending) {
+      await setDoc(doc(db, 'event_rsvps', rsvpId), {
+        eventId: safeEventId,
+        userUid: uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(doc(db, 'event_rsvps', rsvpId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, attending ? OperationType.CREATE : OperationType.DELETE, `event_rsvps/${rsvpId}`);
+  }
+}
+
+export async function createContestInCloud(contest: Contest): Promise<void> {
+  const safeId = sanitizeId(contest.id);
+  try {
+    await setDoc(doc(db, 'contests', safeId), {
+      title: contest.title.trim().slice(0, 160),
+      category: contest.category,
+      prize: contest.prize.trim().slice(0, 200),
+      deadline: contest.deadline.slice(0, 10),
+      description: (contest.description || '').trim().slice(0, 1200),
+      bannerImage: contest.bannerImage ? contest.bannerImage.slice(0, 210000) : '',
+      active: contest.active !== false,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `contests/${safeId}`);
+  }
+}
+
+export async function createContestEntryInCloud(
+  contestId: string,
+  entryId: string,
+  uid: string,
+  title: string,
+  note: string,
+  photo?: string
+): Promise<void> {
+  const safeId = sanitizeId(entryId);
+  try {
+    await setDoc(doc(db, 'contest_entries', safeId), {
+      contestId: sanitizeId(contestId),
+      memberUid: uid,
+      title: title.trim().slice(0, 140),
+      note: (note || '').trim().slice(0, 500),
+      photo: photo ? photo.slice(0, 210000) : '',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `contest_entries/${safeId}`);
+  }
+}
+
+export async function setContestVoteInCloud(
+  contestId: string,
+  entryId: string,
+  uid: string,
+  shouldVote: boolean
+): Promise<void> {
+  const safeContestId = sanitizeId(contestId);
+  const safeEntryId = sanitizeId(entryId);
+  const voteId = `${safeContestId}_${safeEntryId}_${uid}`;
+  try {
+    if (shouldVote) {
+      await setDoc(doc(db, 'contest_votes', voteId), {
+        contestId: safeContestId,
+        entryId: safeEntryId,
+        voterUid: uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(doc(db, 'contest_votes', voteId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, shouldVote ? OperationType.CREATE : OperationType.DELETE, `contest_votes/${voteId}`);
+  }
+}
+
+export async function createLessonInCloud(lesson: Lesson): Promise<void> {
+  const safeId = sanitizeId(lesson.id);
+  try {
+    await setDoc(doc(db, 'lessons', safeId), {
+      title: lesson.title.trim().slice(0, 160),
+      level: lesson.level,
+      durationMin: Math.max(1, Math.min(180, Number(lesson.durationMin) || 5)),
+      instructor: lesson.instructor.trim().slice(0, 100),
+      summary: lesson.summary.trim().slice(0, 400),
+      body: (lesson.body || []).slice(0, 30),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `lessons/${safeId}`);
+  }
+}
+
+// Premium, Reports, Notifications, App Config
+export async function createPremiumRequestInCloud(uid: string, req: PremiumPaymentRequest): Promise<void> {
+  const safeId = sanitizeId(req.id);
   try {
     await setDoc(doc(db, 'premium_requests', safeId), {
       memberUid: uid,
       paymentMethod: req.paymentMethod.slice(0, 60),
-      reference: req.referenceCode.slice(0, 120),
+      reference: req.referenceCode.trim().slice(0, 120),
+      governorate: req.governorate.slice(0, 40),
+      amountIQD: Math.max(1000, Math.min(10000000, Number(req.amountIQD) || 25000)),
       status: 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, `premium_requests/${safeId}`);
   }
 }
 
-export async function syncReportToCloud(uid: string, report: ReportItem): Promise<void> {
-  const safeId = report.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const safeTargetId = report.targetId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const mappedTarget = report.targetType === 'comment' ? 'post' : report.targetType;
-  const path = `reports/${safeId}`;
+export async function adminSetPremiumRequestStatusInCloud(
+  reqId: string,
+  status: PremiumPaymentRequest['status']
+): Promise<void> {
+  const safeId = sanitizeId(reqId);
   try {
-    await setDoc(doc(db, 'reports', safeId), {
-      reporterUid: uid,
-      targetType: mappedTarget,
-      targetId: safeTargetId,
-      reason: report.reason.slice(0, 500),
-      status: 'open',
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function syncPersonalBeanToCloud(uid: string, bean: PersonalBean): Promise<void> {
-  const safeId = bean.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
-  const path = `members_private/${uid}/personal_beans/${safeId}`;
-  try {
-    await setDoc(doc(db, 'members_private', uid, 'personal_beans', safeId), {
-      ownerUid: uid,
-      name: bean.beanName.slice(0, 120),
-      roastery: bean.roasteryName.slice(0, 120),
-      roastDate: (bean.grindSetting || '').slice(0, 20),
-      preferredMethod: (bean.method || '').slice(0, 40),
-      rating: Math.max(1, Math.min(5, Number(bean.rating) || 4)),
-      notes: (bean.notes || '').slice(0, 500),
-      createdAt: serverTimestamp(),
+    await updateDoc(doc(db, 'premium_requests', safeId), {
+      status,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, `premium_requests/${safeId}`);
   }
 }
 
-export async function fetchCloudRecipes(): Promise<Recipe[]> {
-  const path = 'recipes';
+export async function createReportInCloud(uid: string, report: ReportItem): Promise<void> {
+  const safeId = sanitizeId(report.id);
   try {
-    const q = query(collection(db, path), where('doseGrams', '>', 0), limit(40));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        authorId: String(data.authorUid || 'm1'),
-        cropId: data.cropId ? String(data.cropId) : undefined,
-        customCoffeeName: data.customCoffeeName ? String(data.customCoffeeName) : undefined,
-        title: String(data.title || ''),
-        method: (data.method || 'V60') as Recipe['method'],
-        doseGrams: Number(data.doseGrams || 16),
-        waterMl: Number(data.waterMl || 256),
-        tempC: Number(data.tempC || 92),
-        timeDisplay: String(data.timeDisplay || '2:45'),
-        grinderId: String(data.grinderId || 'g1'),
-        grindSetting: String(data.grindSetting || ''),
-        steps: Array.isArray(data.steps) ? data.steps.map(String) : [],
-        photo: '/src/assets/images/v60_pourover_brew_1797639138199.jpg',
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
+    await setDoc(doc(db, 'reports', safeId), {
+      reporterUid: uid,
+      targetType: report.targetType,
+      targetId: sanitizeId(report.targetId),
+      targetLabel: (report.targetLabel || '').slice(0, 160),
+      reason: report.reason.trim().slice(0, 500),
+      status: 'pending',
+      createdAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    handleFirestoreError(error, OperationType.CREATE, `reports/${safeId}`);
+  }
+}
+
+export async function adminSetReportStatusInCloud(
+  reportId: string,
+  status: ReportItem['status']
+): Promise<void> {
+  const safeId = sanitizeId(reportId);
+  try {
+    await updateDoc(doc(db, 'reports', safeId), { status });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `reports/${safeId}`);
+  }
+}
+
+export async function createNotificationInCloud(
+  senderUid: string,
+  notification: NotificationItem
+): Promise<void> {
+  const safeId = sanitizeId(notification.id);
+  try {
+    await setDoc(doc(db, 'notifications', safeId), {
+      recipientUid: sanitizeId(notification.recipientId),
+      senderUid,
+      type: notification.type,
+      title: notification.title.trim().slice(0, 140),
+      body: notification.body.trim().slice(0, 400),
+      read: false,
+      targetRouteName: notification.targetScreen?.name ? notification.targetScreen.name.slice(0, 40) : '',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `notifications/${safeId}`);
+  }
+}
+
+export async function markNotificationsReadInCloud(notificationIds: string[]): Promise<void> {
+  if (notificationIds.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    notificationIds.slice(0, 100).forEach((id) => {
+      batch.update(doc(db, 'notifications', sanitizeId(id)), { read: true });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'notifications/batch');
+  }
+}
+
+export async function saveAppConfigInCloud(config: AppConfig): Promise<void> {
+  try {
+    await setDoc(doc(db, 'app_config', 'main'), {
+      baristaOfTheWeekId: (config.baristaOfTheWeekId || '').slice(0, 128),
+      baristaOfTheWeekNote: (config.baristaOfTheWeekNote || '').slice(0, 300),
+      paymentEnabled: Boolean(config.paymentEnabled),
+      paymentAccountLabel: (config.paymentAccountLabel || '').slice(0, 200),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'app_config/main');
   }
 }

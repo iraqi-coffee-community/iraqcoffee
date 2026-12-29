@@ -420,6 +420,8 @@ export interface AppConfig {
   baristaOfTheWeekId: string;
   baristaOfTheWeekNote: string;
   nextMemberSeq: number;
+  paymentEnabled?: boolean;
+  paymentAccountLabel?: string;
 }
 
 export type MainTab = 'home' | 'recipes' | 'community' | 'jobs' | 'tools';

@@ -589,4 +589,53 @@ export function haversineDistanceKm(
   return Number((2 * R * Math.asin(Math.min(1, Math.sqrt(h)))).toFixed(1));
 }
 
+/**
+ * Converts a validated local Iraqi phone (07XXXXXXXXX) into E.164 (+9647XXXXXXXXX)
+ * for Firebase Phone Authentication.
+ */
+export function formatIraqiPhoneE164(localPhone: string): string {
+  const check = validateIraqiPhone(localPhone);
+  if (!check.valid) return '';
+  return `+964${check.normalized.slice(1)}`;
+}
+
+/**
+ * Returns true if an event's ISO date (YYYY-MM-DD) has already passed.
+ */
+export function isEventExpired(
+  dateIso: string,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return false;
+  return dateIso < todayIso;
+}
+
+/**
+ * Filters out expired events and sorts upcoming events chronologically.
+ */
+export function getUpcomingEvents<T extends { date: string }>(
+  events: T[],
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): T[] {
+  return events
+    .filter((ev) => !isEventExpired(ev.date, todayIso))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Returns true if a contest is closed either manually (`active === false`)
+ * or automatically because its deadline (YYYY-MM-DD) has passed.
+ */
+export function isContestClosed(
+  contest: { active: boolean; deadline: string },
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): boolean {
+  if (!contest.active) return true;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(contest.deadline) && contest.deadline < todayIso) {
+    return true;
+  }
+  return false;
+}
+
+
 

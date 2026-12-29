@@ -263,7 +263,13 @@ export const MarketScreen: React.FC = () => {
             <div className="flex gap-2 overflow-x-auto no-scrollbar">
               {photos.map((src, idx) => (
                 <div key={idx} className="relative w-16 h-16 shrink-0">
-                  <img src={src} alt={`صورة ${idx + 1}`} className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]" />
+                  <img
+                    src={src}
+                    alt={`صورة ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]"
+                  />
                   {photos.length > 1 && (
                     <button
                       type="button"

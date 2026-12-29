@@ -960,6 +960,8 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             <img
               src={regPhoto}
               alt="معاينة صورة الكافيه"
+              loading="lazy"
+              decoding="async"
               className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]"
             />
             <label className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/70 text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#C49A3F]">

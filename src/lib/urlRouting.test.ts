@@ -1,39 +1,50 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { hashToRoute, routeToHash } from './urlRouting';
+import { pathToRoute, routeToPath } from './urlRouting';
 
 describe('urlRouting', () => {
-  it('encodes and decodes main routes accurately', () => {
-    assert.equal(routeToHash({ name: 'home' }), '#/home');
-    assert.deepEqual(hashToRoute('#/home'), { name: 'home' });
+  it('encodes and decodes clean path routes without hash fragments', () => {
+    assert.equal(routeToPath({ name: 'home' }), '/');
+    assert.deepEqual(pathToRoute('/'), { name: 'home' });
 
-    assert.equal(routeToHash({ name: 'tools', subTab: 'cost' }), '#/tools/cost');
-    assert.deepEqual(hashToRoute('#/tools/cost'), { name: 'tools', subTab: 'cost' });
+    assert.equal(routeToPath({ name: 'recipes' }), '/recipes');
+    assert.deepEqual(pathToRoute('/recipes'), { name: 'recipes', cropId: undefined });
 
-    assert.equal(routeToHash({ name: 'community', subTab: 'ask' }), '#/community/ask');
-    assert.deepEqual(hashToRoute('#/community/ask'), { name: 'community', subTab: 'ask' });
+    assert.equal(routeToPath({ name: 'recipes', cropId: 'c-faw' }), '/recipes?crop=c-faw');
+    assert.deepEqual(pathToRoute('/recipes', '?crop=c-faw'), { name: 'recipes', cropId: 'c-faw' });
 
-    assert.equal(routeToHash({ name: 'jobs', subTab: 'salaries' }), '#/jobs/salaries');
-    assert.deepEqual(hashToRoute('#/jobs/salaries'), { name: 'jobs', subTab: 'salaries' });
+    assert.equal(routeToPath({ name: 'tools', subTab: 'cost' }), '/tools/cost');
+    assert.deepEqual(pathToRoute('/tools/cost'), { name: 'tools', subTab: 'cost' });
+
+    assert.equal(routeToPath({ name: 'community', subTab: 'ask' }), '/community/ask');
+    assert.deepEqual(pathToRoute('/community/ask'), { name: 'community', subTab: 'ask' });
+
+    assert.equal(routeToPath({ name: 'jobs', subTab: 'salaries' }), '/jobs/salaries');
+    assert.deepEqual(pathToRoute('/jobs/salaries'), { name: 'jobs', subTab: 'salaries' });
   });
 
-  it('encodes and decodes nested entity parameters', () => {
+  it('encodes and decodes nested entity parameters cleanly', () => {
     assert.equal(
-      routeToHash({ name: 'roasteries', roasteryId: 'r-tonbon', cropId: 'c-faw' }),
-      '#/roasteries/r-tonbon/c-faw'
+      routeToPath({ name: 'roasteries', roasteryId: 'r-tonbon', cropId: 'c-faw' }),
+      '/roasteries/r-tonbon/c-faw'
     );
-    assert.deepEqual(hashToRoute('#/roasteries/r-tonbon/c-faw'), {
+    assert.deepEqual(pathToRoute('/roasteries/r-tonbon/c-faw'), {
       name: 'roasteries',
       roasteryId: 'r-tonbon',
       cropId: 'c-faw',
     });
 
-    assert.equal(routeToHash({ name: 'profile', memberId: 'm-1' }), '#/profile/m-1');
-    assert.deepEqual(hashToRoute('#/profile/m-1'), { name: 'profile', memberId: 'm-1' });
+    assert.equal(routeToPath({ name: 'profile', memberId: 'm-1' }), '/profile/m-1');
+    assert.deepEqual(pathToRoute('/profile/m-1'), { name: 'profile', memberId: 'm-1' });
+
+    assert.equal(routeToPath({ name: 'cafes', cafeId: 'cf-1' }), '/cafes/cf-1');
+    assert.deepEqual(pathToRoute('/cafes/cf-1'), { name: 'cafes', cafeId: 'cf-1' });
   });
 
-  it('falls back safely to home on empty or unknown hashes', () => {
-    assert.deepEqual(hashToRoute(''), { name: 'home' });
-    assert.deepEqual(hashToRoute('#/nonexistent/route'), { name: 'home' });
+  it('supports legacy #/ hash URLs gracefully and falls back safely to home', () => {
+    assert.deepEqual(pathToRoute('/', '', '#/events'), { name: 'events' });
+    assert.deepEqual(pathToRoute('/', '', '#/tools/dialin'), { name: 'tools', subTab: 'dialin' });
+    assert.deepEqual(pathToRoute(''), { name: 'home' });
+    assert.deepEqual(pathToRoute('/nonexistent/route'), { name: 'home' });
   });
 });

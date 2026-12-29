@@ -202,6 +202,8 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
               <img
                 src={avatarPhoto}
                 alt="الصورة الشخصية"
+                loading="lazy"
+                decoding="async"
                 className="w-14 h-14 rounded-2xl object-cover border border-[#C49A3F]"
               />
             ) : (
@@ -342,7 +344,13 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
             <div className="grid grid-cols-3 gap-2">
               {portfolioPhotos.map((src, i) => (
                 <div key={i} className="relative">
-                  <img src={src} alt={`عمل ${i + 1}`} className="w-full h-24 object-cover rounded-xl border border-[#E6D8C6]" />
+                  <img
+                    src={src}
+                    alt={`عمل ${i + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-24 object-cover rounded-xl border border-[#E6D8C6]"
+                  />
                   <button
                     type="button"
                     aria-label="حذف الصورة"

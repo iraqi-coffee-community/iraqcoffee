@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://iraqcoffee.app/sitemap.xml
+Sitemap: https://www.iraqcoffee.app/sitemap.xml

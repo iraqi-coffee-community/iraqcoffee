@@ -24,18 +24,29 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Accepts verified Google accounts AND verified Firebase Phone Auth accounts
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true
+        || ('phone_number' in request.auth.token && request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
+      );
     }
 
     function isOwner(uid) {
       return isVerifiedUser() && request.auth.uid == uid;
     }
 
+    // Admin privilege via Firebase Custom Claims (`admin: true`), backed by `admins/{uid}` allowlist & verified owner email
     function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'coffeano.iq@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isSignedIn() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true)
+        || (
+          request.auth.token.email_verified == true
+          && (
+            request.auth.token.email == 'coffeano.iq@gmail.com'
+            || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          )
+        )
       );
     }
 
@@ -47,7 +58,24 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function isValidOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isValidStringList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list
+        && data[key].size() <= maxItems
+        && (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
     // === Entity Validation Blueprints ===
+
     function isValidMemberPublic(data, memberUid) {
       return data.keys().hasAll([
           'uid', 'memberNumber', 'fullName', 'category', 'governorate',
@@ -55,8 +83,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'memberNumber', 'fullName', 'category', 'governorate',
-          'workplace', 'bio', 'lookingForWork', 'verified', 'points',
-          'premiumUntil', 'gearCount', 'createdAt', 'updatedAt'
+          'workplace', 'bio', 'photo', 'portfolioPhotos', 'lookingForWork',
+          'gearList', 'verified', 'points', 'premiumUntil', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == memberUid
@@ -67,45 +95,154 @@ service cloud.firestore {
         && isValidString(data.governorate, 2, 40)
         && isValidOptionalString(data, 'workplace', 120)
         && isValidOptionalString(data, 'bio', 600)
+        && isValidOptionalString(data, 'photo', 210000)
+        && isValidStringList(data, 'portfolioPhotos', 6)
+        && isValidStringList(data, 'gearList', 20)
         && isValidOptionalString(data, 'premiumUntil', 30)
         && data.lookingForWork is bool
         && data.verified is bool
         && data.points is number && data.points >= 0 && data.points <= 1000000
-        && (!('gearCount' in data) || (data.gearCount is number && data.gearCount >= 0 && data.gearCount <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidMemberPrivate(data, memberUid) {
       return data.keys().hasAll(['uid', 'phone', 'consentTonBonContact', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'phone', 'email', 'consentTonBonContact', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'email', 'consentTonBonContact', 'blockedUserIds', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == memberUid
         && isValidString(data.phone, 11, 15)
         && data.phone.matches('^07[3-9][0-9]{8}$')
         && isValidOptionalString(data, 'email', 160)
         && data.consentTonBonContact is bool
-        && data.consentTonBonContact == true
+        && isValidStringList(data, 'blockedUserIds', 50)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPersonalBean(data, ownerUid) {
-      return data.keys().hasAll(['ownerUid', 'name', 'roastery', 'rating', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerUid', 'beanName', 'roasteryName', 'method', 'rating', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerUid', 'name', 'roastery', 'roastDate', 'preferredMethod',
-          'rating', 'notes', 'createdAt', 'updatedAt'
+          'ownerUid', 'beanName', 'roasteryName', 'grindSetting', 'method',
+          'rating', 'notes', 'recipes', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.ownerUid == ownerUid
-        && isValidString(data.name, 2, 120)
-        && isValidString(data.roastery, 2, 120)
-        && isValidOptionalString(data, 'roastDate', 20)
-        && isValidOptionalString(data, 'preferredMethod', 40)
+        && isValidString(data.beanName, 2, 120)
+        && isValidString(data.roasteryName, 2, 120)
+        && isValidOptionalString(data, 'grindSetting', 80)
+        && isValidString(data.method, 2, 40)
         && isValidOptionalString(data, 'notes', 500)
         && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && (!('recipes' in data) || (data.recipes is list && data.recipes.size() <= 20 && (data.recipes.size() == 0 || data.recipes[0] is map)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPassportStamp(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'targetType', 'targetId', 'targetName', 'governorate', 'stampedAt', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'targetType', 'targetId', 'targetName', 'governorate', 'stampedAt', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == ownerUid
+        && data.targetType in ['cafe', 'roastery']
+        && isValidId(data.targetId)
+        && isValidString(data.targetName, 2, 140)
+        && isValidString(data.governorate, 2, 40)
+        && isValidString(data.stampedAt, 8, 30)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTastingJournal(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'coffeeName', 'method', 'acidity', 'sweetness', 'body', 'overall', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'cafeId', 'cafeName', 'coffeeName', 'roasterName',
+          'method', 'acidity', 'sweetness', 'body', 'overall', 'notes', 'createdAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == ownerUid
+        && isValidOptionalString(data, 'cafeId', 128)
+        && isValidOptionalString(data, 'cafeName', 140)
+        && isValidString(data.coffeeName, 2, 120)
+        && isValidOptionalString(data, 'roasterName', 120)
+        && isValidString(data.method, 2, 40)
+        && data.acidity is number && data.acidity >= 1 && data.acidity <= 5
+        && data.sweetness is number && data.sweetness >= 1 && data.sweetness <= 5
+        && data.body is number && data.body >= 1 && data.body <= 5
+        && data.overall is number && data.overall >= 1 && data.overall <= 5
+        && isValidOptionalString(data, 'notes', 800)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientUid', 'senderUid', 'type', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientUid', 'senderUid', 'type', 'title', 'body', 'read', 'targetRouteName', 'createdAt'])
+        && isValidId(data.recipientUid)
+        && isValidId(data.senderUid)
+        && data.type in ['comment', 'answer', 'job', 'approval', 'system']
+        && isValidString(data.title, 2, 140)
+        && isValidString(data.body, 2, 400)
+        && data.read is bool
+        && isValidOptionalString(data, 'targetRouteName', 40)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoastery(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'city', 'about', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'city', 'about', 'phone', 'instagram', 'address',
+          'logoText', 'coverImage', 'isOfficialSponsor', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidString(data.name, 2, 120)
+        && isValidString(data.city, 2, 40)
+        && isValidString(data.about, 4, 1000)
+        && isValidOptionalString(data, 'phone', 30)
+        && isValidOptionalString(data, 'instagram', 120)
+        && isValidOptionalString(data, 'address', 200)
+        && isValidOptionalString(data, 'logoText', 10)
+        && isValidOptionalString(data, 'coverImage', 210000)
+        && isValidOptionalBool(data, 'isOfficialSponsor')
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCrop(data) {
+      return data.keys().hasAll([
+          'authorUid', 'roasteryId', 'name', 'origin', 'process',
+          'priceIQD', 'weightGrams', 'available', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'roasteryId', 'name', 'origin', 'region', 'process',
+          'variety', 'altitude', 'roastLevel', 'tastingNotes', 'priceIQD',
+          'weightGrams', 'photo', 'available', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && isValidId(data.roasteryId)
+        && isValidString(data.name, 2, 120)
+        && isValidString(data.origin, 2, 80)
+        && isValidOptionalString(data, 'region', 80)
+        && isValidString(data.process, 2, 80)
+        && isValidOptionalString(data, 'variety', 80)
+        && isValidOptionalString(data, 'altitude', 40)
+        && isValidOptionalString(data, 'roastLevel', 40)
+        && isValidStringList(data, 'tastingNotes', 10)
+        && data.priceIQD is number && data.priceIQD >= 0 && data.priceIQD <= 10000000
+        && data.weightGrams is number && data.weightGrams >= 10 && data.weightGrams <= 50000
+        && isValidOptionalString(data, 'photo', 210000)
+        && data.available is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGrinder(data) {
+      return data.keys().hasAll(['addedByMemberId', 'name', 'brand', 'type', 'createdAt'])
+        && data.keys().hasOnly(['addedByMemberId', 'name', 'brand', 'type', 'createdAt'])
+        && isValidId(data.addedByMemberId)
+        && isValidString(data.name, 2, 100)
+        && isValidString(data.brand, 2, 80)
+        && data.type in ['يدوية', 'كهربائية', 'تجارية']
+        && data.createdAt is timestamp;
     }
 
     function isValidRecipe(data) {
@@ -115,36 +252,101 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'authorUid', 'authorName', 'title', 'method', 'cropId', 'customCoffeeName',
-          'doseGrams', 'waterMl', 'tempC', 'timeDisplay', 'grinderId',
-          'grindSetting', 'steps', 'createdAt', 'updatedAt'
+          'doseGrams', 'yieldGrams', 'waterMl', 'tempC', 'timeDisplay', 'grinderId',
+          'grindSetting', 'steps', 'photo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorUid)
         && isValidString(data.authorName, 2, 100)
         && isValidString(data.title, 3, 140)
         && isValidString(data.method, 2, 40)
-        && isValidOptionalString(data, 'cropId', 80)
+        && isValidOptionalString(data, 'cropId', 128)
         && isValidOptionalString(data, 'customCoffeeName', 120)
-        && isValidOptionalString(data, 'grinderId', 80)
+        && isValidOptionalString(data, 'grinderId', 128)
         && data.doseGrams is number && data.doseGrams > 0 && data.doseGrams <= 500
+        && isValidOptionalNumber(data, 'yieldGrams', 0, 5000)
         && data.waterMl is number && data.waterMl > 0 && data.waterMl <= 5000
         && data.tempC is number && data.tempC >= 1 && data.tempC <= 100
         && isValidString(data.timeDisplay, 2, 20)
         && isValidString(data.grindSetting, 1, 80)
-        && (!('steps' in data) || (data.steps is list && data.steps.size() <= 12 && (data.steps.size() == 0 || data.steps[0] is string)))
+        && isValidStringList(data, 'steps', 12)
+        && isValidOptionalString(data, 'photo', 210000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidCommunityPost(data) {
-      return data.keys().hasAll(['authorUid', 'authorName', 'content', 'likesCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['authorUid', 'authorName', 'content', 'tags', 'likesCount', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['authorUid', 'authorName', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorUid', 'authorName', 'content', 'photo', 'createdAt', 'updatedAt'])
         && isValidId(data.authorUid)
         && isValidString(data.authorName, 2, 100)
         && isValidString(data.content, 3, 2000)
-        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string)))
-        && data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 1000000
+        && isValidOptionalString(data, 'photo', 210000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPostComment(data) {
+      return data.keys().hasAll(['postId', 'authorUid', 'content', 'createdAt'])
+        && data.keys().hasOnly(['postId', 'authorUid', 'content', 'createdAt'])
+        && isValidId(data.postId)
+        && isValidId(data.authorUid)
+        && isValidString(data.content, 1, 800)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPostLike(data) {
+      return data.keys().hasAll(['postId', 'userUid', 'createdAt'])
+        && data.keys().hasOnly(['postId', 'userUid', 'createdAt'])
+        && isValidId(data.postId)
+        && isValidId(data.userUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll(['authorUid', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorUid', 'title', 'details', 'bestAnswerId', 'createdAt', 'updatedAt'])
+        && isValidId(data.authorUid)
+        && isValidString(data.title, 3, 180)
+        && isValidOptionalString(data, 'details', 1500)
+        && isValidOptionalString(data, 'bestAnswerId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestionAnswer(data) {
+      return data.keys().hasAll(['questionId', 'expertUid', 'content', 'createdAt'])
+        && data.keys().hasOnly(['questionId', 'expertUid', 'content', 'createdAt'])
+        && isValidId(data.questionId)
+        && isValidId(data.expertUid)
+        && isValidString(data.content, 3, 1500)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidJob(data) {
+      return data.keys().hasAll(['authorUid', 'type', 'title', 'placeName', 'governorate', 'salaryText', 'contact', 'createdAt'])
+        && data.keys().hasOnly(['authorUid', 'cafeId', 'type', 'title', 'placeName', 'governorate', 'salaryText', 'shiftDate', 'description', 'contact', 'createdAt'])
+        && isValidId(data.authorUid)
+        && isValidOptionalString(data, 'cafeId', 128)
+        && data.type in ['opening', 'shift']
+        && isValidString(data.title, 3, 140)
+        && isValidString(data.placeName, 2, 120)
+        && isValidString(data.governorate, 2, 40)
+        && isValidString(data.salaryText, 2, 100)
+        && isValidOptionalString(data, 'shiftDate', 30)
+        && isValidOptionalString(data, 'description', 1500)
+        && isValidString(data.contact, 3, 140)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSalary(data) {
+      return data.keys().hasAll(['submittedByUid', 'governorate', 'role', 'monthlyIQD', 'experienceYears', 'createdAt'])
+        && data.keys().hasOnly(['submittedByUid', 'governorate', 'role', 'monthlyIQD', 'experienceYears', 'createdAt'])
+        && isValidId(data.submittedByUid)
+        && isValidString(data.governorate, 2, 40)
+        && isValidString(data.role, 2, 80)
+        && data.monthlyIQD is number && data.monthlyIQD >= 50000 && data.monthlyIQD <= 20000000
+        && data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 50
+        && data.createdAt is timestamp;
     }
 
     function isValidMarketListing(data) {
@@ -154,7 +356,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'sellerUid', 'sellerName', 'title', 'description', 'priceIQD',
-          'governorate', 'status', 'createdAt', 'updatedAt'
+          'governorate', 'contact', 'photos', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.sellerUid)
         && isValidString(data.sellerName, 2, 100)
@@ -162,17 +364,207 @@ service cloud.firestore {
         && isValidString(data.description, 8, 1200)
         && data.priceIQD is number && data.priceIQD >= 5000 && data.priceIQD <= 100000000
         && isValidString(data.governorate, 2, 40)
+        && isValidOptionalString(data, 'contact', 140)
+        && isValidStringList(data, 'photos', 4)
         && data.status in ['pending', 'approved', 'sold', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidCafe(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'governorate', 'neighborhood', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'governorate', 'neighborhood', 'about', 'specialty',
+          'photo', 'instagram', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidString(data.name, 2, 120)
+        && isValidString(data.governorate, 2, 40)
+        && isValidString(data.neighborhood, 2, 120)
+        && isValidOptionalString(data, 'about', 1000)
+        && isValidOptionalString(data, 'specialty', 160)
+        && isValidOptionalString(data, 'photo', 210000)
+        && isValidOptionalString(data, 'instagram', 120)
+        && isValidOptionalNumber(data, 'lat', 28, 38)
+        && isValidOptionalNumber(data, 'lng', 38, 49)
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCafePrivate(data, cafeId) {
+      return data.keys().hasAll(['cafeId', 'ownerUid', 'ownerPhone', 'createdAt'])
+        && data.keys().hasOnly(['cafeId', 'ownerUid', 'ownerPhone', 'createdAt'])
+        && isValidId(data.cafeId)
+        && data.cafeId == cafeId
+        && isValidId(data.ownerUid)
+        && isValidString(data.ownerPhone, 11, 15)
+        && data.ownerPhone.matches('^07[3-9][0-9]{8}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCafeRating(data) {
+      return data.keys().hasAll(['cafeId', 'memberUid', 'coffee', 'service', 'place', 'createdAt'])
+        && data.keys().hasOnly(['cafeId', 'memberUid', 'coffee', 'service', 'place', 'note', 'createdAt'])
+        && isValidId(data.cafeId)
+        && isValidId(data.memberUid)
+        && data.coffee is number && data.coffee >= 1 && data.coffee <= 5
+        && data['service'] is number && data['service'] >= 1 && data['service'] <= 5
+        && data.place is number && data.place >= 1 && data.place <= 5
+        && isValidOptionalString(data, 'note', 500)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCafeOffer(data) {
+      return data.keys().hasAll(['cafeId', 'ownerUid', 'title', 'createdAt'])
+        && data.keys().hasOnly(['cafeId', 'ownerUid', 'title', 'details', 'discountLabel', 'memberCardRequired', 'validUntil', 'createdAt'])
+        && isValidId(data.cafeId)
+        && isValidId(data.ownerUid)
+        && isValidString(data.title, 2, 140)
+        && isValidOptionalString(data, 'details', 600)
+        && isValidOptionalString(data, 'discountLabel', 60)
+        && isValidOptionalBool(data, 'memberCardRequired')
+        && isValidOptionalString(data, 'validUntil', 30)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupplier(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'category', 'governorate', 'monthlyPlanIQD', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'category', 'governorate', 'address', 'about', 'contact',
+          'lat', 'lng', 'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
+          'subscriptionEndsAt', 'subscriptionLabel', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidString(data.name, 2, 120)
+        && isValidString(data.category, 2, 60)
+        && isValidString(data.governorate, 2, 40)
+        && isValidOptionalString(data, 'address', 200)
+        && isValidOptionalString(data, 'about', 1000)
+        && isValidOptionalString(data, 'contact', 140)
+        && isValidOptionalNumber(data, 'lat', 28, 38)
+        && isValidOptionalNumber(data, 'lng', 38, 49)
+        && data.monthlyPlanIQD is number && data.monthlyPlanIQD >= 0 && data.monthlyPlanIQD <= 10000000
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'expired'])
+        && isValidOptionalString(data, 'trialEndsAt', 30)
+        && isValidOptionalString(data, 'subscriptionEndsAt', 30)
+        && isValidOptionalString(data, 'subscriptionLabel', 40)
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplierPrivate(data, supplierId) {
+      return data.keys().hasAll(['supplierId', 'ownerUid', 'ownerPhone', 'createdAt'])
+        && data.keys().hasOnly(['supplierId', 'ownerUid', 'ownerPhone', 'createdAt'])
+        && isValidId(data.supplierId)
+        && data.supplierId == supplierId
+        && isValidId(data.ownerUid)
+        && isValidString(data.ownerPhone, 11, 15)
+        && data.ownerPhone.matches('^07[3-9][0-9]{8}$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupplierPost(data) {
+      return data.keys().hasAll(['supplierId', 'ownerUid', 'type', 'title', 'createdAt'])
+        && data.keys().hasOnly(['supplierId', 'ownerUid', 'type', 'title', 'details', 'priceIQD', 'createdAt'])
+        && isValidId(data.supplierId)
+        && isValidId(data.ownerUid)
+        && data.type in ['عرض خاص', 'وصل حديثاً', 'خدمة']
+        && isValidString(data.title, 2, 140)
+        && isValidOptionalString(data, 'details', 800)
+        && isValidOptionalNumber(data, 'priceIQD', 0, 100000000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidConsultation(data) {
+      return data.keys().hasAll(['memberUid', 'applicantName', 'governorate', 'budgetRange', 'concept', 'phone', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberUid', 'applicantName', 'governorate', 'budgetRange', 'concept', 'phone', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.memberUid)
+        && isValidString(data.applicantName, 2, 100)
+        && isValidString(data.governorate, 2, 40)
+        && isValidString(data.budgetRange, 2, 80)
+        && isValidString(data.concept, 5, 1500)
+        && isValidString(data.phone, 11, 15)
+        && data.phone.matches('^07[3-9][0-9]{8}$')
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll(['title', 'date', 'time', 'governorate', 'location', 'createdAt'])
+        && data.keys().hasOnly(['title', 'date', 'time', 'governorate', 'location', 'description', 'createdAt'])
+        && isValidString(data.title, 3, 160)
+        && isValidString(data.date, 10, 10) && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidString(data.time, 2, 40)
+        && isValidString(data.governorate, 2, 40)
+        && isValidString(data.location, 2, 200)
+        && isValidOptionalString(data, 'description', 1200)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEventRsvp(data) {
+      return data.keys().hasAll(['eventId', 'userUid', 'createdAt'])
+        && data.keys().hasOnly(['eventId', 'userUid', 'createdAt'])
+        && isValidId(data.eventId)
+        && isValidId(data.userUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContest(data) {
+      return data.keys().hasAll(['title', 'category', 'prize', 'deadline', 'active', 'createdAt'])
+        && data.keys().hasOnly(['title', 'category', 'prize', 'deadline', 'description', 'bannerImage', 'active', 'createdAt'])
+        && isValidString(data.title, 3, 160)
+        && data.category in ['لاتيه آرت', 'وصفات تقطير', 'إسبريسو']
+        && isValidString(data.prize, 2, 200)
+        && isValidString(data.deadline, 10, 10) && data.deadline.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidOptionalString(data, 'description', 1200)
+        && isValidOptionalString(data, 'bannerImage', 210000)
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContestEntry(data) {
+      return data.keys().hasAll(['contestId', 'memberUid', 'title', 'createdAt'])
+        && data.keys().hasOnly(['contestId', 'memberUid', 'title', 'note', 'photo', 'createdAt'])
+        && isValidId(data.contestId)
+        && isValidId(data.memberUid)
+        && isValidString(data.title, 2, 140)
+        && isValidOptionalString(data, 'note', 500)
+        && isValidOptionalString(data, 'photo', 210000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContestVote(data) {
+      return data.keys().hasAll(['contestId', 'entryId', 'voterUid', 'createdAt'])
+        && data.keys().hasOnly(['contestId', 'entryId', 'voterUid', 'createdAt'])
+        && isValidId(data.contestId)
+        && isValidId(data.entryId)
+        && isValidId(data.voterUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLesson(data) {
+      return data.keys().hasAll(['title', 'level', 'durationMin', 'instructor', 'summary', 'body', 'createdAt'])
+        && data.keys().hasOnly(['title', 'level', 'durationMin', 'instructor', 'summary', 'body', 'createdAt'])
+        && isValidString(data.title, 3, 160)
+        && data.level in ['مبتدئ', 'متمرس', 'محترف', 'خبير']
+        && data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 180
+        && isValidString(data.instructor, 2, 100)
+        && isValidString(data.summary, 2, 400)
+        && isValidStringList(data, 'body', 30)
+        && data.createdAt is timestamp;
+    }
+
     function isValidPremiumRequest(data) {
-      return data.keys().hasAll(['memberUid', 'paymentMethod', 'reference', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['memberUid', 'paymentMethod', 'reference', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['memberUid', 'paymentMethod', 'reference', 'governorate', 'amountIQD', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberUid', 'paymentMethod', 'reference', 'governorate', 'amountIQD', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.memberUid)
         && isValidString(data.paymentMethod, 3, 60)
         && isValidString(data.reference, 3, 120)
+        && isValidString(data.governorate, 2, 40)
+        && data.amountIQD is number && data.amountIQD >= 1000 && data.amountIQD <= 10000000
         && data.status in ['pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -180,13 +572,24 @@ service cloud.firestore {
 
     function isValidReport(data) {
       return data.keys().hasAll(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt'])
-        && data.keys().hasOnly(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt'])
+        && data.keys().hasOnly(['reporterUid', 'targetType', 'targetId', 'targetLabel', 'reason', 'status', 'createdAt'])
         && isValidId(data.reporterUid)
-        && data.targetType in ['post', 'member', 'listing', 'job', 'cafe']
+        && data.targetType in ['post', 'member', 'listing', 'comment', 'job', 'cafe']
         && isValidId(data.targetId)
+        && isValidOptionalString(data, 'targetLabel', 160)
         && isValidString(data.reason, 4, 500)
-        && data.status in ['open', 'resolved']
+        && data.status in ['pending', 'resolved', 'dismissed']
         && data.createdAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly(['baristaOfTheWeekId', 'baristaOfTheWeekNote', 'paymentEnabled', 'paymentAccountLabel', 'updatedAt'])
+        && isValidOptionalString(data, 'baristaOfTheWeekId', 128)
+        && isValidOptionalString(data, 'baristaOfTheWeekNote', 300)
+        && isValidOptionalBool(data, 'paymentEnabled')
+        && isValidOptionalString(data, 'paymentAccountLabel', 200)
+        && data.updatedAt is timestamp;
     }
 
     function isValidAdminRecord(data) {
@@ -198,10 +601,10 @@ service cloud.firestore {
 
     // === Collection Rules ===
 
-    // 1. Public Member Directory (No phone PII; members-only reads)
+    // 1. Public Member Directory (No phone PII; non-admins CANNOT modify points, verified, or premiumUntil)
     match /members_public/{memberUid} {
       allow get: if isValidId(memberUid) && isVerifiedUser();
-      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || resource.data.verified == true || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.points >= 0;
       allow create: if isValidId(memberUid)
         && isOwner(memberUid)
         && isValidMemberPublic(incoming(), memberUid)
@@ -220,15 +623,18 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(memberUid)
+            && incoming().points == existing().points
+            && incoming().verified == existing().verified
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'category', 'governorate', 'workplace', 'bio', 'lookingForWork', 'gearCount', 'updatedAt'
+              'fullName', 'category', 'governorate', 'workplace', 'bio',
+              'photo', 'portfolioPhotos', 'lookingForWork', 'gearList', 'updatedAt'
             ])
           )
         );
       allow delete: if isValidId(memberUid) && isAdmin();
     }
 
-    // 2. Private Member PII (Strictly owner or admin only)
+    // 2. Private Member PII (Strictly owner or admin only; consentTonBonContact honors user's boolean choice)
     match /members_private/{memberUid} {
       allow get: if isValidId(memberUid) && (isOwner(memberUid) || isAdmin());
       allow list: if isAdmin();
@@ -246,12 +652,13 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(memberUid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'email', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'phone', 'email', 'consentTonBonContact', 'blockedUserIds', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(memberUid) && isAdmin();
 
-      // Master Gate Subcollection: Personal Beans
       match /personal_beans/{beanId} {
         allow get: if isValidId(memberUid) && isValidId(beanId) && isOwner(memberUid);
         allow list: if isValidId(memberUid) && isOwner(memberUid) && resource.data.ownerUid == request.auth.uid;
@@ -268,13 +675,134 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'roastery', 'roastDate', 'preferredMethod', 'rating', 'notes', 'updatedAt'
+            'beanName', 'roasteryName', 'grindSetting', 'method', 'rating', 'notes', 'recipes', 'updatedAt'
           ]);
         allow delete: if isValidId(memberUid) && isValidId(beanId) && isOwner(memberUid);
       }
+
+      match /passport_stamps/{stampId} {
+        allow get: if isValidId(memberUid) && isValidId(stampId) && isOwner(memberUid);
+        allow list: if isValidId(memberUid) && isOwner(memberUid) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(memberUid) && isValidId(stampId)
+          && isOwner(memberUid)
+          && isValidPassportStamp(incoming(), memberUid)
+          && exists(/databases/$(database)/documents/members_private/$(memberUid))
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(memberUid) && isValidId(stampId) && isOwner(memberUid);
+      }
+
+      match /tasting_journals/{entryId} {
+        allow get: if isValidId(memberUid) && isValidId(entryId) && isOwner(memberUid);
+        allow list: if isValidId(memberUid) && isOwner(memberUid) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isValidId(memberUid) && isValidId(entryId)
+          && isOwner(memberUid)
+          && isValidTastingJournal(incoming(), memberUid)
+          && exists(/databases/$(database)/documents/members_private/$(memberUid))
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(memberUid) && isValidId(entryId) && isOwner(memberUid);
+      }
     }
 
-    // 3. Recipes (Readable by all visitors; writable by author or admin)
+    // 3. Notifications (Strictly recipient or admin reads)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(notificationId)
+        && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().recipientUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+      allow delete: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAdmin());
+    }
+
+    // 4. Roasteries & Crops
+    match /roasteries/{roasteryId} {
+      allow get: if isValidId(roasteryId) && (
+        existing().status == 'approved'
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isValidId(roasteryId)
+        && isVerifiedUser()
+        && isValidRoastery(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || (incoming().status == 'pending' && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false)))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(roasteryId)
+        && isValidRoastery(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().ownerUid)
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'city', 'about', 'phone', 'instagram', 'address', 'logoText', 'coverImage', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(roasteryId) && isAdmin();
+    }
+
+    match /crops/{cropId} {
+      allow get: if isValidId(cropId);
+      allow list: if resource.data.priceIQD >= 0;
+      allow create: if isValidId(cropId)
+        && isVerifiedUser()
+        && isValidCrop(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(cropId)
+        && isValidCrop(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().roasteryId == existing().roasteryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().authorUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'origin', 'region', 'process', 'variety', 'altitude',
+              'roastLevel', 'tastingNotes', 'priceIQD', 'weightGrams', 'photo', 'available', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(cropId) && (isAdmin() || isOwner(existing().authorUid));
+    }
+
+    // 5. Grinders & Recipes
+    match /grinders/{grinderId} {
+      allow get: if isValidId(grinderId);
+      allow list: if resource.data.type in ['يدوية', 'كهربائية', 'تجارية'];
+      allow create: if isValidId(grinderId)
+        && isVerifiedUser()
+        && isValidGrinder(incoming())
+        && incoming().addedByMemberId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(grinderId) && (isAdmin() || isOwner(existing().addedByMemberId));
+    }
+
     match /recipes/{recipeId} {
       allow get: if isValidId(recipeId);
       allow list: if resource.data.doseGrams > 0;
@@ -292,26 +820,24 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            isVerifiedUser()
-            && existing().authorUid == request.auth.uid
+            isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'method', 'cropId', 'customCoffeeName', 'doseGrams',
-              'waterMl', 'tempC', 'timeDisplay', 'grinderId', 'grindSetting', 'steps', 'updatedAt'
+              'title', 'method', 'cropId', 'customCoffeeName', 'doseGrams', 'yieldGrams',
+              'waterMl', 'tempC', 'timeDisplay', 'grinderId', 'grindSetting', 'steps', 'photo', 'updatedAt'
             ])
           )
         );
-      allow delete: if isValidId(recipeId) && (isAdmin() || (isVerifiedUser() && existing().authorUid == request.auth.uid));
+      allow delete: if isValidId(recipeId) && (isAdmin() || isOwner(existing().authorUid));
     }
 
-    // 4. Community Posts (Members only)
+    // 6. Community Posts, Comments & Likes (Members only)
     match /posts/{postId} {
       allow get: if isValidId(postId) && isVerifiedUser();
-      allow list: if isVerifiedUser() && resource.data.likesCount >= 0;
+      allow list: if isVerifiedUser() && resource.data.content > '';
       allow create: if isValidId(postId)
         && isVerifiedUser()
         && isValidCommunityPost(incoming())
         && incoming().authorUid == request.auth.uid
-        && incoming().likesCount == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(postId)
@@ -322,20 +848,99 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            isVerifiedUser()
-            && existing().authorUid == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'tags', 'updatedAt'])
-          )
-          || (
-            isVerifiedUser()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
-            && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)
+            isOwner(existing().authorUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'photo', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(postId) && (isAdmin() || (isVerifiedUser() && existing().authorUid == request.auth.uid));
+      allow delete: if isValidId(postId) && (isAdmin() || isOwner(existing().authorUid));
     }
 
-    // 5. Used Market Listings (Mandatory Admin Approval + Terminal State Lock)
+    match /post_comments/{commentId} {
+      allow get: if isValidId(commentId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.content > '';
+      allow create: if isValidId(commentId)
+        && isVerifiedUser()
+        && isValidPostComment(incoming())
+        && incoming().authorUid == request.auth.uid
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(commentId) && (isAdmin() || isOwner(existing().authorUid));
+    }
+
+    match /post_likes/{likeId} {
+      allow get: if isValidId(likeId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.userUid > '';
+      allow create: if isValidId(likeId)
+        && isVerifiedUser()
+        && isValidPostLike(incoming())
+        && incoming().userUid == request.auth.uid
+        && likeId == incoming().postId + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(likeId) && (isAdmin() || isOwner(existing().userUid));
+    }
+
+    // 7. Ask-an-Expert Questions & Answers (Members only)
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.title > '';
+      allow create: if isValidId(questionId)
+        && isVerifiedUser()
+        && isValidQuestion(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(questionId)
+        && isValidQuestion(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().authorUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bestAnswerId', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(questionId) && (isAdmin() || isOwner(existing().authorUid));
+    }
+
+    match /question_answers/{answerId} {
+      allow get: if isValidId(answerId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.content > '';
+      allow create: if isValidId(answerId)
+        && isVerifiedUser()
+        && isValidQuestionAnswer(incoming())
+        && incoming().expertUid == request.auth.uid
+        && exists(/databases/$(database)/documents/questions/$(incoming().questionId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(answerId) && (isAdmin() || isOwner(existing().expertUid));
+    }
+
+    // 8. Jobs, Daily Shifts & Anonymous Salaries (Members only)
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.type in ['opening', 'shift'];
+      allow create: if isValidId(jobId)
+        && isVerifiedUser()
+        && isValidJob(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(jobId) && (isAdmin() || isOwner(existing().authorUid));
+    }
+
+    match /salaries/{salaryId} {
+      allow get: if isValidId(salaryId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.monthlyIQD >= 50000;
+      allow create: if isValidId(salaryId)
+        && isVerifiedUser()
+        && isValidSalary(incoming())
+        && incoming().submittedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(salaryId) && isAdmin();
+    }
+
+    // 9. Used Market Listings (Mandatory Admin Approval)
     match /market_listings/{listingId} {
       allow get: if isValidId(listingId) && (
         existing().status == 'approved'
@@ -362,28 +967,259 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            isVerifiedUser()
-            && existing().sellerUid == request.auth.uid
+            isOwner(existing().sellerUid)
             && existing().status in ['pending', 'approved']
             && incoming().status == 'pending'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'description', 'priceIQD', 'governorate', 'status', 'updatedAt'
+              'title', 'description', 'priceIQD', 'governorate', 'contact', 'photos', 'status', 'updatedAt'
             ])
           )
           || (
-            isVerifiedUser()
-            && existing().sellerUid == request.auth.uid
+            isOwner(existing().sellerUid)
             && existing().status == 'approved'
             && incoming().status == 'sold'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(listingId) && isAdmin();
+      allow delete: if isValidId(listingId) && (isAdmin() || isOwner(existing().sellerUid));
     }
 
-    // 6. Premium Membership Requests (Owner + Admin; Terminal lock)
+    // 10. Cafes (Public), Cafes Private PII, Ratings & Offers
+    match /cafes/{cafeId} {
+      allow get: if isValidId(cafeId) && (
+        existing().status == 'approved'
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isValidId(cafeId)
+        && isVerifiedUser()
+        && isValidCafe(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || incoming().status == 'pending')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(cafeId)
+        && isValidCafe(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().ownerUid)
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'governorate', 'neighborhood', 'about', 'specialty', 'photo', 'instagram', 'lat', 'lng', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(cafeId) && isAdmin();
+    }
+
+    match /cafes_private/{cafeId} {
+      allow get: if isValidId(cafeId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(cafeId)
+        && isVerifiedUser()
+        && isValidCafePrivate(incoming(), cafeId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(cafeId) && isAdmin();
+    }
+
+    match /cafe_ratings/{ratingId} {
+      allow get: if isValidId(ratingId);
+      allow list: if resource.data.coffee >= 1;
+      allow create: if isValidId(ratingId)
+        && isVerifiedUser()
+        && isValidCafeRating(incoming())
+        && incoming().memberUid == request.auth.uid
+        && exists(/databases/$(database)/documents/cafes/$(incoming().cafeId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(ratingId) && (isAdmin() || isOwner(existing().memberUid));
+    }
+
+    match /cafe_offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if resource.data.title > '';
+      allow create: if isValidId(offerId)
+        && isVerifiedUser()
+        && isValidCafeOffer(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerUid == request.auth.uid)
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(offerId) && (isAdmin() || isOwner(existing().ownerUid));
+    }
+
+    // 11. Suppliers (Public), Suppliers Private PII & Supplier Posts
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && (
+        existing().status == 'approved'
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if resource.data.status == 'approved'
+        || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
+        || isAdmin();
+      allow create: if isValidId(supplierId)
+        && isVerifiedUser()
+        && isValidSupplier(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || incoming().status == 'pending')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(supplierId)
+        && isValidSupplier(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().ownerUid)
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'governorate', 'address', 'about', 'contact', 'lat', 'lng', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    match /suppliers_private/{supplierId} {
+      allow get: if isValidId(supplierId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(supplierId)
+        && isVerifiedUser()
+        && isValidSupplierPrivate(incoming(), supplierId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    match /supplier_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if resource.data.title > '';
+      allow create: if isValidId(postId)
+        && isVerifiedUser()
+        && isValidSupplierPost(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerUid == request.auth.uid)
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(postId) && (isAdmin() || isOwner(existing().ownerUid));
+    }
+
+    // 12. Private Cafe Consultations (Contains phone PII: strictly applicant or admin)
+    match /consultations/{consultationId} {
+      allow get: if isValidId(consultationId) && (isOwner(existing().memberUid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
+      allow create: if isValidId(consultationId)
+        && isVerifiedUser()
+        && isValidConsultation(incoming())
+        && incoming().memberUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(consultationId)
+        && isValidConsultation(incoming())
+        && isAdmin()
+        && incoming().memberUid == existing().memberUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(consultationId) && isAdmin();
+    }
+
+    // 13. Events & RSVPs
+    match /events/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if resource.data.date >= '2000-01-01';
+      allow create: if isValidId(eventId)
+        && isAdmin()
+        && isValidEvent(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(eventId)
+        && isAdmin()
+        && isValidEvent(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    match /event_rsvps/{rsvpId} {
+      allow get: if isValidId(rsvpId);
+      allow list: if resource.data.userUid > '';
+      allow create: if isValidId(rsvpId)
+        && isVerifiedUser()
+        && isValidEventRsvp(incoming())
+        && incoming().userUid == request.auth.uid
+        && rsvpId == incoming().eventId + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/events/$(incoming().eventId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(rsvpId) && (isAdmin() || isOwner(existing().userUid));
+    }
+
+    // 14. Contests, Entries & Votes
+    match /contests/{contestId} {
+      allow get: if isValidId(contestId);
+      allow list: if resource.data.deadline >= '2000-01-01';
+      allow create: if isValidId(contestId)
+        && isAdmin()
+        && isValidContest(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(contestId)
+        && isAdmin()
+        && isValidContest(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(contestId) && isAdmin();
+    }
+
+    match /contest_entries/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.title > '';
+      allow create: if isValidId(entryId)
+        && isVerifiedUser()
+        && isValidContestEntry(incoming())
+        && incoming().memberUid == request.auth.uid
+        && get(/databases/$(database)/documents/contests/$(incoming().contestId)).data.active == true
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(entryId) && (isAdmin() || isOwner(existing().memberUid));
+    }
+
+    match /contest_votes/{voteId} {
+      allow get: if isValidId(voteId);
+      allow list: if resource.data.voterUid > '';
+      allow create: if isValidId(voteId)
+        && isVerifiedUser()
+        && isValidContestVote(incoming())
+        && incoming().voterUid == request.auth.uid
+        && voteId == incoming().contestId + '_' + incoming().entryId + '_' + request.auth.uid
+        && get(/databases/$(database)/documents/contests/$(incoming().contestId)).data.active == true
+        && exists(/databases/$(database)/documents/contest_entries/$(incoming().entryId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(voteId) && (isAdmin() || isOwner(existing().voterUid));
+    }
+
+    // 15. Lessons
+    match /lessons/{lessonId} {
+      allow get: if isValidId(lessonId);
+      allow list: if resource.data.durationMin >= 1;
+      allow create: if isValidId(lessonId)
+        && isAdmin()
+        && isValidLesson(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(lessonId)
+        && isAdmin()
+        && isValidLesson(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(lessonId) && isAdmin();
+    }
+
+    // 16. Premium Membership Requests (Owner + Admin)
     match /premium_requests/{requestId} {
-      allow get: if isValidId(requestId) && (isAdmin() || (isVerifiedUser() && existing().memberUid == request.auth.uid));
+      allow get: if isValidId(requestId) && (isAdmin() || isOwner(existing().memberUid));
       allow list: if isAdmin() || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
       allow create: if isValidId(requestId)
         && isVerifiedUser()
@@ -402,27 +1238,36 @@ service cloud.firestore {
       allow delete: if isValidId(requestId) && isAdmin();
     }
 
-    // 7. Moderation Reports
+    // 17. Moderation Reports (Reporter + Admin)
     match /reports/{reportId} {
-      allow get: if isValidId(reportId) && (isAdmin() || (isVerifiedUser() && existing().reporterUid == request.auth.uid));
+      allow get: if isValidId(reportId) && (isAdmin() || isOwner(existing().reporterUid));
       allow list: if isAdmin() || (isVerifiedUser() && resource.data.reporterUid == request.auth.uid);
       allow create: if isValidId(reportId)
         && isVerifiedUser()
         && isValidReport(incoming())
         && incoming().reporterUid == request.auth.uid
-        && incoming().status == 'open'
+        && incoming().status == 'pending'
         && incoming().createdAt == request.time;
       allow update: if isValidId(reportId)
         && isValidReport(incoming())
         && isAdmin()
-        && existing().status == 'open'
+        && existing().status == 'pending'
         && incoming().reporterUid == existing().reporterUid
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
       allow delete: if isValidId(reportId) && isAdmin();
     }
 
-    // 8. Admin Allowlist
+    // 18. App Config (Public read; Admin write only)
+    match /app_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // 19. Admin Allowlist
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if isAdmin();

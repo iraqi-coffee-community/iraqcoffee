@@ -33,7 +33,14 @@ import {
   IRAQI_GOVERNORATES,
   PRINTABLE_TEMPLATES,
 } from '../../lib/constants';
-import { formatIQD, getLevelFromPoints, isMemberPremium, validateIraqiPhone } from '../../lib/coffeeLogic';
+import {
+  formatIQD,
+  getLevelFromPoints,
+  getUpcomingEvents,
+  isContestClosed,
+  isMemberPremium,
+  validateIraqiPhone,
+} from '../../lib/coffeeLogic';
 import { exportTemplatePdf } from '../../lib/canvasExport';
 import { compressImageFile } from '../../lib/imageUpload';
 import { BrewMethod, IraqiGovernorate } from '../../types';
@@ -186,13 +193,15 @@ export const ConsultationsScreen: React.FC = () => {
 
 /* ================= EVENTS ================= */
 export const EventsScreen: React.FC = () => {
-  const { events, currentMember, toggleEventRsvp } = useApp();
+  const { events, currentMember, toggleEventRsvp, t } = useApp();
+  const upcoming = useMemo(() => getUpcomingEvents(events), [events]);
+
   return (
     <div className="space-y-3">
-      {events.length === 0 ? (
-        <EmptyState title="لا توجد فعاليات قادمة حالياً" />
+      {upcoming.length === 0 ? (
+        <EmptyState title={t.events.emptyTitle} description={t.events.emptyDesc} />
       ) : (
-        events.map((ev) => {
+        upcoming.map((ev) => {
           const going = currentMember ? ev.attendeeIds.includes(currentMember.id) : false;
           return (
             <article key={ev.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5">
@@ -209,10 +218,12 @@ export const EventsScreen: React.FC = () => {
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-[#8E1B1B] tabular-nums shrink-0">
-                  {ev.attendeeIds.length} مشارك
+                  {ev.attendeeIds.length} {t.events.attendeesLabel}
                 </span>
               </div>
-              <p className="text-xs text-[#7A675C]">الموقع: {ev.location}</p>
+              <p className="text-xs text-[#7A675C]">
+                {t.events.locationLabel} {ev.location}
+              </p>
               <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{ev.description}</p>
               <button
                 type="button"
@@ -223,7 +234,7 @@ export const EventsScreen: React.FC = () => {
                     : 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
                 }`}
               >
-                {going ? 'تم تأكيد حضورك ✓ (اضغط للإلغاء)' : 'سجّل حضورك مجاناً'}
+                {going ? t.events.rsvpConfirmed : t.events.rsvpButton}
               </button>
             </article>
           );
@@ -235,7 +246,7 @@ export const EventsScreen: React.FC = () => {
 
 /* ================= CONTESTS ================= */
 export const ContestsScreen: React.FC = () => {
-  const { contests, members, currentMember, submitContestEntry, toggleContestVote, setAuthModalOpen } = useApp();
+  const { contests, members, currentMember, submitContestEntry, toggleContestVote, setAuthModalOpen, t } = useApp();
   const [entryTitle, setEntryTitle] = useState('');
   const [entryNote, setEntryNote] = useState('');
   const [entryPhoto, setEntryPhoto] = useState<string>(ASSETS.latteContest);
@@ -248,126 +259,158 @@ export const ContestsScreen: React.FC = () => {
     setEntryPhoto(compressed);
   };
 
+  if (contests.length === 0) {
+    return <EmptyState title={t.contests.emptyTitle} description={t.contests.emptyDesc} />;
+  }
+
   return (
     <div className="space-y-4">
-      {contests.map((ct) => (
-        <section key={ct.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-          <AppImage src={ct.bannerImage || ASSETS.latteContest} alt={ct.title} className="w-full h-44 object-cover" />
-          <div className="p-4 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-[#8E1B1B] inline-flex items-center gap-1">
-                <Trophy className="w-4 h-4 text-[#C49A3F]" />
-                {ct.category}
-              </span>
-              <span className="text-[#7A675C] tabular-nums">ينتهي: {ct.deadline}</span>
-            </div>
-            <h2 className="font-heading text-lg font-bold text-[#2A1A14]">{ct.title}</h2>
-            <p className="text-sm text-[#2A1A14]/90">{ct.description}</p>
-            <p className="text-xs font-semibold text-[#8E1B1B] bg-[#F6EDE0] rounded-xl p-2.5">
-              الجائزة: {ct.prize}
-            </p>
+      {contests.map((ct) => {
+        const closed = isContestClosed(ct);
+        return (
+          <section key={ct.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
+            <AppImage src={ct.bannerImage || ASSETS.latteContest} alt={ct.title} className="w-full h-44 object-cover" />
+            <div className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[#8E1B1B] inline-flex items-center gap-1">
+                  <Trophy className="w-4 h-4 text-[#C49A3F]" />
+                  {ct.category}
+                </span>
+                <span className="text-[#7A675C] tabular-nums">
+                  {closed ? (
+                    <span className="px-2 py-0.5 rounded-lg bg-[#8E1B1B]/10 text-[#8E1B1B] font-bold">
+                      {t.contests.closedBadge}
+                    </span>
+                  ) : (
+                    `${t.contests.deadlineLabel} ${ct.deadline}`
+                  )}
+                </span>
+              </div>
+              <h2 className="font-heading text-lg font-bold text-[#2A1A14]">{ct.title}</h2>
+              <p className="text-sm text-[#2A1A14]/90">{ct.description}</p>
+              <p className="text-xs font-semibold text-[#8E1B1B] bg-[#F6EDE0] rounded-xl p-2.5">
+                {t.contests.prizeLabel} {ct.prize}
+              </p>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (!currentMember) {
-                  setAuthModalOpen(true);
-                  return;
-                }
-                setActiveFormId(activeFormId === ct.id ? null : ct.id);
-              }}
-              className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold"
-            >
-              {activeFormId === ct.id ? 'إغلاق نموذج المشاركة' : 'أرسل مشاركتك (+40 نقطة)'}
-            </button>
-
-            {activeFormId === ct.id && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!entryTitle.trim()) return;
-                  submitContestEntry(ct.id, entryTitle, entryNote, entryPhoto || ASSETS.latteContest);
-                  setEntryTitle('');
-                  setEntryNote('');
-                  setEntryPhoto(ASSETS.latteContest);
-                  setActiveFormId(null);
-                }}
-                className="p-3.5 rounded-xl bg-[#F6EDE0] space-y-2.5"
-              >
-                <input
-                  aria-label="عنوان المشاركة"
-                  value={entryTitle}
-                  onChange={(e) => setEntryTitle(e.target.value)}
-                  placeholder="عنوان رسمتك أو وصفتك *"
-                  className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
-                />
-                <input
-                  aria-label="تفاصيل التحضير"
-                  value={entryNote}
-                  onChange={(e) => setEntryNote(e.target.value)}
-                  placeholder="المحصول والأدوات المستخدمة..."
-                  className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
-                />
-                <div className="flex items-center gap-3">
-                  <img
-                    src={entryPhoto}
-                    alt="معاينة المشاركة"
-                    className="w-14 h-14 rounded-xl object-cover border border-[#E6D8C6]"
-                  />
-                  <label className="min-h-[44px] px-3 rounded-xl bg-white border border-[#E6D8C6] text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer">
-                    <ImagePlus className="w-4 h-4" />
-                    <span>رفع صورة المشاركة</span>
-                    <input type="file" accept="image/*" onChange={handleEntryPhoto} className="hidden" />
-                  </label>
+              {closed ? (
+                <div className="p-3 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6] text-xs font-semibold text-[#7A675C] text-center">
+                  {t.contests.votingClosedNotice}
                 </div>
-                <button type="submit" className="min-h-[44px] px-5 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
-                  اعتماد المشاركة
-                </button>
-              </form>
-            )}
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!currentMember) {
+                        setAuthModalOpen(true);
+                        return;
+                      }
+                      setActiveFormId(activeFormId === ct.id ? null : ct.id);
+                    }}
+                    className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold"
+                  >
+                    {activeFormId === ct.id ? t.contests.closeForm : t.contests.submitEntry}
+                  </button>
 
-            {/* Entries & Voting */}
-            <div className="space-y-2.5 pt-2 border-t border-[#E6D8C6]">
-              <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
-                المشاركات والتصويت ({ct.entries.length})
-              </h3>
-              {[...ct.entries]
-                .sort((a, b) => b.voterIds.length - a.voterIds.length)
-                .map((ent, idx) => {
-                  const m = members.find((x) => x.id === ent.memberId);
-                  const voted = currentMember ? ent.voterIds.includes(currentMember.id) : false;
-                  return (
-                    <div
-                      key={ent.id}
-                      className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] flex items-center justify-between gap-3"
+                  {activeFormId === ct.id && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!entryTitle.trim()) return;
+                        const ok = await submitContestEntry(ct.id, entryTitle, entryNote, entryPhoto || ASSETS.latteContest);
+                        if (ok) {
+                          setEntryTitle('');
+                          setEntryNote('');
+                          setEntryPhoto(ASSETS.latteContest);
+                          setActiveFormId(null);
+                        }
+                      }}
+                      className="p-3.5 rounded-xl bg-[#F6EDE0] space-y-2.5"
                     >
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#2A1A14]">
-                          #{idx + 1} · {ent.title}
-                        </div>
-                        <div className="text-xs text-[#7A675C]">
-                          {m?.fullName || 'عضو'} · {ent.note}
-                        </div>
+                      <input
+                        aria-label="عنوان المشاركة"
+                        value={entryTitle}
+                        onChange={(e) => setEntryTitle(e.target.value)}
+                        placeholder="عنوان رسمتك أو وصفتك *"
+                        className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                      />
+                      <input
+                        aria-label="تفاصيل التحضير"
+                        value={entryNote}
+                        onChange={(e) => setEntryNote(e.target.value)}
+                        placeholder="المحصول والأدوات المستخدمة..."
+                        className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                      />
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={entryPhoto}
+                          alt="معاينة المشاركة"
+                          loading="lazy"
+                          decoding="async"
+                          className="w-14 h-14 rounded-xl object-cover border border-[#E6D8C6]"
+                        />
+                        <label className="min-h-[44px] px-3 rounded-xl bg-white border border-[#E6D8C6] text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer">
+                          <ImagePlus className="w-4 h-4" />
+                          <span>رفع صورة المشاركة</span>
+                          <input type="file" accept="image/*" onChange={handleEntryPhoto} className="hidden" />
+                        </label>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => toggleContestVote(ct.id, ent.id)}
-                        className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 border ${
-                          voted
-                            ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
-                            : 'bg-[#FFFDF9] text-[#2A1A14] border-[#E6D8C6]'
-                        }`}
-                      >
-                        <ThumbsUp className="w-3.5 h-3.5" />
-                        <span className="tabular-nums">{ent.voterIds.length}</span>
+                      <button type="submit" className="min-h-[44px] px-5 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
+                        اعتماد المشاركة
                       </button>
-                    </div>
-                  );
-                })}
+                    </form>
+                  )}
+                </>
+              )}
+
+              {/* Entries & Voting */}
+              <div className="space-y-2.5 pt-2 border-t border-[#E6D8C6]">
+                <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
+                  {t.contests.entriesTitle} ({ct.entries.length})
+                </h3>
+                {ct.entries.length === 0 ? (
+                  <p className="text-xs text-[#7A675C]">{t.contests.noEntriesYet}</p>
+                ) : (
+                  [...ct.entries]
+                    .sort((a, b) => b.voterIds.length - a.voterIds.length)
+                    .map((ent, idx) => {
+                      const m = members.find((x) => x.id === ent.memberId);
+                      const voted = currentMember ? ent.voterIds.includes(currentMember.id) : false;
+                      return (
+                        <div
+                          key={ent.id}
+                          className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-[#2A1A14]">
+                              #{idx + 1} · {ent.title}
+                            </div>
+                            <div className="text-xs text-[#7A675C]">
+                              {m?.fullName || 'عضو'} · {ent.note}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={closed}
+                            onClick={() => toggleContestVote(ct.id, ent.id)}
+                            className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 border disabled:opacity-50 disabled:cursor-not-allowed ${
+                              voted
+                                ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                                : 'bg-[#FFFDF9] text-[#2A1A14] border-[#E6D8C6]'
+                            }`}
+                          >
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                            <span className="tabular-nums">{ent.voterIds.length}</span>
+                          </button>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
             </div>
-          </div>
-        </section>
-      ))}
+          </section>
+        );
+      })}
     </div>
   );
 };
@@ -376,6 +419,15 @@ export const ContestsScreen: React.FC = () => {
 export const LessonsScreen: React.FC = () => {
   const { lessons } = useApp();
   const [openId, setOpenId] = useState<string | null>(lessons[0]?.id || null);
+
+  if (lessons.length === 0) {
+    return (
+      <EmptyState
+        title="لا توجد دروس منشورة حالياً"
+        description="ستضاف هنا الدروس التخصصية في الاستخلاص والتحميص ومعايرة الإسبريسو من إدارة المجتمع."
+      />
+    );
+  }
 
   return (
     <div className="space-y-3">
@@ -429,57 +481,77 @@ export const LeaderboardScreen: React.FC = () => {
   return (
     <div className="space-y-3">
       <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 text-xs text-[#7A675C] leading-relaxed">
-        اكسب نقاطاً مع كل وصفة (+25)، منشور (+15)، إجابة خبير (+30)، مشاركة مسابقة (+40)، أو ختم جواز قهوة (+10) للترقي من{' '}
+        يتم احتساب نقاط المساهمين وتوثيق الإنجازات عبر إدارة المجتمع للترقي من{' '}
         <strong className="text-[#2A1A14]">مبتدئ ← متمرس ← محترف ← خبير</strong>.
       </div>
-      {ranked.map((m, idx) => {
-        const lvl = getLevelFromPoints(m.points);
-        return (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => navigate({ name: 'profile', memberId: m.id })}
-            className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-[#C49A3F]"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-xl font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums ${
-                  idx < 3 ? 'bg-[#C49A3F] text-[#2A1A14]' : 'bg-[#F6EDE0] text-[#7A675C]'
-                }`}
-              >
-                {idx + 1}
-              </div>
-              <div className="min-w-0">
-                <div className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1 truncate">
-                  <span>{m.fullName}</span>
-                  {m.verified && <BadgeCheck className="w-4 h-4 text-[#8E1B1B] shrink-0" />}
-                  {isMemberPremium(m) && <Crown className="w-4 h-4 text-[#C49A3F] shrink-0" />}
+      {ranked.length === 0 ? (
+        <EmptyState title="لا يوجد متصدرون بعد" description="سيظهر الأعضاء هنا حسب نشاطهم ونقاطهم المعتمدة." />
+      ) : (
+        ranked.map((m, idx) => {
+          const lvl = getLevelFromPoints(m.points);
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => navigate({ name: 'profile', memberId: m.id })}
+              className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-[#C49A3F]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums ${
+                    idx < 3 ? 'bg-[#C49A3F] text-[#2A1A14]' : 'bg-[#F6EDE0] text-[#7A675C]'
+                  }`}
+                >
+                  {idx + 1}
                 </div>
-                <div className="text-xs text-[#7A675C]">
-                  {lvl.level} · {m.governorate} · {m.category}
+                <div className="min-w-0">
+                  <div className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1 truncate">
+                    <span>{m.fullName}</span>
+                    {m.verified && <BadgeCheck className="w-4 h-4 text-[#8E1B1B] shrink-0" />}
+                    {isMemberPremium(m) && <Crown className="w-4 h-4 text-[#C49A3F] shrink-0" />}
+                  </div>
+                  <div className="text-xs text-[#7A675C]">
+                    {lvl.level} · {m.governorate} · {m.category}
+                  </div>
                 </div>
               </div>
-            </div>
-            <div className="text-end shrink-0">
-              <div className="font-heading text-base font-bold text-[#8E1B1B] tabular-nums">{m.points}</div>
-              <div className="text-[10px] text-[#7A675C]">نقطة</div>
-            </div>
-          </button>
-        );
-      })}
+              <div className="text-end shrink-0">
+                <div className="font-heading text-base font-bold text-[#8E1B1B] tabular-nums">{m.points}</div>
+                <div className="text-[10px] text-[#7A675C]">نقطة</div>
+              </div>
+            </button>
+          );
+        })
+      )}
     </div>
   );
 };
 
 /* ================= PREMIUM MEMBERSHIP ================= */
 export const PremiumScreen: React.FC = () => {
-  const { currentMember, premiumRequests, submitPremiumRequest, setAuthModalOpen } = useApp();
+  const { currentMember, premiumRequests, submitPremiumRequest, setAuthModalOpen, config, t } = useApp();
   const [method, setMethod] = useState<'تحويل ماستركارد' | 'نقدي في نقطة استلام'>('تحويل ماستركارد');
   const [refCode, setRefCode] = useState('');
   const [gov, setGov] = useState<IraqiGovernorate>(currentMember?.governorate || 'البصرة');
   const [err, setErr] = useState('');
 
+  const isPaymentLive = Boolean(config.paymentEnabled && config.paymentAccountLabel?.trim());
   const myReqs = currentMember ? premiumRequests.filter((r) => r.memberId === currentMember.id) : [];
+
+  if (!isPaymentLive) {
+    return (
+      <div
+        data-testid="premium-coming-soon"
+        className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-7 text-center space-y-3"
+      >
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-[#C49A3F]/15 text-[#8E1B1B] flex items-center justify-center">
+          <Crown className="w-6 h-6 text-[#C49A3F]" />
+        </div>
+        <h2 className="font-heading text-lg font-bold text-[#2A1A14]">{t.premium.comingSoonTitle}</h2>
+        <p className="text-sm text-[#7A675C] max-w-md mx-auto leading-relaxed">{t.premium.comingSoonDesc}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -487,7 +559,7 @@ export const PremiumScreen: React.FC = () => {
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#E8CFA0]">
             <Crown className="w-4 h-4" />
-            العضوية المميزة السنوية
+            {t.premium.annualTitle}
           </span>
           <span className="font-heading text-xl font-bold text-[#C49A3F] tabular-nums">
             {formatIQD(25000)} / سنة
@@ -501,21 +573,17 @@ export const PremiumScreen: React.FC = () => {
         </ul>
       </div>
 
-      {/* Outside-app Payment Instructions */}
+      {/* Official Outside-App Payment Instructions (Configured by Admin) */}
       <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5 text-sm">
-        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">طرق الدفع المعتمدة (خارج التطبيق)</h3>
+        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{t.premium.paymentMethodsTitle}</h3>
         <div className="p-3 rounded-xl bg-[#F6EDE0] text-xs space-y-1">
-          <strong className="text-[#8E1B1B] block">1. تحويل ماستركارد الرافدين / كي كارد / زين كاش:</strong>
-          <p>حوّل مبلغ <strong>25,000 د.ع</strong> إلى الحساب المعتمد: <span dir="ltr" className="font-mono font-bold">5199-XXXX-XXXX-2026</span> ثم أرسل رقم العملية أدناه.</p>
-        </div>
-        <div className="p-3 rounded-xl bg-[#F6EDE0] text-xs space-y-1">
-          <strong className="text-[#8E1B1B] block">2. دفع نقدي في نقاط الاستلام بالمحافظات:</strong>
-          <p>البصرة (مقر محمصة طن بن – الجزائر) · بغداد (كافيه شناشيل – المنصور) · أربيل (روستري بار – إمباير).</p>
+          <strong className="text-[#8E1B1B] block">الحساب الرسمي المعتمد:</strong>
+          <p className="text-[#2A1A14] font-semibold">{config.paymentAccountLabel}</p>
         </div>
       </div>
 
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           if (!currentMember) {
             setAuthModalOpen(true);
@@ -525,15 +593,17 @@ export const PremiumScreen: React.FC = () => {
             setErr('يرجى إدخال رقم الحوالة أو رقم الوصل النقدي.');
             return;
           }
-          submitPremiumRequest({
+          const ok = await submitPremiumRequest({
             memberId: currentMember.id,
             paymentMethod: method,
             referenceCode: refCode.trim(),
             governorate: gov,
             amountIQD: 25000,
           });
-          setRefCode('');
-          setErr('');
+          if (ok) {
+            setRefCode('');
+            setErr('');
+          }
         }}
         className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
       >
@@ -612,7 +682,7 @@ export const PassportScreen: React.FC = () => {
         <div>
           <h2 className="font-heading text-lg font-bold">جواز القهوة العراقي</h2>
           <p className="text-xs text-[#E8CFA0] mt-0.5">
-            اجمع أختام زياراتك للمحامص والكافيهات المختصة في محافظات العراق (+10 نقاط لكل ختم)
+            وثّق زياراتك للمحامص والكافيهات المختصة المعتمدة في محافظات العراق
           </p>
         </div>
         <div className="text-center bg-white/10 rounded-xl px-4 py-2 border border-[#C49A3F]/60">
@@ -631,6 +701,9 @@ export const PassportScreen: React.FC = () => {
 
       <section className="space-y-2.5">
         <h3 className="font-heading text-sm font-bold text-[#2A1A14]">المحامص المعتمدة</h3>
+        {roasteries.filter((r) => r.status === 'approved').length === 0 ? (
+          <EmptyState title="لا توجد محامص معتمدة بعد" />
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {roasteries
             .filter((r) => r.status === 'approved')
@@ -654,12 +727,18 @@ export const PassportScreen: React.FC = () => {
               );
             })}
         </div>
+        )}
       </section>
 
       <section className="space-y-2.5">
         <h3 className="font-heading text-sm font-bold text-[#2A1A14]">الكافيهات الشريكة</h3>
+        {cafes.filter((c) => !c.status || c.status === 'approved').length === 0 ? (
+          <EmptyState title="لا توجد كافيهات معتمدة بعد" />
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {cafes.map((c) => {
+          {cafes
+            .filter((c) => !c.status || c.status === 'approved')
+            .map((c) => {
             const stamped = myStamps.some((s) => s.targetType === 'cafe' && s.targetId === c.id);
             return (
               <button
@@ -679,6 +758,7 @@ export const PassportScreen: React.FC = () => {
             );
           })}
         </div>
+        )}
       </section>
     </div>
   );
@@ -781,18 +861,25 @@ export const JournalScreen: React.FC = () => {
       </form>
 
       <div className="space-y-3">
-        {journalEntries.map((e) => (
-          <article key={e.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-1.5">
-            <div className="flex justify-between gap-2">
-              <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{e.coffeeName}</h3>
-              <span className="text-xs text-[#7A675C]">{e.createdAt}</span>
-            </div>
-            <p className="text-xs text-[#8E1B1B] font-medium">
-              {e.roasterName} · {e.method} · حموضة {e.acidity} / حلاوة {e.sweetness} / قوام {e.body}
-            </p>
-            {e.notes && <p className="text-sm text-[#2A1A14]/90">{e.notes}</p>}
-          </article>
-        ))}
+        {journalEntries.length === 0 ? (
+          <EmptyState
+            title="دفتر التذوق فارغ حالياً"
+            description="سجّل ملاحظاتك حول المحاصيل التي تجربها لتبني مرجعك الشخصي."
+          />
+        ) : (
+          journalEntries.map((e) => (
+            <article key={e.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-1.5">
+              <div className="flex justify-between gap-2">
+                <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{e.coffeeName}</h3>
+                <span className="text-xs text-[#7A675C]">{e.createdAt}</span>
+              </div>
+              <p className="text-xs text-[#8E1B1B] font-medium">
+                {e.roasterName} · {e.method} · حموضة {e.acidity} / حلاوة {e.sweetness} / قوام {e.body}
+              </p>
+              {e.notes && <p className="text-sm text-[#2A1A14]/90">{e.notes}</p>}
+            </article>
+          ))
+        )}
       </div>
     </div>
   );

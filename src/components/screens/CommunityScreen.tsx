@@ -145,7 +145,13 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
             />
             {postPhoto && (
               <div className="relative">
-                <img src={postPhoto} alt="معاينة الصورة" className="w-full h-40 object-cover rounded-xl" />
+                <img
+                  src={postPhoto}
+                  alt="معاينة الصورة"
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-40 object-cover rounded-xl"
+                />
                 <button
                   type="button"
                   onClick={() => setPostPhoto(undefined)}

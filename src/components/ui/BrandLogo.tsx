@@ -1,7 +1,6 @@
 import React from 'react';
 
-export const OFFICIAL_BRAND_LOGO_URL =
-  '/assets/aistudio/1280B05B-5BD8-4078-9DF8-591BFE4212B0_f00f77f7.png';
+export const OFFICIAL_BRAND_LOGO_URL = '/logo-128.webp';
 
 interface BrandLogoProps {
   size?: number;

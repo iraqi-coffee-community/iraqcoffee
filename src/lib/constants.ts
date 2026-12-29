@@ -7,12 +7,12 @@ import {
 } from '../types';
 
 export const ASSETS = {
-  tonbonHero: '/src/assets/images/tonbon_roastery_hero_1797639137833.jpg',
-  cropBag: '/src/assets/images/specialty_crop_bag_1797639138208.jpg',
-  v60Brew: '/src/assets/images/v60_pourover_brew_1797639138199.jpg',
-  latteContest: '/src/assets/images/latte_art_contest_1797639138829.jpg',
-  iraqiCafe: '/src/assets/images/iraqi_specialty_cafe_1797639139627.jpg',
-  usedGear: '/src/assets/images/espresso_gear_used_1797639139090.jpg',
+  tonbonHero: '/images/tonbon_roastery_hero_1797639137833.webp',
+  cropBag: '/images/specialty_crop_bag_1797639138208.webp',
+  v60Brew: '/images/v60_pourover_brew_1797639138199.webp',
+  latteContest: '/images/latte_art_contest_1797639138829.webp',
+  iraqiCafe: '/images/iraqi_specialty_cafe_1797639139627.webp',
+  usedGear: '/images/espresso_gear_used_1797639139090.webp',
 } as const;
 
 export const IRAQI_GOVERNORATES: IraqiGovernorate[] = [

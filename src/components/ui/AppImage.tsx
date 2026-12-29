@@ -37,6 +37,7 @@ export const AppImage: React.FC<AppImageProps> = ({
       onError={() => setFailed(true)}
       className={className}
       loading="lazy"
+      decoding="async"
     />
   );
 };

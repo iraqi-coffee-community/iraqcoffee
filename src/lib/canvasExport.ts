@@ -171,8 +171,7 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-const OFFICIAL_LOGO_SRC =
-  '/assets/aistudio/1280B05B-5BD8-4078-9DF8-591BFE4212B0_f00f77f7.png';
+const OFFICIAL_LOGO_SRC = '/logo-128.webp';
 
 let cachedLogoImg: HTMLImageElement | null = null;
 if (typeof window !== 'undefined' && typeof Image !== 'undefined') {

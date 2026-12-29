@@ -11,6 +11,7 @@ import {
   diagnoseEspresso,
   filterVisibleMarketListings,
   formatIQD,
+  formatIraqiPhoneE164,
   formatMemberNumber,
   generateMembersCsv,
   generateMembersExcelTsv,
@@ -18,7 +19,10 @@ import {
   getBrewCategory,
   getLevelFromPoints,
   getSupplierSubscriptionInfo,
+  getUpcomingEvents,
   haversineDistanceKm,
+  isContestClosed,
+  isEventExpired,
   runGlobalSearch,
   validateIraqiPhone,
 } from './coffeeLogic';
@@ -290,5 +294,38 @@ test('haversineDistanceKm computes accurate distance between Baghdad and Basra',
   const km = haversineDistanceKm({ lat: 33.3152, lng: 44.3661 }, { lat: 30.5085, lng: 47.7804 });
   assert.ok(km > 430 && km < 470);
 });
+
+test('formatIraqiPhoneE164 formats valid Iraqi numbers to +964 E.164', () => {
+  assert.equal(formatIraqiPhoneE164('07701234567'), '+9647701234567');
+  assert.equal(formatIraqiPhoneE164('٠٧٨١٢٣٤٥٦٧٨'), '+9647812345678');
+  assert.equal(formatIraqiPhoneE164('1234'), '');
+});
+
+test('isEventExpired and getUpcomingEvents hide past events and sort upcoming chronologically', () => {
+  assert.equal(isEventExpired('2026-05-01', '2026-05-02'), true);
+  assert.equal(isEventExpired('2026-05-02', '2026-05-02'), false);
+  assert.equal(isEventExpired('2026-05-10', '2026-05-02'), false);
+
+  const upcoming = getUpcomingEvents(
+    [
+      { id: 'past', date: '2026-04-01' },
+      { id: 'later', date: '2026-06-15' },
+      { id: 'soon', date: '2026-05-05' },
+    ],
+    '2026-05-02'
+  );
+  assert.deepEqual(
+    upcoming.map((e) => e.id),
+    ['soon', 'later']
+  );
+});
+
+test('isContestClosed automatically closes contests after deadline or when inactive', () => {
+  assert.equal(isContestClosed({ active: true, deadline: '2026-05-01' }, '2026-05-02'), true);
+  assert.equal(isContestClosed({ active: true, deadline: '2026-05-02' }, '2026-05-02'), false);
+  assert.equal(isContestClosed({ active: true, deadline: '2026-06-01' }, '2026-05-02'), false);
+  assert.equal(isContestClosed({ active: false, deadline: '2026-06-01' }, '2026-05-02'), true);
+});
+
 
 

@@ -22,6 +22,7 @@ import {
   getSupplierSubscriptionInfo,
 } from '../../lib/coffeeLogic';
 import { Crop, IraqiGovernorate, MemberLevel, Supplier, SupplierSubscriptionStatus } from '../../types';
+import { EmptyState } from '../ui/StateViews';
 
 const SupplierSubscriptionRow: React.FC<{
   supplier: Supplier;
@@ -154,7 +155,9 @@ const SupplierSubscriptionRow: React.FC<{
 export const AdminScreen: React.FC = () => {
   const {
     roleMode,
-    setRoleMode,
+    isAdminUser,
+    firebaseUser,
+    signInWithGoogle,
     members,
     roasteries,
     crops,
@@ -176,6 +179,7 @@ export const AdminScreen: React.FC = () => {
     adminToggleVerified,
     adminSetPremiumExpiry,
     adminSetBaristaOfTheWeek,
+    adminUpdatePaymentConfig,
     updateRoastery,
     addCrop,
     updateCrop,
@@ -186,6 +190,7 @@ export const AdminScreen: React.FC = () => {
   } = useApp();
 
   const [tab, setTab] = useState<'members' | 'requests' | 'tonbon'>('members');
+  const [signingIn, setSigningIn] = useState(false);
 
   // Members filters
   const [search, setSearch] = useState('');
@@ -197,6 +202,10 @@ export const AdminScreen: React.FC = () => {
   const [tbAbout, setTbAbout] = useState(tonbon?.about || '');
   const [tbPhone, setTbPhone] = useState(tonbon?.phone || '');
   const [tbAddr, setTbAddr] = useState(tonbon?.address || '');
+
+  // Payment Account config (Premium stays hidden until enabled with a real account)
+  const [payEnabled, setPayEnabled] = useState(Boolean(config.paymentEnabled));
+  const [payAccountLabel, setPayAccountLabel] = useState(config.paymentAccountLabel || '');
 
   // New TonBon Crop
   const [cropName, setCropName] = useState('');
@@ -210,7 +219,7 @@ export const AdminScreen: React.FC = () => {
 
   // Create Event / Contest / Lesson
   const [evTitle, setEvTitle] = useState('');
-  const [evDate, setEvDate] = useState('2026-04-15');
+  const [evDate, setEvDate] = useState(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
   const [evGov, setEvGov] = useState<IraqiGovernorate>('البصرة');
   const [ctTitle, setCtTitle] = useState('');
   const [ctPrize, setCtPrize] = useState('500,000 د.ع + محاصيل طن بن');
@@ -252,19 +261,38 @@ export const AdminScreen: React.FC = () => {
     pendingConsults.length +
     pendingReports.length;
 
-  if (roleMode !== 'admin') {
+  if (roleMode !== 'admin' || !isAdminUser) {
     return (
-      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-7 text-center space-y-4">
+      <div
+        data-testid="admin-access-denied"
+        className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-7 text-center space-y-4"
+      >
         <ShieldCheck className="w-10 h-10 mx-auto text-[#8E1B1B]" />
-        <h2 className="font-heading text-lg font-bold">لوحة الإدارة مخصصة للمشرفين فقط</h2>
-        <p className="text-sm text-[#7A675C]">يمكنك تفعيل وضع الإدارة التجريبي لمعاينة صلاحيات المشرف.</p>
-        <button
-          type="button"
-          onClick={() => setRoleMode('admin')}
-          className="min-h-[48px] px-6 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold"
-        >
-          دخول كإدارة
-        </button>
+        <h2 className="font-heading text-lg font-bold text-[#2A1A14]">
+          لوحة الإدارة مخصصة للمشرفين المعتمدين فقط
+        </h2>
+        <p className="text-sm text-[#7A675C] max-w-md mx-auto leading-relaxed">
+          {firebaseUser
+            ? 'حسابك الحالي لا يملك صلاحية الإدارة (Firebase Admin Claim). إذا كنت مشرفاً، يرجى التواصل مع مالك المنصة لتفعيل الصلاحية.'
+            : 'يرجى تسجيل الدخول بحساب Google المعتمد للإدارة للوصول إلى لوحة التحكم والموافقات.'}
+        </p>
+        {!firebaseUser && (
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={async () => {
+              setSigningIn(true);
+              try {
+                await signInWithGoogle();
+              } finally {
+                setSigningIn(false);
+              }
+            }}
+            className="min-h-[48px] px-6 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60"
+          >
+            {signingIn ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}
+          </button>
+        )}
       </div>
     );
   }
@@ -383,6 +411,12 @@ export const AdminScreen: React.FC = () => {
           </div>
 
           {/* Responsive Members List (Zero Clipping on 390px and 720px) */}
+          {filteredMembers.length === 0 ? (
+            <EmptyState
+              title="لا يوجد أعضاء مطابقون"
+              description="سيظهر الأعضاء المسجلون عبر Firebase هنا فور إتمام التسجيل."
+            />
+          ) : (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
             {/* Compact Desktop Table */}
             <div className="hidden sm:block">
@@ -487,6 +521,7 @@ export const AdminScreen: React.FC = () => {
               ))}
             </div>
           </div>
+          )}
         </section>
       )}
 
@@ -835,13 +870,50 @@ export const AdminScreen: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 3: TONBON MANAGEMENT, BARISTA OF WEEK, CREATE CONTESTS/EVENTS/LESSONS */}
+      {/* TAB 3: TONBON MANAGEMENT, PAYMENT SETTINGS, BARISTA OF WEEK, CREATE CONTESTS/EVENTS/LESSONS */}
       {tab === 'tonbon' && (
         <section className="space-y-4">
+          {/* Payment Account Settings for Premium Page */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await adminUpdatePaymentConfig(payEnabled, payAccountLabel.trim());
+            }}
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
+          >
+            <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#C49A3F]" />
+              إعدادات الدفع والعضوية المميزة
+            </h3>
+            <p className="text-xs text-[#7A675C]">
+              تبقى صفحة الدفع مخفية عن الأعضاء حتى يتم إدخال بيانات حساب حقيقي وتفعيل الخيار أدناه.
+            </p>
+            <label className="flex items-center gap-2.5 text-xs font-semibold text-[#2A1A14] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={payEnabled}
+                onChange={(e) => setPayEnabled(e.target.checked)}
+                className="w-4 h-4 accent-[#8E1B1B]"
+              />
+              <span>إظهار صفحة الدفع والعضوية المميزة للأعضاء</span>
+            </label>
+            <input
+              aria-label="تفاصيل حساب الدفع الحقيقي"
+              value={payAccountLabel}
+              onChange={(e) => setPayAccountLabel(e.target.value)}
+              placeholder="مثال: زين كاش / ماستركارد الرافدين (أدخل الرقم الحقيقي المعتمد)"
+              className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+            />
+            <button type="submit" className="min-h-[44px] px-5 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
+              حفظ إعدادات الدفع
+            </button>
+          </form>
+
           {/* Barista of the Week Picker */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (!botwId) return;
               adminSetBaristaOfTheWeek(botwId, botwNote);
             }}
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
@@ -856,6 +928,7 @@ export const AdminScreen: React.FC = () => {
               onChange={(e) => setBotwId(e.target.value)}
               className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
             >
+              <option value="">— اختر عضواً —</option>
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.fullName} ({m.governorate} · {m.category})
@@ -866,9 +939,14 @@ export const AdminScreen: React.FC = () => {
               aria-label="سبب الاختيار"
               value={botwNote}
               onChange={(e) => setBotwNote(e.target.value)}
+              placeholder="نبذة قصيرة عن سبب اختيار باريستا الأسبوع"
               className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
             />
-            <button type="submit" className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold">
+            <button
+              type="submit"
+              disabled={!botwId}
+              className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold disabled:opacity-50"
+            >
               حفظ باريستا الأسبوع
             </button>
           </form>

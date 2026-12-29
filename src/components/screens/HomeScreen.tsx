@@ -7,7 +7,6 @@ import {
   BookOpenText,
   Calendar,
   ChevronLeft,
-  Coffee,
   Crown,
   FileSpreadsheet,
   Flame,
@@ -19,7 +18,6 @@ import {
   NotebookPen,
   Search,
   Share2,
-  Shield,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -27,11 +25,17 @@ import {
   Store,
   Trophy,
   Truck,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { formatIQD, getLevelFromPoints, isMemberPremium, runGlobalSearch } from '../../lib/coffeeLogic';
+import {
+  formatIQD,
+  getLevelFromPoints,
+  getUpcomingEvents,
+  isContestClosed,
+  isMemberPremium,
+  runGlobalSearch,
+} from '../../lib/coffeeLogic';
 import { Language, ScreenRoute } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { BrandLogo } from '../ui/BrandLogo';
@@ -43,7 +47,7 @@ export const HomeScreen: React.FC = () => {
     lang,
     setLang,
     roleMode,
-    setRoleMode,
+    isAdminUser,
     currentMember,
     members,
     crops,
@@ -80,12 +84,19 @@ export const HomeScreen: React.FC = () => {
     searchResults.glossary.length;
 
   const baristaOfWeek = useMemo(
-    () => members.find((m) => m.id === config.baristaOfTheWeekId) || members[0],
+    () => (config.baristaOfTheWeekId ? members.find((m) => m.id === config.baristaOfTheWeekId) || null : null),
     [members, config.baristaOfTheWeekId]
   );
 
-  const activeContest = useMemo(() => contests.find((c) => c.active) || contests[0], [contests]);
+  const upcomingEvents = useMemo(() => getUpcomingEvents(events), [events]);
+
+  const activeContest = useMemo(
+    () => contests.find((c) => !isContestClosed(c)) || null,
+    [contests]
+  );
+
   const levelInfo = currentMember ? getLevelFromPoints(currentMember.points) : null;
+  const isPaymentLive = Boolean(config.paymentEnabled && config.paymentAccountLabel);
 
   const sectionTiles: {
     id: string;
@@ -103,7 +114,9 @@ export const HomeScreen: React.FC = () => {
     { id: 'contests', label: t.sections.contests, route: { name: 'contests' }, icon: Trophy },
     { id: 'lessons', label: t.sections.lessons, route: { name: 'lessons' }, icon: GraduationCap },
     { id: 'leaderboard', label: t.sections.leaderboard, route: { name: 'leaderboard' }, icon: Award },
-    { id: 'premium', label: t.sections.premium, route: { name: 'premium' }, icon: Crown },
+    ...(isPaymentLive
+      ? [{ id: 'premium', label: t.sections.premium, route: { name: 'premium' as const }, icon: Crown }]
+      : []),
     { id: 'passport', label: t.sections.passport, route: { name: 'passport' }, icon: Stamp },
     { id: 'journal', label: t.sections.journal, route: { name: 'journal' }, icon: NotebookPen },
     { id: 'glossary', label: t.sections.glossary, route: { name: 'glossary' }, icon: BookOpenText },
@@ -111,7 +124,7 @@ export const HomeScreen: React.FC = () => {
     { id: 'invite', label: t.sections.invite, route: { name: 'invite' }, icon: Share2 },
   ];
 
-  if (roleMode === 'admin') {
+  if (isAdminUser) {
     sectionTiles.unshift({
       id: 'admin',
       label: t.sections.admin,
@@ -124,7 +137,7 @@ export const HomeScreen: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Global Search Bar */}
-      <section aria-label="البحث الشامل" className="relative">
+      <section aria-label={t.home.searchPlaceholder} className="relative">
         <label htmlFor="global-search-input" className="sr-only">
           {t.home.searchPlaceholder}
         </label>
@@ -142,7 +155,7 @@ export const HomeScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              aria-label="مسح البحث"
+              aria-label={t.home.clearSearch}
               className="absolute end-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#7A675C] hover:text-[#2A1A14]"
             >
               <X className="w-4 h-4" />
@@ -155,13 +168,15 @@ export const HomeScreen: React.FC = () => {
           <div className="mt-2 bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4 shadow-sm">
             {totalSearchHits === 0 ? (
               <p className="text-sm text-[#7A675C] text-center py-3">
-                لا توجد نتائج مطابقة لـ «{searchQuery}».
+                {t.home.noSearchResults} «{searchQuery}»
               </p>
             ) : (
               <>
                 {searchResults.crops.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">المحاصيل ({searchResults.crops.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.sections.roasteries} ({searchResults.crops.length})
+                    </h3>
                     {searchResults.crops.slice(0, 4).map((c) => (
                       <button
                         key={c.id}
@@ -171,7 +186,9 @@ export const HomeScreen: React.FC = () => {
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#2A1A14]">{c.name}</div>
-                          <div className="text-xs text-[#7A675C]">{c.origin} · {c.process}</div>
+                          <div className="text-xs text-[#7A675C]">
+                            {c.origin} · {c.process}
+                          </div>
                         </div>
                         <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">{formatIQD(c.priceIQD)}</span>
                       </button>
@@ -181,7 +198,9 @@ export const HomeScreen: React.FC = () => {
 
                 {searchResults.recipes.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">الوصفات ({searchResults.recipes.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.tabs.recipes} ({searchResults.recipes.length})
+                    </h3>
                     {searchResults.recipes.slice(0, 3).map((r) => (
                       <button
                         key={r.id}
@@ -198,7 +217,9 @@ export const HomeScreen: React.FC = () => {
 
                 {searchResults.members.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">الأعضاء ({searchResults.members.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.tabs.community} ({searchResults.members.length})
+                    </h3>
                     {searchResults.members.slice(0, 3).map((m) => (
                       <button
                         key={m.id}
@@ -208,7 +229,9 @@ export const HomeScreen: React.FC = () => {
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#2A1A14]">{m.fullName}</div>
-                          <div className="text-xs text-[#7A675C]">{m.category} · {m.governorate}</div>
+                          <div className="text-xs text-[#7A675C]">
+                            {m.category} · {m.governorate}
+                          </div>
                         </div>
                         <span className="text-xs text-[#C49A3F] font-mono">{m.memberNumber}</span>
                       </button>
@@ -218,7 +241,9 @@ export const HomeScreen: React.FC = () => {
 
                 {searchResults.cafes.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">الكافيهات ({searchResults.cafes.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.sections.cafes} ({searchResults.cafes.length})
+                    </h3>
                     {searchResults.cafes.slice(0, 3).map((cf) => (
                       <button
                         key={cf.id}
@@ -235,7 +260,9 @@ export const HomeScreen: React.FC = () => {
 
                 {searchResults.jobs.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">الوظائف ({searchResults.jobs.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.tabs.jobs} ({searchResults.jobs.length})
+                    </h3>
                     {searchResults.jobs.slice(0, 3).map((j) => (
                       <button
                         key={j.id}
@@ -252,7 +279,9 @@ export const HomeScreen: React.FC = () => {
 
                 {searchResults.posts.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">المنشورات ({searchResults.posts.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.tabs.community} ({searchResults.posts.length})
+                    </h3>
                     {searchResults.posts.slice(0, 2).map((p) => (
                       <button
                         key={p.id}
@@ -268,7 +297,9 @@ export const HomeScreen: React.FC = () => {
 
                 {searchResults.glossary.length > 0 && (
                   <div className="space-y-1.5">
-                    <h3 className="text-xs font-semibold text-[#7A675C]">قاموس القهوة ({searchResults.glossary.length})</h3>
+                    <h3 className="text-xs font-semibold text-[#7A675C]">
+                      {t.sections.glossary} ({searchResults.glossary.length})
+                    </h3>
                     {searchResults.glossary.slice(0, 3).map((g) => (
                       <button
                         key={g.id}
@@ -296,8 +327,10 @@ export const HomeScreen: React.FC = () => {
               <div className="space-y-1">
                 <p className="text-xs text-[#E8CFA0] font-medium">{t.sponsorLine}</p>
                 <h2 className="font-heading text-xl font-bold flex items-center gap-1.5 flex-wrap">
-                  <span>هلا {currentMember.fullName}</span>
-                  {currentMember.verified && <BadgeCheck className="w-5 h-5 text-[#C49A3F]" aria-label="موثّق" />}
+                  <span>
+                    {t.home.welcomePrefix} {currentMember.fullName}
+                  </span>
+                  {currentMember.verified && <BadgeCheck className="w-5 h-5 text-[#C49A3F]" aria-label={t.common.verified} />}
                 </h2>
                 <p className="text-xs text-[#F6EDE0]/90">
                   {currentMember.category} · {currentMember.governorate} ·{' '}
@@ -325,20 +358,20 @@ export const HomeScreen: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={() => navigate({ name: 'profile' })}
                 className="min-h-[48px] px-4 rounded-xl bg-[#FFFDF9] text-[#8E1B1B] text-sm font-semibold hover:bg-[#F6EDE0] transition-colors"
               >
-                بطاقة العضوية الرقمية
+                {t.home.memberCard}
               </button>
               <button
                 type="button"
-                onClick={() => navigate({ name: 'roasteries', roasteryId: 'r-tonbon' })}
+                onClick={() => navigate({ name: 'roasteries' })}
                 className="min-h-[48px] px-4 rounded-xl border border-[#C49A3F]/60 text-[#FFFDF9] text-sm font-medium hover:bg-white/10 transition-colors"
               >
-                محاصيل طن بن
+                {t.home.tonbonCrops}
               </button>
             </div>
           </div>
@@ -348,9 +381,7 @@ export const HomeScreen: React.FC = () => {
               <div className="space-y-1">
                 <p className="text-xs text-[#E8CFA0]">{t.sponsorLine}</p>
                 <h2 className="font-heading text-xl font-bold">{t.home.guestWelcome}</h2>
-                <p className="text-xs text-[#F6EDE0]/90 leading-relaxed">
-                  تصفح محاصيل المحامص العراقية والوصفات مجاناً، أو سجّل لتحصل على بطاقة عضوية IQC وخصومات محمصة طن بن.
-                </p>
+                <p className="text-xs text-[#F6EDE0]/90 leading-relaxed">{t.home.guestDescription}</p>
               </div>
               <BrandLogo size={56} className="shrink-0" />
             </div>
@@ -365,7 +396,7 @@ export const HomeScreen: React.FC = () => {
         )}
       </section>
 
-      {/* Barista of the Week */}
+      {/* Barista of the Week (only when configured by admin) */}
       {baristaOfWeek && (
         <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between">
@@ -373,7 +404,7 @@ export const HomeScreen: React.FC = () => {
               <Sparkles className="w-5 h-5 text-[#C49A3F]" aria-hidden="true" />
               <h2 className="font-heading text-base font-bold text-[#2A1A14]">{t.home.baristaOfWeek}</h2>
             </div>
-            <span className="text-xs text-[#7A675C]">برعاية محمصة طن بن</span>
+            <span className="text-xs text-[#7A675C]">{t.sponsorLine}</span>
           </div>
 
           <button
@@ -391,13 +422,15 @@ export const HomeScreen: React.FC = () => {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-heading font-bold text-[#2A1A14]">{baristaOfWeek.fullName}</span>
-                {baristaOfWeek.verified && <BadgeCheck className="w-4 h-4 text-[#8E1B1B]" aria-label="موثّق" />}
-                {isMemberPremium(baristaOfWeek) && <Crown className="w-4 h-4 text-[#C49A3F]" aria-label="مميز" />}
+                {baristaOfWeek.verified && <BadgeCheck className="w-4 h-4 text-[#8E1B1B]" aria-label={t.common.verified} />}
+                {isMemberPremium(baristaOfWeek) && <Crown className="w-4 h-4 text-[#C49A3F]" aria-label={t.common.premium} />}
               </div>
               <p className="text-xs text-[#7A675C]">
                 {baristaOfWeek.workplace || baristaOfWeek.category} · {baristaOfWeek.governorate}
               </p>
-              <p className="text-xs text-[#2A1A14]/85 mt-1 line-clamp-2">{config.baristaOfTheWeekNote}</p>
+              {config.baristaOfTheWeekNote && (
+                <p className="text-xs text-[#2A1A14]/85 mt-1 line-clamp-2">{config.baristaOfTheWeekNote}</p>
+              )}
             </div>
             <ChevronLeft className="w-5 h-5 text-[#7A675C] shrink-0 rtl:rotate-0 ltr:rotate-180" aria-hidden="true" />
           </button>
@@ -405,76 +438,80 @@ export const HomeScreen: React.FC = () => {
       )}
 
       {/* Current Contest & Upcoming Events */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {activeContest && (
-          <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden flex flex-col">
-            <AppImage
-              src={activeContest.bannerImage}
-              alt={activeContest.title}
-              className="w-full h-36 object-cover"
-              fallbackTitle={activeContest.title}
-            />
-            <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-xs text-[#8E1B1B] font-semibold mb-1">
-                  <Trophy className="w-4 h-4 text-[#C49A3F]" aria-hidden="true" />
-                  <span>{t.home.currentContest}</span>
-                </div>
-                <h3 className="font-heading text-sm font-bold text-[#2A1A14] leading-snug">
-                  {activeContest.title}
-                </h3>
-                <p className="text-xs text-[#7A675C] mt-1">{activeContest.prize}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate({ name: 'contests' })}
-                className="w-full min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] transition-colors"
-              >
-                شارك أو صوّت الآن ({activeContest.entries.length} مشاركات)
-              </button>
-            </div>
-          </section>
-        )}
-
-        <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex flex-col justify-between gap-3">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-[#8E1B1B]" aria-hidden="true" />
-                <h2 className="font-heading text-sm font-bold text-[#2A1A14]">{t.home.upcomingEvents}</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate({ name: 'events' })}
-                className="text-xs font-semibold text-[#8E1B1B] hover:underline min-h-[36px] px-1"
-              >
-                {t.home.viewAll}
-              </button>
-            </div>
-
-            <div className="divide-y divide-[#E6D8C6]/70">
-              {events.slice(0, 3).map((ev) => (
-                <button
-                  key={ev.id}
-                  type="button"
-                  onClick={() => navigate({ name: 'events' })}
-                  className="w-full py-2.5 text-start hover:bg-[#F6EDE0]/50 rounded-lg px-1 transition-colors"
-                >
-                  <div className="text-sm font-semibold text-[#2A1A14] line-clamp-1">{ev.title}</div>
-                  <div className="text-xs text-[#7A675C] flex items-center gap-2 mt-0.5 tabular-nums">
-                    <span>{ev.date}</span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-0.5">
-                      <MapPin className="w-3 h-3" aria-hidden="true" />
-                      {ev.governorate}
-                    </span>
+      {(activeContest || upcomingEvents.length > 0) && (
+        <div className={`grid grid-cols-1 ${activeContest ? 'sm:grid-cols-2' : ''} gap-4`}>
+          {activeContest && (
+            <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden flex flex-col">
+              <AppImage
+                src={activeContest.bannerImage}
+                alt={activeContest.title}
+                className="w-full h-36 object-cover"
+                fallbackTitle={activeContest.title}
+              />
+              <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs text-[#8E1B1B] font-semibold mb-1">
+                    <Trophy className="w-4 h-4 text-[#C49A3F]" aria-hidden="true" />
+                    <span>{t.home.currentContest}</span>
                   </div>
+                  <h3 className="font-heading text-sm font-bold text-[#2A1A14] leading-snug">
+                    {activeContest.title}
+                  </h3>
+                  <p className="text-xs text-[#7A675C] mt-1">{activeContest.prize}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate({ name: 'contests' })}
+                  className="w-full min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] transition-colors"
+                >
+                  {t.home.participateOrVote} ({activeContest.entries.length} {t.home.entriesLabel})
                 </button>
-              ))}
-            </div>
-          </div>
-        </section>
-      </div>
+              </div>
+            </section>
+          )}
+
+          {upcomingEvents.length > 0 && (
+            <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex flex-col justify-between gap-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-[#8E1B1B]" aria-hidden="true" />
+                    <h2 className="font-heading text-sm font-bold text-[#2A1A14]">{t.home.upcomingEvents}</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ name: 'events' })}
+                    className="text-xs font-semibold text-[#8E1B1B] hover:underline min-h-[36px] px-1"
+                  >
+                    {t.home.viewAll}
+                  </button>
+                </div>
+
+                <div className="divide-y divide-[#E6D8C6]/70">
+                  {upcomingEvents.slice(0, 3).map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => navigate({ name: 'events' })}
+                      className="w-full py-2.5 text-start hover:bg-[#F6EDE0]/50 rounded-lg px-1 transition-colors"
+                    >
+                      <div className="text-sm font-semibold text-[#2A1A14] line-clamp-1">{ev.title}</div>
+                      <div className="text-xs text-[#7A675C] flex items-center gap-2 mt-0.5 tabular-nums">
+                        <span>{ev.date}</span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <MapPin className="w-3 h-3" aria-hidden="true" />
+                          {ev.governorate}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       {/* All Sections Grid ("كل الأقسام") */}
       <section aria-labelledby="all-sections-heading" className="space-y-3">
@@ -482,7 +519,9 @@ export const HomeScreen: React.FC = () => {
           <h2 id="all-sections-heading" className="font-heading text-base font-bold text-[#2A1A14]">
             {t.home.allSections}
           </h2>
-          <span className="text-xs text-[#7A675C]">{sectionTiles.length} قسماً</span>
+          <span className="text-xs text-[#7A675C] tabular-nums">
+            {sectionTiles.length} {t.home.sectionsCount}
+          </span>
         </div>
 
         <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
@@ -513,7 +552,7 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
 
-      {/* Settings Card: Language, Demo Role Switch, Privacy Policy, Blocked Users */}
+      {/* Settings Card: Language, Real Cloud Account, PWA Install, Privacy, Blocked */}
       <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
         <h2 className="font-heading text-base font-bold text-[#2A1A14]">{t.home.settings}</h2>
 
@@ -544,92 +583,60 @@ export const HomeScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Demo Mode Switch */}
-        <div className="space-y-2">
-          <span className="block text-xs font-semibold text-[#7A675C]">{t.home.demoModeLabel}</span>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => setRoleMode('guest')}
-              className={`min-h-[48px] px-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors flex items-center justify-center gap-1 ${
-                roleMode === 'guest'
-                  ? 'bg-[#2A1A14] text-white border-[#2A1A14]'
-                  : 'bg-[#F6EDE0]/60 text-[#2A1A14] border-[#E6D8C6]'
-              }`}
-            >
-              <Coffee className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t.common.guestMode}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoleMode('member')}
-              className={`min-h-[48px] px-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors flex items-center justify-center gap-1 ${
-                roleMode === 'member'
-                  ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
-                  : 'bg-[#F6EDE0]/60 text-[#2A1A14] border-[#E6D8C6]'
-              }`}
-            >
-              <UserCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t.common.memberMode}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoleMode('admin')}
-              className={`min-h-[48px] px-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors flex items-center justify-center gap-1 ${
-                roleMode === 'admin'
-                  ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
-                  : 'bg-[#F6EDE0]/60 text-[#2A1A14] border-[#E6D8C6]'
-              }`}
-            >
-              <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t.common.adminMode}</span>
-            </button>
-          </div>
-          {roleMode === 'admin' && (
-            <button
-              type="button"
-              onClick={() => navigate({ name: 'admin' })}
-              className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] flex items-center justify-center gap-2"
-            >
-              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-              <span>{t.sections.admin}</span>
-            </button>
-          )}
-        </div>
-
-        {/* Cloud Sync / Google Account */}
+        {/* Cloud Account (Real Google / Phone Auth — Zero Demo Switcher) */}
         <div className="space-y-2 border-t border-[#E6D8C6] pt-3">
           <span className="block text-xs font-semibold text-[#7A675C]">{t.common.cloudAccount}</span>
           {firebaseUser ? (
-            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#F6EDE0]/70 border border-[#E6D8C6]">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#2A1A14] truncate">
-                  {firebaseUser.displayName || firebaseUser.email}
-                </div>
-                {firebaseUser.email && (
-                  <div className="text-xs text-[#7A675C] truncate" dir="ltr">
-                    {firebaseUser.email}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#F6EDE0]/70 border border-[#E6D8C6]">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#2A1A14] truncate">
+                    {currentMember?.fullName || firebaseUser.displayName || firebaseUser.email || firebaseUser.phoneNumber}
                   </div>
-                )}
+                  {(firebaseUser.email || firebaseUser.phoneNumber) && (
+                    <div className="text-xs text-[#7A675C] truncate" dir="ltr">
+                      {firebaseUser.email || firebaseUser.phoneNumber}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => signOutCloud()}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-[#8E1B1B] text-[#8E1B1B] text-xs font-semibold hover:bg-[#8E1B1B]/5 flex items-center gap-1.5 shrink-0"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                  <span>{t.common.signOut}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => signOutCloud()}
-                className="min-h-[44px] px-3.5 rounded-xl border border-[#8E1B1B] text-[#8E1B1B] text-xs font-semibold hover:bg-[#8E1B1B]/5 flex items-center gap-1.5 shrink-0"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-                <span>{t.common.signOut}</span>
-              </button>
+              {isAdminUser && (
+                <button
+                  type="button"
+                  onClick={() => navigate({ name: 'admin' })}
+                  className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] flex items-center justify-center gap-2"
+                >
+                  <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                  <span>{t.sections.admin}</span>
+                </button>
+              )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => signInWithGoogle()}
-              className="w-full min-h-[48px] rounded-xl border border-[#C49A3F] bg-[#F6EDE0]/60 text-[#2A1A14] text-sm font-semibold hover:bg-[#F6EDE0] transition-colors flex items-center justify-center gap-2"
-            >
-              <LogIn className="w-4 h-4 text-[#8E1B1B]" aria-hidden="true" />
-              <span>{t.common.googleSignIn}</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => signInWithGoogle()}
+                className="min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] transition-colors flex items-center justify-center gap-2"
+              >
+                <LogIn className="w-4 h-4" aria-hidden="true" />
+                <span>{t.common.googleSignIn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="min-h-[48px] rounded-xl border border-[#C49A3F] bg-[#F6EDE0]/60 text-[#2A1A14] text-sm font-semibold hover:bg-[#F6EDE0] transition-colors flex items-center justify-center gap-2"
+              >
+                <span>{t.common.phoneSignIn}</span>
+              </button>
+            </div>
           )}
         </div>
 

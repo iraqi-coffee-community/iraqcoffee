@@ -10,6 +10,7 @@ import {
 import { Compass, ExternalLink, Loader2, LocateFixed, MapPin, Navigation, Sparkles, Star } from 'lucide-react';
 import { IraqiGovernorate } from '../../types';
 import { haversineDistanceKm } from '../../lib/coffeeLogic';
+import { useApp } from '../../context/AppContext';
 
 // Geographic city centers for camera framing across Iraq's 19 governorates
 export const GOVERNORATE_CENTERS: Record<IraqiGovernorate, { lat: number; lng: number }> = {
@@ -109,6 +110,8 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
   onOpenPlace,
   testId = 'google-cafes-map',
 }) => {
+  const { lang, t } = useApp();
+  const mapsLang = lang === 'en' ? 'en' : 'ar';
   const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
 
   const normalizedPlaces = useMemo(
@@ -176,7 +179,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
 
   const handleLocateMe = () => {
     if (!navigator.geolocation) {
-      setGeoError('المتصفح لا يدعم تحديد الموقع الجغرافي تلقائياً.');
+      setGeoError(t.map.geoUnsupported);
       return;
     }
     setLocating(true);
@@ -191,7 +194,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
       },
       () => {
         setLocating(false);
-        setGeoError('لم يتم السماح بالوصول لموقعك. يمكنك اختيار المحافظة أو الضغط على أي دبوس على الخريطة.');
+        setGeoError(t.map.geoDenied);
       },
       { enableHighAccuracy: false, timeout: 8000 }
     );
@@ -229,7 +232,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
               ) : (
                 <LocateFixed className="w-4 h-4 text-[#8E1B1B]" />
               )}
-              <span>{entityType === 'cafe' ? 'أقرب كافيه مسجّل لي' : 'أقرب مجهّز مسجّل لي'}</span>
+              <span>{entityType === 'cafe' ? t.map.nearestCafe : t.map.nearestSupplier}</span>
             </button>
           )}
 
@@ -241,7 +244,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
               className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] transition-colors inline-flex items-center gap-1.5 shrink-0"
             >
               <Navigation className="w-4 h-4" aria-hidden="true" />
-              <span>الذهاب مباشرة (خرائط Google)</span>
+              <span>{t.map.directionsGoogle}</span>
             </a>
           )}
         </div>
@@ -253,7 +256,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
           data-testid={testId}
           className="w-full h-[300px] sm:h-[360px] rounded-2xl overflow-hidden border border-[#E6D8C6] bg-[#F6EDE0] relative"
         >
-          <APIProvider apiKey={apiKey} language="ar" region="IQ" libraries={['marker']}>
+          <APIProvider apiKey={apiKey} language={mapsLang} region="IQ" libraries={['marker']}>
             <GoogleMap
               mapId="DEMO_MAP_ID"
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
@@ -301,7 +304,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
                   onCloseClick={() => setSelectedId(null)}
                   maxWidth={270}
                 >
-                  <div dir="rtl" className="p-1 text-right space-y-1.5 font-sans">
+                  <div dir={lang === 'en' ? 'ltr' : 'rtl'} className="p-1 text-start space-y-1.5 font-sans">
                     <div className="font-bold text-sm text-[#2A1A14]">{activePlace.name}</div>
                     <div className="text-xs text-[#7A675C] leading-snug">{activePlace.subtitle}</div>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -328,7 +331,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
                           onClick={() => onOpenPlace(activePlace.id)}
                           className="px-2.5 py-1.5 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#efe1cc]"
                         >
-                          فتح الصفحة
+                          {t.map.openPage}
                         </button>
                       )}
                       <a
@@ -338,7 +341,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414]"
                       >
                         <Navigation className="w-3.5 h-3.5" />
-                        <span>التوجيه</span>
+                        <span>{t.map.directionsShort}</span>
                       </a>
                     </div>
                   </div>
@@ -350,13 +353,13 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
           {/* Registered Count Badge */}
           <div className="absolute bottom-3 start-3 px-2.5 py-1 rounded-xl bg-[#FFFDF9]/95 border border-[#E6D8C6] text-[11px] font-bold text-[#2A1A14] shadow-xs pointer-events-none tabular-nums">
             {entityType === 'cafe'
-              ? `${sortedPlaces.length} كافيه مسجّل ومعتمد`
-              : `${sortedPlaces.length} مجهّز مسجّل ومعتمد`}
+              ? `${sortedPlaces.length} ${t.map.registeredCafesCount}`
+              : `${sortedPlaces.length} ${t.map.registeredSuppliersCount}`}
           </div>
         </div>
       ) : (
         <div className="p-4 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6] text-xs text-[#7A675C]">
-          مفتاح خرائط Google غير مفعّل في البيئة الحالية.
+          {t.map.missingKey}
         </div>
       )}
 
@@ -370,7 +373,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
       {!focusedItem && userCoords && sortedPlaces.length > 0 && (
         <div className="space-y-1.5 pt-1">
           <div className="text-xs font-bold text-[#2A1A14]">
-            {entityType === 'cafe' ? 'أقرب الكافيهات المسجلة لموقعك:' : 'أقرب المجهّزين المسجلين لموقعك:'}
+            {entityType === 'cafe' ? t.map.nearestCafesHeading : t.map.nearestSuppliersHeading}
           </div>
           <div className="space-y-1.5 max-h-48 overflow-y-auto pe-1">
             {sortedPlaces.slice(0, 5).map((p) => (
@@ -392,7 +395,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
                     <span className="truncate">{p.name}</span>
                   </div>
                   <div className="text-[11px] text-[#7A675C] tabular-nums">
-                    {p.subtitle} · يبعد {p.distanceKm} كم
+                    {p.subtitle} · {t.map.distanceAway} {p.distanceKm} km
                   </div>
                 </button>
                 <a
@@ -402,7 +405,7 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
                   className="min-h-[40px] px-3 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>توجيه</span>
+                  <span>{t.map.directionsShort}</span>
                 </a>
               </div>
             ))}
@@ -427,6 +430,8 @@ export const MapLocationPicker: React.FC<MapLocationPickerProps> = ({
   onChange,
   label = 'حدد الموقع الدقيق على خريطة Google (اضغط على الخريطة لوضع الدبوس)',
 }) => {
+  const { lang, t } = useApp();
+  const mapsLang = lang === 'en' ? 'en' : 'ar';
   const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
   const [locating, setLocating] = useState(false);
 
@@ -460,7 +465,7 @@ export const MapLocationPicker: React.FC<MapLocationPickerProps> = ({
           className="min-h-[36px] px-2.5 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[11px] font-semibold text-[#2A1A14] inline-flex items-center gap-1"
         >
           {locating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LocateFixed className="w-3.5 h-3.5 text-[#8E1B1B]" />}
-          <span>موقعي الحالي</span>
+          <span>{t.map.myLocation}</span>
         </button>
       </div>
 
@@ -469,7 +474,7 @@ export const MapLocationPicker: React.FC<MapLocationPickerProps> = ({
           data-testid="map-location-picker"
           className="w-full h-[220px] rounded-xl overflow-hidden border border-[#E6D8C6] bg-[#F6EDE0]"
         >
-          <APIProvider apiKey={apiKey} language="ar" region="IQ" libraries={['marker']}>
+          <APIProvider apiKey={apiKey} language={mapsLang} region="IQ" libraries={['marker']}>
             <GoogleMap
               mapId="DEMO_MAP_ID"
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
@@ -490,7 +495,7 @@ export const MapLocationPicker: React.FC<MapLocationPickerProps> = ({
               }}
             >
               <MapCameraController center={value} zoom={13} />
-              <AdvancedMarker position={value} title="الموقع المختار">
+              <AdvancedMarker position={value} title={t.map.selectedCoords}>
                 <Pin background="#8E1B1B" borderColor="#C49A3F" glyphColor="#FFFDF9" scale={1.15} />
               </AdvancedMarker>
             </GoogleMap>
@@ -499,7 +504,7 @@ export const MapLocationPicker: React.FC<MapLocationPickerProps> = ({
       ) : null}
 
       <div className="flex items-center justify-between text-[11px] text-[#7A675C] bg-[#F6EDE0]/60 rounded-lg px-3 py-1.5 tabular-nums">
-        <span>الإحداثيات المحددة ({governorate}):</span>
+        <span>{t.map.selectedCoords} ({governorate}):</span>
         <span dir="ltr" className="font-mono font-semibold text-[#2A1A14]">
           {value.lat.toFixed(4)}, {value.lng.toFixed(4)}
         </span>
