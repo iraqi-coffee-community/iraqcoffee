@@ -36,17 +36,43 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == uid;
     }
 
-    // Admin privilege via Firebase Custom Claims (`admin: true`), backed by `admins/{uid}` allowlist & verified owner email
-    function isAdmin() {
+    // Super Admin: Firebase Custom Claim `admin: true`, verified owner email, or `admins/{uid}` with `role == 'super_admin'`
+    function isSuperAdmin() {
       return isSignedIn() && (
         ('admin' in request.auth.token && request.auth.token.admin == true)
         || (
           request.auth.token.email_verified == true
           && (
             request.auth.token.email == 'coffeano.iq@gmail.com'
-            || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+            || (
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+              && (
+                !('role' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
+                || get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+              )
+            )
           )
         )
+      );
+    }
+
+    // Granular permission check: Super Admins have all permissions; delegated moderators only have their assigned permissions
+    function hasAdminPerm(perm) {
+      return isSuperAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && 'permissions' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data
+        && perm in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions
+      );
+    }
+
+    // Any active admin or delegated moderator
+    function isAnyAdmin() {
+      return isSuperAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && 'permissions' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions.size() > 0
       );
     }
 
@@ -339,14 +365,28 @@ service cloud.firestore {
     }
 
     function isValidSalary(data) {
-      return data.keys().hasAll(['submittedByUid', 'governorate', 'role', 'monthlyIQD', 'experienceYears', 'createdAt'])
-        && data.keys().hasOnly(['submittedByUid', 'governorate', 'role', 'monthlyIQD', 'experienceYears', 'createdAt'])
-        && isValidId(data.submittedByUid)
+      return data.keys().hasAll(['governorate', 'role', 'monthlyIQD', 'experienceYears', 'createdAt'])
+        && data.keys().hasOnly(['governorate', 'role', 'monthlyIQD', 'experienceYears', 'createdAt'])
         && isValidString(data.governorate, 2, 40)
         && isValidString(data.role, 2, 80)
         && data.monthlyIQD is number && data.monthlyIQD >= 50000 && data.monthlyIQD <= 20000000
         && data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 50
         && data.createdAt is timestamp;
+    }
+
+    function isValidSalaryPrivate(data, salaryId) {
+      return data.keys().hasAll(['salaryId', 'submittedByUid', 'createdAt'])
+        && data.keys().hasOnly(['salaryId', 'submittedByUid', 'createdAt'])
+        && data.salaryId == salaryId
+        && isValidId(data.submittedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['lastNumber', 'updatedAt'])
+        && data.keys().hasOnly(['lastNumber', 'updatedAt'])
+        && data.lastNumber is int && data.lastNumber >= 1 && data.lastNumber <= 999999
+        && data.updatedAt is timestamp;
     }
 
     function isValidMarketListing(data) {
@@ -592,11 +632,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidAdminRecord(data) {
-      return data.keys().hasAll(['email', 'grantedAt'])
-        && data.keys().hasOnly(['email', 'grantedAt'])
-        && isValidString(data.email, 5, 160)
-        && data.grantedAt is timestamp;
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'permissions', 'grantedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'grantedByUid', 'grantedAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == adminUid
+        && isValidString(data.email, 3, 160)
+        && isValidString(data.displayName, 2, 100)
+        && data.role in ['super_admin', 'moderator']
+        && data.permissions is list
+        && data.permissions.size() <= 10
+        && data.permissions.hasOnly([
+          'manage_cafes',
+          'manage_market',
+          'manage_suppliers',
+          'manage_roasteries',
+          'manage_content',
+          'manage_members',
+          'manage_consultations_reports'
+        ])
+        && (!('grantedByUid' in data) || isValidId(data.grantedByUid))
+        && data.grantedAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // === Collection Rules ===
@@ -612,7 +669,8 @@ service cloud.firestore {
         && incoming().points == 0
         && (!('premiumUntil' in incoming()) || incoming().premiumUntil == '')
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/counters/members);
       allow update: if isValidId(memberUid)
         && isValidMemberPublic(incoming(), memberUid)
         && incoming().uid == existing().uid
@@ -620,7 +678,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_members')
+          || (
+            hasAdminPerm('manage_consultations_reports')
+            && incoming().points == existing().points
+            && incoming().verified == existing().verified
+            && incoming().diff(existing()).affectedKeys().hasOnly(['premiumUntil', 'updatedAt'])
+          )
           || (
             isOwner(memberUid)
             && incoming().points == existing().points
@@ -631,13 +695,13 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(memberUid) && isAdmin();
+      allow delete: if isValidId(memberUid) && isSuperAdmin();
     }
 
-    // 2. Private Member PII (Strictly owner or admin only; consentTonBonContact honors user's boolean choice)
+    // 2. Private Member PII (Strictly owner or manage_members admin only; consentTonBonContact honors user's boolean choice)
     match /members_private/{memberUid} {
-      allow get: if isValidId(memberUid) && (isOwner(memberUid) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(memberUid) && (isOwner(memberUid) || hasAdminPerm('manage_members'));
+      allow list: if hasAdminPerm('manage_members');
       allow create: if isValidId(memberUid)
         && isOwner(memberUid)
         && isValidMemberPrivate(incoming(), memberUid)
@@ -649,7 +713,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_members')
           || (
             isOwner(memberUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -657,7 +721,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(memberUid) && isAdmin();
+      allow delete: if isValidId(memberUid) && isSuperAdmin();
 
       match /personal_beans/{beanId} {
         allow get: if isValidId(memberUid) && isValidId(beanId) && isOwner(memberUid);
@@ -705,8 +769,8 @@ service cloud.firestore {
 
     // 3. Notifications (Strictly recipient or admin reads)
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAdmin());
-      allow list: if isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAnyAdmin());
+      allow list: if isVerifiedUser() && (resource.data.recipientUid == request.auth.uid || isAnyAdmin());
       allow create: if isValidId(notificationId)
         && isVerifiedUser()
         && isValidNotification(incoming())
@@ -719,13 +783,13 @@ service cloud.firestore {
         && incoming().senderUid == existing().senderUid
         && incoming().createdAt == existing().createdAt
         && (
-          isAdmin()
+          isAnyAdmin()
           || (
             isOwner(existing().recipientUid)
             && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
           )
         );
-      allow delete: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAdmin());
+      allow delete: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAnyAdmin());
     }
 
     // 4. Roasteries & Crops
@@ -733,16 +797,16 @@ service cloud.firestore {
       allow get: if isValidId(roasteryId) && (
         existing().status == 'approved'
         || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
-        || isAdmin()
+        || hasAdminPerm('manage_roasteries')
       );
       allow list: if resource.data.status == 'approved'
         || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
-        || isAdmin();
+        || hasAdminPerm('manage_roasteries');
       allow create: if isValidId(roasteryId)
         && isVerifiedUser()
         && isValidRoastery(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || (incoming().status == 'pending' && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false)))
+        && (hasAdminPerm('manage_roasteries') || (incoming().status == 'pending' && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false)))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(roasteryId)
@@ -751,7 +815,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_roasteries')
           || (
             isOwner(existing().ownerUid)
             && incoming().status == existing().status
@@ -760,7 +824,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(roasteryId) && isAdmin();
+      allow delete: if isValidId(roasteryId) && hasAdminPerm('manage_roasteries');
     }
 
     match /crops/{cropId} {
@@ -779,7 +843,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_roasteries')
           || (
             isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -788,7 +852,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(cropId) && (isAdmin() || isOwner(existing().authorUid));
+      allow delete: if isValidId(cropId) && (hasAdminPerm('manage_roasteries') || isOwner(existing().authorUid));
     }
 
     // 5. Grinders & Recipes
@@ -800,7 +864,7 @@ service cloud.firestore {
         && isValidGrinder(incoming())
         && incoming().addedByMemberId == request.auth.uid
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(grinderId) && (isAdmin() || isOwner(existing().addedByMemberId));
+      allow delete: if isValidId(grinderId) && (hasAdminPerm('manage_content') || isOwner(existing().addedByMemberId));
     }
 
     match /recipes/{recipeId} {
@@ -818,7 +882,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_content')
           || (
             isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -827,7 +891,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(recipeId) && (isAdmin() || isOwner(existing().authorUid));
+      allow delete: if isValidId(recipeId) && (hasAdminPerm('manage_content') || isOwner(existing().authorUid));
     }
 
     // 6. Community Posts, Comments & Likes (Members only)
@@ -846,13 +910,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_content')
           || (
             isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'photo', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(postId) && (isAdmin() || isOwner(existing().authorUid));
+      allow delete: if isValidId(postId) && (hasAdminPerm('manage_content') || isOwner(existing().authorUid));
     }
 
     match /post_comments/{commentId} {
@@ -864,7 +928,7 @@ service cloud.firestore {
         && incoming().authorUid == request.auth.uid
         && exists(/databases/$(database)/documents/posts/$(incoming().postId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(commentId) && (isAdmin() || isOwner(existing().authorUid));
+      allow delete: if isValidId(commentId) && (hasAdminPerm('manage_content') || isOwner(existing().authorUid));
     }
 
     match /post_likes/{likeId} {
@@ -877,7 +941,7 @@ service cloud.firestore {
         && likeId == incoming().postId + '_' + request.auth.uid
         && exists(/databases/$(database)/documents/posts/$(incoming().postId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(likeId) && (isAdmin() || isOwner(existing().userUid));
+      allow delete: if isValidId(likeId) && (hasAdminPerm('manage_content') || isOwner(existing().userUid));
     }
 
     // 7. Ask-an-Expert Questions & Answers (Members only)
@@ -896,13 +960,13 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_content')
           || (
             isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly(['bestAnswerId', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(questionId) && (isAdmin() || isOwner(existing().authorUid));
+      allow delete: if isValidId(questionId) && (hasAdminPerm('manage_content') || isOwner(existing().authorUid));
     }
 
     match /question_answers/{answerId} {
@@ -914,7 +978,7 @@ service cloud.firestore {
         && incoming().expertUid == request.auth.uid
         && exists(/databases/$(database)/documents/questions/$(incoming().questionId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(answerId) && (isAdmin() || isOwner(existing().expertUid));
+      allow delete: if isValidId(answerId) && (hasAdminPerm('manage_content') || isOwner(existing().expertUid));
     }
 
     // 8. Jobs, Daily Shifts & Anonymous Salaries (Members only)
@@ -926,7 +990,20 @@ service cloud.firestore {
         && isValidJob(incoming())
         && incoming().authorUid == request.auth.uid
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(jobId) && (isAdmin() || isOwner(existing().authorUid));
+      allow update: if isValidId(jobId)
+        && isValidJob(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          hasAdminPerm('manage_content')
+          || (
+            isOwner(existing().authorUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'type', 'title', 'placeName', 'governorate', 'salaryText', 'shiftDate', 'description', 'contact'
+            ])
+          )
+        );
+      allow delete: if isValidId(jobId) && (hasAdminPerm('manage_content') || isOwner(existing().authorUid));
     }
 
     match /salaries/{salaryId} {
@@ -935,9 +1012,22 @@ service cloud.firestore {
       allow create: if isValidId(salaryId)
         && isVerifiedUser()
         && isValidSalary(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/salaries_private/$(salaryId))
+        && getAfter(/databases/$(database)/documents/salaries_private/$(salaryId)).data.submittedByUid == request.auth.uid;
+      allow delete: if isValidId(salaryId) && hasAdminPerm('manage_content');
+    }
+
+    match /salaries_private/{salaryId} {
+      allow get: if isValidId(salaryId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(salaryId)
+        && isVerifiedUser()
+        && isValidSalaryPrivate(incoming(), salaryId)
         && incoming().submittedByUid == request.auth.uid
-        && incoming().createdAt == request.time;
-      allow delete: if isValidId(salaryId) && isAdmin();
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/salaries/$(salaryId));
+      allow delete: if isValidId(salaryId) && isSuperAdmin();
     }
 
     // 9. Used Market Listings (Mandatory Admin Approval)
@@ -946,12 +1036,12 @@ service cloud.firestore {
         existing().status == 'approved'
         || existing().status == 'sold'
         || (isVerifiedUser() && existing().sellerUid == request.auth.uid)
-        || isAdmin()
+        || hasAdminPerm('manage_market')
       );
       allow list: if resource.data.status == 'approved'
         || resource.data.status == 'sold'
         || (isVerifiedUser() && resource.data.sellerUid == request.auth.uid)
-        || isAdmin();
+        || hasAdminPerm('manage_market');
       allow create: if isValidId(listingId)
         && isVerifiedUser()
         && isValidMarketListing(incoming())
@@ -965,7 +1055,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_market')
           || (
             isOwner(existing().sellerUid)
             && existing().status in ['pending', 'approved']
@@ -981,7 +1071,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(listingId) && (isAdmin() || isOwner(existing().sellerUid));
+      allow delete: if isValidId(listingId) && (hasAdminPerm('manage_market') || isOwner(existing().sellerUid));
     }
 
     // 10. Cafes (Public), Cafes Private PII, Ratings & Offers
@@ -989,16 +1079,16 @@ service cloud.firestore {
       allow get: if isValidId(cafeId) && (
         existing().status == 'approved'
         || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
-        || isAdmin()
+        || hasAdminPerm('manage_cafes')
       );
       allow list: if resource.data.status == 'approved'
         || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
-        || isAdmin();
+        || hasAdminPerm('manage_cafes');
       allow create: if isValidId(cafeId)
         && isVerifiedUser()
         && isValidCafe(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || incoming().status == 'pending')
+        && (hasAdminPerm('manage_cafes') || incoming().status == 'pending')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(cafeId)
@@ -1007,7 +1097,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_cafes')
           || (
             isOwner(existing().ownerUid)
             && incoming().status == existing().status
@@ -1016,18 +1106,24 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(cafeId) && isAdmin();
+      allow delete: if isValidId(cafeId) && hasAdminPerm('manage_cafes');
     }
 
     match /cafes_private/{cafeId} {
-      allow get: if isValidId(cafeId) && (isOwner(existing().ownerUid) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(cafeId) && (isOwner(existing().ownerUid) || hasAdminPerm('manage_cafes'));
+      allow list: if hasAdminPerm('manage_cafes');
       allow create: if isValidId(cafeId)
         && isVerifiedUser()
         && isValidCafePrivate(incoming(), cafeId)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(cafeId) && isAdmin();
+      allow update: if isValidId(cafeId)
+        && hasAdminPerm('manage_cafes')
+        && isValidCafePrivate(incoming(), cafeId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerPhone']);
+      allow delete: if isValidId(cafeId) && hasAdminPerm('manage_cafes');
     }
 
     match /cafe_ratings/{ratingId} {
@@ -1039,7 +1135,7 @@ service cloud.firestore {
         && incoming().memberUid == request.auth.uid
         && exists(/databases/$(database)/documents/cafes/$(incoming().cafeId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(ratingId) && (isAdmin() || isOwner(existing().memberUid));
+      allow delete: if isValidId(ratingId) && (hasAdminPerm('manage_cafes') || isOwner(existing().memberUid));
     }
 
     match /cafe_offers/{offerId} {
@@ -1049,9 +1145,9 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidCafeOffer(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerUid == request.auth.uid)
+        && (hasAdminPerm('manage_cafes') || get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerUid == request.auth.uid)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(offerId) && (isAdmin() || isOwner(existing().ownerUid));
+      allow delete: if isValidId(offerId) && (hasAdminPerm('manage_cafes') || isOwner(existing().ownerUid));
     }
 
     // 11. Suppliers (Public), Suppliers Private PII & Supplier Posts
@@ -1059,16 +1155,16 @@ service cloud.firestore {
       allow get: if isValidId(supplierId) && (
         existing().status == 'approved'
         || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
-        || isAdmin()
+        || hasAdminPerm('manage_suppliers')
       );
       allow list: if resource.data.status == 'approved'
         || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
-        || isAdmin();
+        || hasAdminPerm('manage_suppliers');
       allow create: if isValidId(supplierId)
         && isVerifiedUser()
         && isValidSupplier(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || incoming().status == 'pending')
+        && (hasAdminPerm('manage_suppliers') || incoming().status == 'pending')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(supplierId)
@@ -1077,7 +1173,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          hasAdminPerm('manage_suppliers')
           || (
             isOwner(existing().ownerUid)
             && incoming().status == existing().status
@@ -1086,18 +1182,24 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(supplierId) && isAdmin();
+      allow delete: if isValidId(supplierId) && hasAdminPerm('manage_suppliers');
     }
 
     match /suppliers_private/{supplierId} {
-      allow get: if isValidId(supplierId) && (isOwner(existing().ownerUid) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(supplierId) && (isOwner(existing().ownerUid) || hasAdminPerm('manage_suppliers'));
+      allow list: if hasAdminPerm('manage_suppliers');
       allow create: if isValidId(supplierId)
         && isVerifiedUser()
         && isValidSupplierPrivate(incoming(), supplierId)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(supplierId) && isAdmin();
+      allow update: if isValidId(supplierId)
+        && hasAdminPerm('manage_suppliers')
+        && isValidSupplierPrivate(incoming(), supplierId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerPhone']);
+      allow delete: if isValidId(supplierId) && hasAdminPerm('manage_suppliers');
     }
 
     match /supplier_posts/{postId} {
@@ -1107,15 +1209,15 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidSupplierPost(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerUid == request.auth.uid)
+        && (hasAdminPerm('manage_suppliers') || get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerUid == request.auth.uid)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(postId) && (isAdmin() || isOwner(existing().ownerUid));
+      allow delete: if isValidId(postId) && (hasAdminPerm('manage_suppliers') || isOwner(existing().ownerUid));
     }
 
-    // 12. Private Cafe Consultations (Contains phone PII: strictly applicant or admin)
+    // 12. Private Cafe Consultations (Contains phone PII: strictly applicant or authorized moderator)
     match /consultations/{consultationId} {
-      allow get: if isValidId(consultationId) && (isOwner(existing().memberUid) || isAdmin());
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
+      allow get: if isValidId(consultationId) && (isOwner(existing().memberUid) || hasAdminPerm('manage_consultations_reports'));
+      allow list: if hasAdminPerm('manage_consultations_reports') || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
       allow create: if isValidId(consultationId)
         && isVerifiedUser()
         && isValidConsultation(incoming())
@@ -1125,12 +1227,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(consultationId)
         && isValidConsultation(incoming())
-        && isAdmin()
+        && hasAdminPerm('manage_consultations_reports')
         && incoming().memberUid == existing().memberUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(consultationId) && isAdmin();
+      allow delete: if isValidId(consultationId) && hasAdminPerm('manage_consultations_reports');
     }
 
     // 13. Events & RSVPs
@@ -1138,14 +1240,14 @@ service cloud.firestore {
       allow get: if isValidId(eventId);
       allow list: if resource.data.date >= '2000-01-01';
       allow create: if isValidId(eventId)
-        && isAdmin()
+        && hasAdminPerm('manage_content')
         && isValidEvent(incoming())
         && incoming().createdAt == request.time;
       allow update: if isValidId(eventId)
-        && isAdmin()
+        && hasAdminPerm('manage_content')
         && isValidEvent(incoming())
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(eventId) && isAdmin();
+      allow delete: if isValidId(eventId) && hasAdminPerm('manage_content');
     }
 
     match /event_rsvps/{rsvpId} {
@@ -1158,7 +1260,7 @@ service cloud.firestore {
         && rsvpId == incoming().eventId + '_' + request.auth.uid
         && exists(/databases/$(database)/documents/events/$(incoming().eventId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(rsvpId) && (isAdmin() || isOwner(existing().userUid));
+      allow delete: if isValidId(rsvpId) && (hasAdminPerm('manage_content') || isOwner(existing().userUid));
     }
 
     // 14. Contests, Entries & Votes
@@ -1166,14 +1268,14 @@ service cloud.firestore {
       allow get: if isValidId(contestId);
       allow list: if resource.data.deadline >= '2000-01-01';
       allow create: if isValidId(contestId)
-        && isAdmin()
+        && hasAdminPerm('manage_content')
         && isValidContest(incoming())
         && incoming().createdAt == request.time;
       allow update: if isValidId(contestId)
-        && isAdmin()
+        && hasAdminPerm('manage_content')
         && isValidContest(incoming())
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(contestId) && isAdmin();
+      allow delete: if isValidId(contestId) && hasAdminPerm('manage_content');
     }
 
     match /contest_entries/{entryId} {
@@ -1185,7 +1287,7 @@ service cloud.firestore {
         && incoming().memberUid == request.auth.uid
         && get(/databases/$(database)/documents/contests/$(incoming().contestId)).data.active == true
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(entryId) && (isAdmin() || isOwner(existing().memberUid));
+      allow delete: if isValidId(entryId) && (hasAdminPerm('manage_content') || isOwner(existing().memberUid));
     }
 
     match /contest_votes/{voteId} {
@@ -1199,7 +1301,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/contests/$(incoming().contestId)).data.active == true
         && exists(/databases/$(database)/documents/contest_entries/$(incoming().entryId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(voteId) && (isAdmin() || isOwner(existing().voterUid));
+      allow delete: if isValidId(voteId) && (hasAdminPerm('manage_content') || isOwner(existing().voterUid));
     }
 
     // 15. Lessons
@@ -1207,20 +1309,20 @@ service cloud.firestore {
       allow get: if isValidId(lessonId);
       allow list: if resource.data.durationMin >= 1;
       allow create: if isValidId(lessonId)
-        && isAdmin()
+        && hasAdminPerm('manage_content')
         && isValidLesson(incoming())
         && incoming().createdAt == request.time;
       allow update: if isValidId(lessonId)
-        && isAdmin()
+        && hasAdminPerm('manage_content')
         && isValidLesson(incoming())
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(lessonId) && isAdmin();
+      allow delete: if isValidId(lessonId) && hasAdminPerm('manage_content');
     }
 
-    // 16. Premium Membership Requests (Owner + Admin)
+    // 16. Premium Membership Requests (Owner + Authorized Moderator/Admin)
     match /premium_requests/{requestId} {
-      allow get: if isValidId(requestId) && (isAdmin() || isOwner(existing().memberUid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
+      allow get: if isValidId(requestId) && (hasAdminPerm('manage_consultations_reports') || isOwner(existing().memberUid));
+      allow list: if hasAdminPerm('manage_consultations_reports') || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
       allow create: if isValidId(requestId)
         && isVerifiedUser()
         && isValidPremiumRequest(incoming())
@@ -1230,18 +1332,18 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(requestId)
         && isValidPremiumRequest(incoming())
-        && isAdmin()
+        && hasAdminPerm('manage_consultations_reports')
         && incoming().memberUid == existing().memberUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(requestId) && isAdmin();
+      allow delete: if isValidId(requestId) && hasAdminPerm('manage_consultations_reports');
     }
 
-    // 17. Moderation Reports (Reporter + Admin)
+    // 17. Moderation Reports (Reporter + Authorized Moderator/Admin)
     match /reports/{reportId} {
-      allow get: if isValidId(reportId) && (isAdmin() || isOwner(existing().reporterUid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.reporterUid == request.auth.uid);
+      allow get: if isValidId(reportId) && (hasAdminPerm('manage_consultations_reports') || isOwner(existing().reporterUid));
+      allow list: if hasAdminPerm('manage_consultations_reports') || (isVerifiedUser() && resource.data.reporterUid == request.auth.uid);
       allow create: if isValidId(reportId)
         && isVerifiedUser()
         && isValidReport(incoming())
@@ -1250,30 +1352,82 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if isValidId(reportId)
         && isValidReport(incoming())
-        && isAdmin()
+        && hasAdminPerm('manage_consultations_reports')
         && existing().status == 'pending'
         && incoming().reporterUid == existing().reporterUid
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
-      allow delete: if isValidId(reportId) && isAdmin();
+      allow delete: if isValidId(reportId) && hasAdminPerm('manage_consultations_reports');
     }
 
-    // 18. App Config (Public read; Admin write only)
+    // 18. App Config (Public read; Super Admin full write; Content moderators may only update Barista of the Week)
     match /app_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if false;
-      allow create: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isValidId(configId) && isAdmin() && isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
-      allow delete: if isValidId(configId) && isAdmin();
+      allow create: if isValidId(configId) && isSuperAdmin() && isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && isValidAppConfig(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            hasAdminPerm('manage_content')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['baristaOfTheWeekId', 'baristaOfTheWeekNote', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(configId) && isSuperAdmin();
     }
 
-    // 19. Admin Allowlist
+    // 19. Admin & Delegated Moderator Allowlist (Owner can read own role; ONLY Super Admin can list/manage staff)
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().grantedAt == request.time;
-      allow update: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().grantedAt == existing().grantedAt;
-      allow delete: if isValidId(adminUid) && isAdmin();
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(adminUid)
+        && isSuperAdmin()
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().grantedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(adminUid)
+        && isSuperAdmin()
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().grantedAt == existing().grantedAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(adminUid) && isSuperAdmin();
+    }
+
+    // 20. Transactional Sequence Counters (e.g., counters/members for sequential IQC-000001 IDs)
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && (isSuperAdmin() || (counterId == 'members' && isVerifiedUser()));
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(counterId)
+        && isValidCounter(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            counterId == 'members'
+            && isVerifiedUser()
+            && incoming().lastNumber == 1
+            && !exists(/databases/$(database)/documents/members_public/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/members_public/$(request.auth.uid))
+          )
+        );
+      allow update: if isValidId(counterId)
+        && isValidCounter(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            counterId == 'members'
+            && isVerifiedUser()
+            && incoming().lastNumber == existing().lastNumber + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastNumber', 'updatedAt'])
+            && !exists(/databases/$(database)/documents/members_public/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/members_public/$(request.auth.uid))
+          )
+        );
+      allow delete: if isValidId(counterId) && isSuperAdmin();
     }
   }
 }

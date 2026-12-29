@@ -428,107 +428,21 @@ export const AuthModal: React.FC = () => {
         <div id="iqc-recaptcha-container" />
 
         {!isProfileStep ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <button
               type="button"
               onClick={handleGoogleSignIn}
               disabled={googleLoading}
-              className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[52px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              <ShieldCheck className="w-4 h-4 text-[#E8CFA0]" aria-hidden="true" />
+              <ShieldCheck className="w-5 h-5 text-[#E8CFA0]" aria-hidden="true" />
               <span>{googleLoading ? t.auth.googleConnecting : t.auth.googleButton}</span>
             </button>
 
-            <div className="flex items-center gap-2 text-xs text-[#7A675C]">
-              <div className="flex-1 h-px bg-[#E6D8C6]" />
-              <span>{t.auth.orPhone}</span>
-              <div className="flex-1 h-px bg-[#E6D8C6]" />
-            </div>
-
-            {!confirmation ? (
-              <form onSubmit={handleSendPhoneOtp} className="space-y-3">
-                <div>
-                  <label htmlFor="auth-phone-input" className="block text-sm font-medium text-[#2A1A14] mb-1">
-                    {t.auth.phoneLabel}
-                  </label>
-                  <div className="relative flex items-center">
-                    <Phone className="w-4 h-4 text-[#7A675C] absolute start-3.5" aria-hidden="true" />
-                    <input
-                      id="auth-phone-input"
-                      type="tel"
-                      dir="ltr"
-                      value={phoneInput}
-                      onChange={(e) => setPhoneInput(e.target.value)}
-                      placeholder="07701234567"
-                      className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white ps-10 pe-3.5 text-sm text-left tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                {error && (
-                  <p className="text-xs text-[#8E1B1B] font-medium bg-[#8E1B1B]/5 p-2.5 rounded-xl" role="alert">
-                    {error}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={sendingSms}
-                  className="w-full min-h-[48px] rounded-xl border border-[#C49A3F] bg-[#F6EDE0] text-[#2A1A14] text-sm font-semibold hover:bg-[#efe1cc] transition-colors disabled:opacity-60"
-                >
-                  {sendingSms ? t.auth.sendingSms : t.auth.sendSmsCode}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleVerifySmsCode} className="space-y-3">
-                <div className="p-3 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6] text-xs text-[#2A1A14]">
-                  {t.auth.smsSentNotice} <strong dir="ltr">{phoneInput}</strong>
-                </div>
-
-                <div>
-                  <label htmlFor="sms-code-input" className="block text-sm font-medium text-[#2A1A14] mb-1">
-                    {t.auth.smsCodeLabel}
-                  </label>
-                  <input
-                    id="sms-code-input"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    dir="ltr"
-                    value={smsCode}
-                    onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="000000"
-                    className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-4 text-center text-lg font-bold tracking-[0.35em] tabular-nums"
-                  />
-                </div>
-
-                {error && (
-                  <p className="text-xs text-[#8E1B1B] font-medium bg-[#8E1B1B]/5 p-2.5 rounded-xl" role="alert">
-                    {error}
-                  </p>
-                )}
-
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    disabled={verifyingSms}
-                    className="flex-1 min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60"
-                  >
-                    {verifyingSms ? t.auth.verifying : t.auth.verifySmsButton}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmation(null);
-                      setSmsCode('');
-                      setError('');
-                    }}
-                    className="min-h-[48px] px-4 rounded-xl border border-[#E6D8C6] text-sm text-[#7A675C]"
-                  >
-                    {t.auth.changePhone}
-                  </button>
-                </div>
-              </form>
+            {error && (
+              <p className="text-xs text-[#8E1B1B] font-medium bg-[#8E1B1B]/5 p-2.5 rounded-xl" role="alert">
+                {error}
+              </p>
             )}
           </div>
         ) : (

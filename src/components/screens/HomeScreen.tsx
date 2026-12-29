@@ -620,23 +620,14 @@ export const HomeScreen: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => signInWithGoogle()}
-                className="min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] transition-colors flex items-center justify-center gap-2"
-              >
-                <LogIn className="w-4 h-4" aria-hidden="true" />
-                <span>{t.common.googleSignIn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className="min-h-[48px] rounded-xl border border-[#C49A3F] bg-[#F6EDE0]/60 text-[#2A1A14] text-sm font-semibold hover:bg-[#F6EDE0] transition-colors flex items-center justify-center gap-2"
-              >
-                <span>{t.common.phoneSignIn}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => signInWithGoogle()}
+              className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] transition-colors flex items-center justify-center gap-2"
+            >
+              <LogIn className="w-4 h-4" aria-hidden="true" />
+              <span>{t.common.googleSignIn}</span>
+            </button>
           )}
         </div>
 

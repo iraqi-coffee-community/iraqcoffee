@@ -275,17 +275,27 @@
     },
     "SalaryEntry": {
       "title": "SalaryEntry",
-      "description": "Anonymous barista salary benchmark entry.",
+      "description": "Strictly anonymous barista salary benchmark entry (no submitter UID stored here).",
       "type": "object",
       "properties": {
-        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
         "role": { "type": "string", "minLength": 2, "maxLength": 80 },
         "monthlyIQD": { "type": "number" },
         "experienceYears": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["submittedByUid", "governorate", "role", "monthlyIQD", "experienceYears", "createdAt"]
+      "required": ["governorate", "role", "monthlyIQD", "experienceYears", "createdAt"]
+    },
+    "SalaryPrivate": {
+      "title": "SalaryPrivate",
+      "description": "Admin-only audit document storing the UID of the member who submitted an anonymous salary benchmark.",
+      "type": "object",
+      "properties": {
+        "salaryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salaryId", "submittedByUid", "createdAt"]
     },
     "MarketListing": {
       "title": "MarketListing",
@@ -568,13 +578,29 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Admin role assignment document keyed by Firebase Auth UID.",
+      "description": "Admin and delegated moderator role assignment document keyed by Firebase Auth UID.",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "maxLength": 160 },
-        "grantedAt": { "type": "string", "format": "date-time" }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator"] },
+        "permissions": { "type": "array" },
+        "grantedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "grantedAt"]
+      "required": ["uid", "email", "displayName", "role", "permissions", "grantedAt", "updatedAt"]
+    },
+    "CounterRecord": {
+      "title": "CounterRecord",
+      "description": "Atomic sequential counter used inside Firestore transactions (e.g., member numbers starting from IQC-000001).",
+      "type": "object",
+      "properties": {
+        "lastNumber": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lastNumber", "updatedAt"]
     }
   },
   "firestore": {
@@ -594,7 +620,8 @@
     "/questions/{questionId}": { "schema": { "$ref": "#/entities/ExpertQuestion" }, "description": "Ask-an-expert questions." },
     "/question_answers/{answerId}": { "schema": { "$ref": "#/entities/QuestionAnswer" }, "description": "Expert answers." },
     "/jobs/{jobId}": { "schema": { "$ref": "#/entities/JobPosting" }, "description": "Job openings and daily shifts." },
-    "/salaries/{salaryId}": { "schema": { "$ref": "#/entities/SalaryEntry" }, "description": "Anonymous salary benchmarks." },
+    "/salaries/{salaryId}": { "schema": { "$ref": "#/entities/SalaryEntry" }, "description": "Strictly anonymous salary benchmarks (no submitter UID)." },
+    "/salaries_private/{salaryId}": { "schema": { "$ref": "#/entities/SalaryPrivate" }, "description": "Admin-only submitter audit mapping for salary benchmarks." },
     "/market_listings/{listingId}": { "schema": { "$ref": "#/entities/MarketListing" }, "description": "Used coffee gear listings." },
     "/cafes/{cafeId}": { "schema": { "$ref": "#/entities/Cafe" }, "description": "Public Iraqi specialty cafes." },
     "/cafes_private/{cafeId}": { "schema": { "$ref": "#/entities/CafePrivate" }, "description": "Private cafe verification phones." },
@@ -613,6 +640,7 @@
     "/premium_requests/{requestId}": { "schema": { "$ref": "#/entities/PremiumRequest" }, "description": "Premium payment verification requests." },
     "/reports/{reportId}": { "schema": { "$ref": "#/entities/ReportItem" }, "description": "Moderation reports." },
     "/app_config/{configId}": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "Global admin-managed configuration." },
-    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Admin allowlist records." }
+    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Admin allowlist records." },
+    "/counters/{counterId}": { "schema": { "$ref": "#/entities/CounterRecord" }, "description": "Transactional sequence counters (e.g., counters/members for IQC-000001)." }
   }
 }

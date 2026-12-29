@@ -181,7 +181,7 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
                 type="submit"
                 className="min-h-[48px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414]"
               >
-                نشر (+15 نقطة)
+                نشر
               </button>
             </div>
           </form>

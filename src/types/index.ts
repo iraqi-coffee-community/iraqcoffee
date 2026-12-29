@@ -42,6 +42,7 @@ export interface Member {
   workplace: string;
   bio: string;
   phone: string; // PRIVATE: visible only to owner & admins
+  email?: string; // PRIVATE: visible only to owner & admins
   consentTonBonContact: boolean;
   photo?: string;
   portfolioPhotos: string[];
@@ -425,6 +426,36 @@ export interface AppConfig {
 }
 
 export type MainTab = 'home' | 'recipes' | 'community' | 'jobs' | 'tools';
+
+export type AdminPermission =
+  | 'manage_cafes'
+  | 'manage_market'
+  | 'manage_suppliers'
+  | 'manage_roasteries'
+  | 'manage_content'
+  | 'manage_members'
+  | 'manage_consultations_reports';
+
+export type AdminRole = 'super_admin' | 'moderator';
+
+export interface AdminStaffRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  permissions: AdminPermission[];
+  grantedAt: string;
+  grantedByUid?: string;
+}
+
+export interface AdminAccessProfile {
+  isSuperAdmin: boolean;
+  isAdmin: boolean;
+  role: AdminRole | 'none';
+  permissions: AdminPermission[];
+}
+
+export type AdminPanelTab = 'requests' | 'manage' | 'members' | 'tonbon' | 'staff';
 
 export type ScreenRoute =
   | { name: 'home' }

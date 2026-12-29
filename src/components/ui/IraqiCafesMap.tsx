@@ -112,7 +112,8 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
 }) => {
   const { lang, t } = useApp();
   const mapsLang = lang === 'en' ? 'en' : 'ar';
-  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
+  const rawApiKey = ((import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '').trim();
+  const apiKey = rawApiKey && rawApiKey !== 'MY_GOOGLE_MAPS_API_KEY' ? rawApiKey : '';
 
   const normalizedPlaces = useMemo(
     () =>
@@ -208,6 +209,11 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
   const pinPrimaryBg = entityType === 'supplier' ? '#2A1A14' : '#8E1B1B';
   const pinBorder = entityType === 'supplier' ? '#C49A3F' : '#6F1414';
 
+  // Hide the entire map section cleanly whenever the Google Maps API key is not configured
+  if (!apiKey) {
+    return null;
+  }
+
   return (
     <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -251,117 +257,111 @@ export const RegisteredPlacesMap: React.FC<RegisteredPlacesMapProps> = ({
       </div>
 
       {/* Explicit-Height Registered Map Container */}
-      {apiKey ? (
-        <div
-          data-testid={testId}
-          className="w-full h-[300px] sm:h-[360px] rounded-2xl overflow-hidden border border-[#E6D8C6] bg-[#F6EDE0] relative"
-        >
-          <APIProvider apiKey={apiKey} language={mapsLang} region="IQ" libraries={['marker']}>
-            <GoogleMap
-              mapId="DEMO_MAP_ID"
-              internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-              defaultCenter={center}
-              defaultZoom={zoom}
-              gestureHandling="greedy"
-              mapTypeControl={false}
-              streetViewControl={false}
-              className="w-full h-full"
-            >
-              <MapCameraController center={center} zoom={zoom} />
+      <div
+        data-testid={testId}
+        className="w-full h-[300px] sm:h-[360px] rounded-2xl overflow-hidden border border-[#E6D8C6] bg-[#F6EDE0] relative"
+      >
+        <APIProvider apiKey={apiKey} language={mapsLang} region="IQ" libraries={['marker']}>
+          <GoogleMap
+            mapId="DEMO_MAP_ID"
+            internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+            defaultCenter={center}
+            defaultZoom={zoom}
+            gestureHandling="greedy"
+            mapTypeControl={false}
+            streetViewControl={false}
+            className="w-full h-full"
+          >
+            <MapCameraController center={center} zoom={zoom} />
 
-              {userCoords && (
-                <AdvancedMarker position={userCoords} title="موقعك الحالي">
-                  <div className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md" />
-                </AdvancedMarker>
-              )}
+            {userCoords && (
+              <AdvancedMarker position={userCoords} title="موقعك الحالي">
+                <div className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md" />
+              </AdvancedMarker>
+            )}
 
-              {sortedPlaces.map((place) => {
-                const isSelected = place.id === selectedId;
-                return (
-                  <AdvancedMarker
-                    key={place.id}
-                    position={place.coords}
-                    title={place.name}
-                    onClick={() => {
-                      setSelectedId(place.id);
-                      setCenter(place.coords);
-                      setZoom(14);
-                    }}
-                  >
-                    <Pin
-                      background={isSelected ? '#C49A3F' : pinPrimaryBg}
-                      borderColor={pinBorder}
-                      glyphColor={isSelected ? '#2A1A14' : '#FFFDF9'}
-                      scale={isSelected ? 1.25 : 1}
-                    />
-                  </AdvancedMarker>
-                );
-              })}
-
-              {activePlace && (
-                <InfoWindow
-                  position={activePlace.coords}
-                  onCloseClick={() => setSelectedId(null)}
-                  maxWidth={270}
+            {sortedPlaces.map((place) => {
+              const isSelected = place.id === selectedId;
+              return (
+                <AdvancedMarker
+                  key={place.id}
+                  position={place.coords}
+                  title={place.name}
+                  onClick={() => {
+                    setSelectedId(place.id);
+                    setCenter(place.coords);
+                    setZoom(14);
+                  }}
                 >
-                  <div dir={lang === 'en' ? 'ltr' : 'rtl'} className="p-1 text-start space-y-1.5 font-sans">
-                    <div className="font-bold text-sm text-[#2A1A14]">{activePlace.name}</div>
-                    <div className="text-xs text-[#7A675C] leading-snug">{activePlace.subtitle}</div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      {typeof activePlace.rating === 'number' && activePlace.rating > 0 && (
-                        <span className="font-semibold text-[#8E1B1B] inline-flex items-center gap-1 tabular-nums">
-                          <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
-                          {activePlace.rating.toFixed(1)}
-                        </span>
-                      )}
-                      {activePlace.badgeText && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] font-semibold inline-flex items-center gap-1">
-                          <Sparkles className="w-3 h-3" />
-                          {activePlace.badgeText}
-                        </span>
-                      )}
-                    </div>
-                    {activePlace.secondaryMeta && (
-                      <div className="text-[11px] text-[#7A675C]">{activePlace.secondaryMeta}</div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {onOpenPlace && !focusedPlaceId && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenPlace(activePlace.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#efe1cc]"
-                        >
-                          {t.map.openPage}
-                        </button>
-                      )}
-                      <a
-                        href={buildGoogleDirectionsUrl(activePlace.coords, activePlace.name)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414]"
-                      >
-                        <Navigation className="w-3.5 h-3.5" />
-                        <span>{t.map.directionsShort}</span>
-                      </a>
-                    </div>
-                  </div>
-                </InfoWindow>
-              )}
-            </GoogleMap>
-          </APIProvider>
+                  <Pin
+                    background={isSelected ? '#C49A3F' : pinPrimaryBg}
+                    borderColor={pinBorder}
+                    glyphColor={isSelected ? '#2A1A14' : '#FFFDF9'}
+                    scale={isSelected ? 1.25 : 1}
+                  />
+                </AdvancedMarker>
+              );
+            })}
 
-          {/* Registered Count Badge */}
-          <div className="absolute bottom-3 start-3 px-2.5 py-1 rounded-xl bg-[#FFFDF9]/95 border border-[#E6D8C6] text-[11px] font-bold text-[#2A1A14] shadow-xs pointer-events-none tabular-nums">
-            {entityType === 'cafe'
-              ? `${sortedPlaces.length} ${t.map.registeredCafesCount}`
-              : `${sortedPlaces.length} ${t.map.registeredSuppliersCount}`}
-          </div>
+            {activePlace && (
+              <InfoWindow
+                position={activePlace.coords}
+                onCloseClick={() => setSelectedId(null)}
+                maxWidth={270}
+              >
+                <div dir={lang === 'en' ? 'ltr' : 'rtl'} className="p-1 text-start space-y-1.5 font-sans">
+                  <div className="font-bold text-sm text-[#2A1A14]">{activePlace.name}</div>
+                  <div className="text-xs text-[#7A675C] leading-snug">{activePlace.subtitle}</div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {typeof activePlace.rating === 'number' && activePlace.rating > 0 && (
+                      <span className="font-semibold text-[#8E1B1B] inline-flex items-center gap-1 tabular-nums">
+                        <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
+                        {activePlace.rating.toFixed(1)}
+                      </span>
+                    )}
+                    {activePlace.badgeText && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] font-semibold inline-flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" />
+                        {activePlace.badgeText}
+                      </span>
+                    )}
+                  </div>
+                  {activePlace.secondaryMeta && (
+                    <div className="text-[11px] text-[#7A675C]">{activePlace.secondaryMeta}</div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {onOpenPlace && !focusedPlaceId && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPlace(activePlace.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#efe1cc]"
+                      >
+                        {t.map.openPage}
+                      </button>
+                    )}
+                    <a
+                      href={buildGoogleDirectionsUrl(activePlace.coords, activePlace.name)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414]"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>{t.map.directionsShort}</span>
+                    </a>
+                  </div>
+                </div>
+              </InfoWindow>
+            )}
+          </GoogleMap>
+        </APIProvider>
+
+        {/* Registered Count Badge */}
+        <div className="absolute bottom-3 start-3 px-2.5 py-1 rounded-xl bg-[#FFFDF9]/95 border border-[#E6D8C6] text-[11px] font-bold text-[#2A1A14] shadow-xs pointer-events-none tabular-nums">
+          {entityType === 'cafe'
+            ? `${sortedPlaces.length} ${t.map.registeredCafesCount}`
+            : `${sortedPlaces.length} ${t.map.registeredSuppliersCount}`}
         </div>
-      ) : (
-        <div className="p-4 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6] text-xs text-[#7A675C]">
-          {t.map.missingKey}
-        </div>
-      )}
+      </div>
 
       {geoError && (
         <p className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 p-2.5 rounded-xl" role="alert">
@@ -432,8 +432,13 @@ export const MapLocationPicker: React.FC<MapLocationPickerProps> = ({
 }) => {
   const { lang, t } = useApp();
   const mapsLang = lang === 'en' ? 'en' : 'ar';
-  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
+  const rawApiKey = ((import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '').trim();
+  const apiKey = rawApiKey && rawApiKey !== 'MY_GOOGLE_MAPS_API_KEY' ? rawApiKey : '';
   const [locating, setLocating] = useState(false);
+
+  if (!apiKey) {
+    return null;
+  }
 
   const handleUseMyLocation = () => {
     if (!navigator.geolocation) return;

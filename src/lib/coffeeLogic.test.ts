@@ -1,32 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALL_ADMIN_PERMISSIONS,
   buildBrewPourStages,
   calculateBrewRatio,
   calculateCupCost,
   calculateSupplierTrialEndDate,
+  canAccessAdminPanel,
   canViewMemberPhone,
   computeCafeTriedMembersCount,
   computeCafeWeightedScore,
   diagnoseEspresso,
+  EMPTY_ADMIN_PROFILE,
   filterVisibleMarketListings,
   formatIQD,
   formatIraqiPhoneE164,
   formatMemberNumber,
   generateMembersCsv,
   generateMembersExcelTsv,
+  getAllowedAdminTabs,
   getBeanRecipes,
   getBrewCategory,
   getLevelFromPoints,
   getSupplierSubscriptionInfo,
   getUpcomingEvents,
+  hasAdminPermission,
   haversineDistanceKm,
   isContestClosed,
   isEventExpired,
   runGlobalSearch,
   validateIraqiPhone,
 } from './coffeeLogic';
-import { Cafe, CafeRating, Member, PassportStamp, PersonalBean, Supplier, TastingJournalEntry, UsedListing } from '../types';
+import {
+  AdminAccessProfile,
+  Cafe,
+  CafeRating,
+  Member,
+  PassportStamp,
+  PersonalBean,
+  Supplier,
+  TastingJournalEntry,
+  UsedListing,
+} from '../types';
 
 test('validateIraqiPhone accepts valid 07XXXXXXXXX numbers including Arabic digits', () => {
   const ok1 = validateIraqiPhone('07701234567');
@@ -326,6 +341,48 @@ test('isContestClosed automatically closes contests after deadline or when inact
   assert.equal(isContestClosed({ active: true, deadline: '2026-06-01' }, '2026-05-02'), false);
   assert.equal(isContestClosed({ active: false, deadline: '2026-06-01' }, '2026-05-02'), true);
 });
+
+test('granular admin RBAC enforces super-admin bypass, scoped moderators, and zero-permission denial', () => {
+  const superAdmin: AdminAccessProfile = {
+    isSuperAdmin: true,
+    isAdmin: true,
+    role: 'super_admin',
+    permissions: ALL_ADMIN_PERMISSIONS,
+  };
+  assert.equal(canAccessAdminPanel(superAdmin), true);
+  for (const perm of ALL_ADMIN_PERMISSIONS) {
+    assert.equal(hasAdminPermission(superAdmin, perm), true);
+  }
+  assert.deepEqual(getAllowedAdminTabs(superAdmin), ['requests', 'manage', 'members', 'tonbon', 'staff']);
+
+  const marketCafeMod: AdminAccessProfile = {
+    isSuperAdmin: false,
+    isAdmin: true,
+    role: 'moderator',
+    permissions: ['manage_market', 'manage_cafes'],
+  };
+  assert.equal(canAccessAdminPanel(marketCafeMod), true);
+  assert.equal(hasAdminPermission(marketCafeMod, 'manage_market'), true);
+  assert.equal(hasAdminPermission(marketCafeMod, 'manage_cafes'), true);
+  assert.equal(hasAdminPermission(marketCafeMod, 'manage_members'), false);
+  assert.equal(hasAdminPermission(marketCafeMod, 'manage_suppliers'), false);
+  assert.equal(hasAdminPermission(marketCafeMod, 'manage_content'), false);
+  assert.deepEqual(getAllowedAdminTabs(marketCafeMod), ['requests', 'manage']);
+
+  const emptyMod: AdminAccessProfile = {
+    isSuperAdmin: false,
+    isAdmin: false,
+    role: 'moderator',
+    permissions: [],
+  };
+  assert.equal(canAccessAdminPanel(emptyMod), false);
+  assert.deepEqual(getAllowedAdminTabs(emptyMod), []);
+
+  assert.equal(canAccessAdminPanel(EMPTY_ADMIN_PROFILE), false);
+  assert.equal(hasAdminPermission(EMPTY_ADMIN_PROFILE, 'manage_cafes'), false);
+  assert.deepEqual(getAllowedAdminTabs(null), []);
+});
+
 
 
 

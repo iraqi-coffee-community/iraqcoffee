@@ -668,7 +668,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
           />
           <button type="submit" className="min-h-[48px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold">
-            إرسال التقييم (+10 نقاط)
+            إرسال التقييم
           </button>
         </form>
 

@@ -600,7 +600,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                 type="submit"
                 className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414]"
               >
-                {editingRecipe ? 'حفظ تعديلات الوصفة' : 'نشر الوصفة (+25 نقطة)'}
+                {editingRecipe ? 'حفظ تعديلات الوصفة' : 'نشر الوصفة'}
               </button>
             </form>
           ) : (

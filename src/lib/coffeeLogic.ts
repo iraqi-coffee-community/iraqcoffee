@@ -1,4 +1,7 @@
 import {
+  AdminAccessProfile,
+  AdminPanelTab,
+  AdminPermission,
   BrewMethod,
   Cafe,
   CafeRating,
@@ -636,6 +639,121 @@ export function isContestClosed(
   }
   return false;
 }
+
+/**
+ * Exhaustive list of granular delegated moderator permissions.
+ */
+export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
+  'manage_cafes',
+  'manage_market',
+  'manage_suppliers',
+  'manage_roasteries',
+  'manage_content',
+  'manage_members',
+  'manage_consultations_reports',
+];
+
+export const ADMIN_PERMISSION_META: Record<
+  AdminPermission,
+  { label: string; description: string }
+> = {
+  manage_cafes: {
+    label: 'إدارة الكافيهات',
+    description: 'قبول الكافيهات الجديدة، وتعديل وحذف الكافيهات الحالية وعروضها',
+  },
+  manage_market: {
+    label: 'إدارة سوق المستعمل',
+    description: 'قبول ورفض وتعديل وحذف إعلانات الأجهزة والمعدات المستعملة',
+  },
+  manage_suppliers: {
+    label: 'إدارة المجهّزين واشتراكاتهم',
+    description: 'قبول المجهّزين، تعديل بياناتهم، التحكم بالاشتراك، وحذفهم',
+  },
+  manage_roasteries: {
+    label: 'إدارة المحامص والمحاصيل',
+    description: 'قبول المحامص، تعديل وحذف المحامص والمحاصيل وتحديث توفرها',
+  },
+  manage_content: {
+    label: 'إدارة المحتوى والفعاليات',
+    description: 'إنشاء وتعديل وحذف الفعاليات، المسابقات، الدروس، المنشورات، الوصفات، والوظائف',
+  },
+  manage_members: {
+    label: 'إدارة الأعضاء والتوثيق',
+    description: 'توثيق الأعضاء، تعديل النقاط، العضوية المميزة، وتصدير جدول الأعضاء',
+  },
+  manage_consultations_reports: {
+    label: 'الاستشارات والبلاغات والعضوية المميزة',
+    description: 'مراجعة طلبات استشارات الكافيهات، معالجة البلاغات، وقبول طلبات الدفع',
+  },
+};
+
+export const EMPTY_ADMIN_PROFILE: AdminAccessProfile = {
+  isSuperAdmin: false,
+  isAdmin: false,
+  role: 'none',
+  permissions: [],
+};
+
+/**
+ * Checks whether an admin/moderator profile grants a specific permission.
+ * Super admins implicitly hold all permissions.
+ */
+export function hasAdminPermission(
+  profile: AdminAccessProfile | null | undefined,
+  permission: AdminPermission
+): boolean {
+  if (!profile || !profile.isAdmin) return false;
+  if (profile.isSuperAdmin) return true;
+  return profile.permissions.includes(permission);
+}
+
+/**
+ * Returns true if the user can enter the Admin Panel (Super Admin or Moderator with >= 1 permission).
+ */
+export function canAccessAdminPanel(profile: AdminAccessProfile | null | undefined): boolean {
+  if (!profile) return false;
+  if (profile.isSuperAdmin) return true;
+  return profile.role === 'moderator' && profile.permissions.length > 0;
+}
+
+/**
+ * Computes which Admin Panel tabs are visible to the given admin/moderator profile.
+ */
+export function getAllowedAdminTabs(profile: AdminAccessProfile | null | undefined): AdminPanelTab[] {
+  if (!canAccessAdminPanel(profile) || !profile) return [];
+  const tabs: AdminPanelTab[] = [];
+
+  const hasRequestsPerm =
+    profile.isSuperAdmin ||
+    hasAdminPermission(profile, 'manage_cafes') ||
+    hasAdminPermission(profile, 'manage_market') ||
+    hasAdminPermission(profile, 'manage_suppliers') ||
+    hasAdminPermission(profile, 'manage_roasteries') ||
+    hasAdminPermission(profile, 'manage_consultations_reports');
+
+  const hasManagePerm =
+    profile.isSuperAdmin ||
+    hasAdminPermission(profile, 'manage_cafes') ||
+    hasAdminPermission(profile, 'manage_market') ||
+    hasAdminPermission(profile, 'manage_suppliers') ||
+    hasAdminPermission(profile, 'manage_roasteries') ||
+    hasAdminPermission(profile, 'manage_content');
+
+  if (hasRequestsPerm) tabs.push('requests');
+  if (hasManagePerm) tabs.push('manage');
+  if (hasAdminPermission(profile, 'manage_members')) tabs.push('members');
+  if (
+    profile.isSuperAdmin ||
+    hasAdminPermission(profile, 'manage_roasteries') ||
+    hasAdminPermission(profile, 'manage_content')
+  ) {
+    tabs.push('tonbon');
+  }
+  if (profile.isSuperAdmin) tabs.push('staff');
+
+  return tabs;
+}
+
 
 
 

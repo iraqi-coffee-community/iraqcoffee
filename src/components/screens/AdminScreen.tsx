@@ -1,28 +1,41 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Check,
   Coffee,
   Copy,
+  Crown,
   Download,
   MapPin,
   Phone,
   Plus,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ASSETS, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
 import {
+  ADMIN_PERMISSION_META,
   formatIQD,
   generateMembersCsv,
   generateMembersExcelTsv,
+  getAllowedAdminTabs,
   getSupplierSubscriptionInfo,
 } from '../../lib/coffeeLogic';
-import { Crop, IraqiGovernorate, MemberLevel, Supplier, SupplierSubscriptionStatus } from '../../types';
+import {
+  AdminPanelTab,
+  Crop,
+  IraqiGovernorate,
+  MemberLevel,
+  Supplier,
+  SupplierSubscriptionStatus,
+} from '../../types';
 import { EmptyState } from '../ui/StateViews';
+import { AdminContentManager } from '../admin/AdminContentManager';
+import { AdminStaffManager } from '../admin/AdminStaffManager';
 
 const SupplierSubscriptionRow: React.FC<{
   supplier: Supplier;
@@ -156,6 +169,9 @@ export const AdminScreen: React.FC = () => {
   const {
     roleMode,
     isAdminUser,
+    adminProfile,
+    adminStaff,
+    hasAdminPerm,
     firebaseUser,
     signInWithGoogle,
     members,
@@ -178,6 +194,8 @@ export const AdminScreen: React.FC = () => {
     adminResolveReport,
     adminToggleVerified,
     adminSetPremiumExpiry,
+    adminUpdateMemberPoints,
+    adminDeleteMember,
     adminSetBaristaOfTheWeek,
     adminUpdatePaymentConfig,
     updateRoastery,
@@ -189,13 +207,22 @@ export const AdminScreen: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [tab, setTab] = useState<'members' | 'requests' | 'tonbon'>('members');
+  const allowedTabs = useMemo(() => getAllowedAdminTabs(adminProfile), [adminProfile]);
+  const [tab, setTab] = useState<AdminPanelTab>(() => allowedTabs[0] || 'requests');
   const [signingIn, setSigningIn] = useState(false);
 
-  // Members filters
+  useEffect(() => {
+    if (allowedTabs.length > 0 && !allowedTabs.includes(tab)) {
+      setTab(allowedTabs[0]);
+    }
+  }, [allowedTabs, tab]);
+
+  // Members filters & inline points/delete state
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('الكل');
   const [govFilter, setGovFilter] = useState('الكل');
+  const [pointsDraft, setPointsDraft] = useState<Record<string, string>>({});
+  const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
 
   // TonBon & Content state
   const tonbon = roasteries.find((r) => r.id === 'r-tonbon') || roasteries[0];
@@ -243,6 +270,14 @@ export const AdminScreen: React.FC = () => {
     [members, catFilter, govFilter, search]
   );
 
+  const canCafes = hasAdminPerm('manage_cafes');
+  const canMarket = hasAdminPerm('manage_market');
+  const canSuppliers = hasAdminPerm('manage_suppliers');
+  const canRoasteries = hasAdminPerm('manage_roasteries');
+  const canContent = hasAdminPerm('manage_content');
+  const canMembers = hasAdminPerm('manage_members');
+  const canConsultReports = hasAdminPerm('manage_consultations_reports');
+
   const pendingMarket = marketListings.filter((u) => u.status === 'pending');
   const pendingCafes = cafes.filter((c) => c.status === 'pending');
   const pendingRoasteries = roasteries.filter((r) => r.status === 'pending');
@@ -253,13 +288,11 @@ export const AdminScreen: React.FC = () => {
   const pendingReports = reports.filter((r) => r.status === 'pending');
 
   const totalPending =
-    pendingCafes.length +
-    pendingSuppliers.length +
-    pendingMarket.length +
-    pendingRoasteries.length +
-    pendingPremium.length +
-    pendingConsults.length +
-    pendingReports.length;
+    (canCafes ? pendingCafes.length : 0) +
+    (canSuppliers ? pendingSuppliers.length : 0) +
+    (canMarket ? pendingMarket.length : 0) +
+    (canRoasteries ? pendingRoasteries.length : 0) +
+    (canConsultReports ? pendingPremium.length + pendingConsults.length + pendingReports.length : 0);
 
   if (roleMode !== 'admin' || !isAdminUser) {
     return (
@@ -321,41 +354,73 @@ export const AdminScreen: React.FC = () => {
     showToast(`تم تصدير ملف CSV لـ ${filteredMembers.length} عضواً`);
   };
 
+  const tabLabels: Record<AdminPanelTab, string> = {
+    requests: `الطلبات (${totalPending})`,
+    manage: 'تعديل وحذف المحتوى',
+    members: `الأعضاء (${members.length})`,
+    tonbon: 'طن بن والمحتوى',
+    staff: `المشرفون (${adminStaff.length})`,
+  };
+
   return (
     <div className="space-y-4">
-      {/* Admin Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#E6D8C6]/60 rounded-2xl">
-        <button
-          type="button"
-          onClick={() => setTab('members')}
-          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold ${
-            tab === 'members' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
-          }`}
-        >
-          الأعضاء ({members.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('requests')}
-          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold ${
-            tab === 'requests' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
-          }`}
-        >
-          الطلبات ({totalPending})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('tonbon')}
-          className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold ${
-            tab === 'tonbon' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
-          }`}
-        >
-          طن بن والمحتوى
-        </button>
+      {/* Role & Permissions Strip */}
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          {adminProfile.isSuperAdmin ? (
+            <Crown className="w-4 h-4 text-[#C49A3F] shrink-0" />
+          ) : (
+            <ShieldCheck className="w-4 h-4 text-[#8E1B1B] shrink-0" />
+          )}
+          <div>
+            <div className="text-xs font-bold text-[#2A1A14]">
+              {adminProfile.isSuperAdmin ? 'الإدارة العليا — صلاحيات كاملة' : 'مشرف بصلاحيات محددة'}
+            </div>
+            {!adminProfile.isSuperAdmin && (
+              <div className="flex flex-wrap gap-1 mt-1">
+                {adminProfile.permissions.map((perm) => (
+                  <span
+                    key={perm}
+                    className="px-2 py-0.5 rounded-md bg-[#F6EDE0] border border-[#E6D8C6] text-[10px] font-semibold text-[#2A1A14]"
+                  >
+                    {ADMIN_PERMISSION_META[perm]?.label || perm}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        {firebaseUser?.email && (
+          <span className="text-[11px] font-mono text-[#7A675C]" dir="ltr">
+            {firebaseUser.email}
+          </span>
+        )}
       </div>
 
+      {/* Dynamic Permission-Scoped Admin Tabs */}
+      <div className="flex flex-wrap gap-1.5 p-1.5 bg-[#E6D8C6]/60 rounded-2xl">
+        {allowedTabs.map((tKey) => (
+          <button
+            key={tKey}
+            type="button"
+            onClick={() => setTab(tKey)}
+            className={`flex-1 min-w-[110px] min-h-[42px] px-3 rounded-xl text-xs font-bold transition-colors ${
+              tab === tKey ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C] hover:text-[#2A1A14]'
+            }`}
+          >
+            {tabLabels[tKey]}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB: MANAGE & EDIT/DELETE EXISTING CONTENT */}
+      {tab === 'manage' && <AdminContentManager />}
+
+      {/* TAB: STAFF & PERMISSIONS (SUPER ADMIN ONLY) */}
+      {tab === 'staff' && adminProfile.isSuperAdmin && <AdminStaffManager />}
+
       {/* TAB 1: MEMBERS TABLE + EXCEL COPY & CSV EXPORT */}
-      {tab === 'members' && (
+      {tab === 'members' && canMembers && (
         <section className="space-y-3">
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
             <input
@@ -463,6 +528,23 @@ export const AdminScreen: React.FC = () => {
                             <BadgeCheck className="w-3.5 h-3.5" />
                             <span>{m.verified ? 'موثّق' : 'توثيق'}</span>
                           </button>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              aria-label={`نقاط ${m.fullName}`}
+                              value={pointsDraft[m.id] ?? String(m.points)}
+                              onChange={(e) => setPointsDraft((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                              className="w-full border border-[#E6D8C6] rounded-lg px-2 py-1 text-[11px] bg-white tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => adminUpdateMemberPoints(m.id, Number(pointsDraft[m.id] ?? m.points) || 0)}
+                              className="px-2 py-1 rounded-lg bg-[#2A1A14] text-white text-[10px] font-bold shrink-0"
+                            >
+                              حفظ النقاط
+                            </button>
+                          </div>
                           <input
                             type="date"
                             aria-label={`تاريخ انتهاء عضوية ${m.fullName} المميزة`}
@@ -470,6 +552,39 @@ export const AdminScreen: React.FC = () => {
                             onChange={(e) => adminSetPremiumExpiry(m.id, e.target.value)}
                             className="w-full border border-[#E6D8C6] rounded-lg px-2 py-1 text-[11px] bg-white tabular-nums"
                           />
+                          {adminProfile.isSuperAdmin && firebaseUser?.uid !== m.id && (
+                            confirmDeleteMemberId === m.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await adminDeleteMember(m.id);
+                                    setConfirmDeleteMemberId(null);
+                                  }}
+                                  className="flex-1 py-1 rounded-lg bg-[#8E1B1B] text-white text-[10px] font-bold"
+                                >
+                                  تأكيد الحذف
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteMemberId(null)}
+                                  className="px-2 py-1 rounded-lg border border-[#E6D8C6] bg-white text-[10px] text-[#7A675C]"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`حذف العضو ${m.fullName}`}
+                                onClick={() => setConfirmDeleteMemberId(m.id)}
+                                className="w-full py-1 rounded-lg border border-[#E6D8C6] bg-white text-[#8E1B1B] hover:bg-[#FBEAEA] text-[10px] font-semibold inline-flex items-center justify-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>حذف العضو</span>
+                              </button>
+                            )
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -508,6 +623,26 @@ export const AdminScreen: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#7A675C]">النقاط:</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        aria-label={`نقاط ${m.fullName} للجوال`}
+                        value={pointsDraft[m.id] ?? String(m.points)}
+                        onChange={(e) => setPointsDraft((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                        className="w-24 border border-[#E6D8C6] rounded-lg px-2 py-1.5 text-xs bg-white tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => adminUpdateMemberPoints(m.id, Number(pointsDraft[m.id] ?? m.points) || 0)}
+                        className="min-h-[34px] px-3 rounded-lg bg-[#2A1A14] text-white text-xs font-semibold"
+                      >
+                        حفظ
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-[#7A675C]">انتهاء المميزة:</span>
                     <input
                       type="date"
@@ -517,6 +652,40 @@ export const AdminScreen: React.FC = () => {
                       className="border border-[#E6D8C6] rounded-lg px-2 py-1.5 text-xs bg-white tabular-nums"
                     />
                   </div>
+                  {adminProfile.isSuperAdmin && firebaseUser?.uid !== m.id && (
+                    <div className="pt-1">
+                      {confirmDeleteMemberId === m.id ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await adminDeleteMember(m.id);
+                              setConfirmDeleteMemberId(null);
+                            }}
+                            className="flex-1 min-h-[38px] rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
+                          >
+                            تأكيد حذف العضو
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMemberId(null)}
+                            className="min-h-[38px] px-3 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteMemberId(m.id)}
+                          className="w-full min-h-[38px] rounded-xl border border-[#E6D8C6] bg-white text-[#8E1B1B] text-xs font-semibold inline-flex items-center justify-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف العضو</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -529,6 +698,7 @@ export const AdminScreen: React.FC = () => {
       {tab === 'requests' && (
         <section className="space-y-4">
           {/* Cafe Owner Verification Requests */}
+          {canCafes && (
           <div
             data-testid="admin-pending-cafes"
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
@@ -603,8 +773,10 @@ export const AdminScreen: React.FC = () => {
               })
             )}
           </div>
+          )}
 
           {/* Pending Supplier Applications (3-Month Free Trial) */}
+          {canSuppliers && (
           <div
             data-testid="admin-pending-suppliers"
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
@@ -662,8 +834,10 @@ export const AdminScreen: React.FC = () => {
               ))
             )}
           </div>
+          )}
 
           {/* Manage Approved Suppliers Subscriptions */}
+          {canSuppliers && (
           <div
             data-testid="admin-supplier-subscriptions"
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
@@ -689,8 +863,10 @@ export const AdminScreen: React.FC = () => {
               </div>
             )}
           </div>
+          )}
 
           {/* Used Market Pending */}
+          {canMarket && (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
               إعلانات المستعمل بانتظار الموافقة ({pendingMarket.length})
@@ -727,8 +903,10 @@ export const AdminScreen: React.FC = () => {
               ))
             )}
           </div>
+          )}
 
           {/* Premium Payment Requests */}
+          {canConsultReports && (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
               طلبات دفع العضوية المميزة ({pendingPremium.length})
@@ -768,8 +946,10 @@ export const AdminScreen: React.FC = () => {
               })
             )}
           </div>
+          )}
 
           {/* Roastery Applications */}
+          {canRoasteries && (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
               طلبات المحامص الجديدة ({pendingRoasteries.length})
@@ -801,8 +981,10 @@ export const AdminScreen: React.FC = () => {
               ))
             )}
           </div>
+          )}
 
           {/* Consultations */}
+          {canConsultReports && (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
               طلبات استشارات فتح كافيه ({pendingConsults.length})
@@ -834,8 +1016,10 @@ export const AdminScreen: React.FC = () => {
               ))
             )}
           </div>
+          )}
 
           {/* Reports */}
+          {canConsultReports && (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
               البلاغات ({pendingReports.length})
@@ -867,13 +1051,15 @@ export const AdminScreen: React.FC = () => {
               ))
             )}
           </div>
+          )}
         </section>
       )}
 
       {/* TAB 3: TONBON MANAGEMENT, PAYMENT SETTINGS, BARISTA OF WEEK, CREATE CONTESTS/EVENTS/LESSONS */}
       {tab === 'tonbon' && (
         <section className="space-y-4">
-          {/* Payment Account Settings for Premium Page */}
+          {/* Payment Account Settings for Premium Page (Super Admin only) */}
+          {adminProfile.isSuperAdmin && (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -908,8 +1094,10 @@ export const AdminScreen: React.FC = () => {
               حفظ إعدادات الدفع
             </button>
           </form>
+          )}
 
           {/* Barista of the Week Picker */}
+          {canContent && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -950,9 +1138,10 @@ export const AdminScreen: React.FC = () => {
               حفظ باريستا الأسبوع
             </button>
           </form>
+          )}
 
           {/* Manage TonBon Info & Crops */}
-          {tonbon && (
+          {canRoasteries && tonbon && (
             <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
               <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">إدارة محمصة طن بن ومحاصيلها</h3>
               <form
@@ -1077,6 +1266,7 @@ export const AdminScreen: React.FC = () => {
           )}
 
           {/* Create Event / Contest / Lesson */}
+          {canContent && (
           <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">إنشاء فعالية / مسابقة / درس جديد</h3>
 
@@ -1199,6 +1389,7 @@ export const AdminScreen: React.FC = () => {
               </button>
             </form>
           </div>
+          )}
         </section>
       )}
     </div>

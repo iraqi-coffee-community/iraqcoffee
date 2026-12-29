@@ -14,6 +14,7 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -23,6 +24,17 @@ import {
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import {
+  ALL_ADMIN_PERMISSIONS,
+  canAccessAdminPanel,
+  EMPTY_ADMIN_PROFILE,
+  formatMemberNumber,
+  hasAdminPermission,
+} from '../lib/coffeeLogic';
+import {
+  AdminAccessProfile,
+  AdminPermission,
+  AdminRole,
+  AdminStaffRecord,
   AppConfig,
   BrewMethod,
   Cafe,
@@ -152,26 +164,64 @@ export async function signOutFirebase(): Promise<void> {
 }
 
 /**
- * Resolves admin status primarily from Firebase Custom Claims (`admin: true`),
- * backed by `admins/{uid}` allowlist and verified owner email matching firestore.rules.
+ * Resolves granular admin/moderator profile from Firebase Custom Claims (`admin: true`),
+ * verified owner email, and `admins/{uid}` document matching firestore.rules.
  */
-export async function resolveIsAdmin(user: User): Promise<boolean> {
+export async function resolveAdminProfile(user: User): Promise<AdminAccessProfile> {
   try {
     const tokenResult = await user.getIdTokenResult();
-    if (tokenResult.claims?.admin === true) return true;
+    if (tokenResult.claims?.admin === true) {
+      return {
+        isSuperAdmin: true,
+        isAdmin: true,
+        role: 'super_admin',
+        permissions: [...ALL_ADMIN_PERMISSIONS],
+      };
+    }
   } catch {
     // continue to fallback checks
   }
   if (user.emailVerified && user.email?.toLowerCase() === OWNER_ADMIN_EMAIL) {
-    return true;
+    return {
+      isSuperAdmin: true,
+      isAdmin: true,
+      role: 'super_admin',
+      permissions: [...ALL_ADMIN_PERMISSIONS],
+    };
   }
   try {
     const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) return true;
+    if (adminSnap.exists()) {
+      const d = adminSnap.data();
+      const role = d.role as AdminRole | undefined;
+      if (!role || role === 'super_admin') {
+        if (user.emailVerified) {
+          return {
+            isSuperAdmin: true,
+            isAdmin: true,
+            role: 'super_admin',
+            permissions: [...ALL_ADMIN_PERMISSIONS],
+          };
+        }
+      }
+      if (role === 'moderator' && Array.isArray(d.permissions)) {
+        const validPerms = d.permissions.filter((p): p is AdminPermission =>
+          ALL_ADMIN_PERMISSIONS.includes(p as AdminPermission)
+        );
+        if (validPerms.length > 0) {
+          return {
+            isSuperAdmin: false,
+            isAdmin: true,
+            role: 'moderator',
+            permissions: validPerms,
+          };
+        }
+      }
+    }
   } catch {
     // non-admin or offline
   }
-  return false;
+  return EMPTY_ADMIN_PROFILE;
 }
 
 // ============================================================================
@@ -214,6 +264,7 @@ export interface AuthenticatedPayload {
   extraSuppliers: Supplier[];
   cafePrivatePhones: Record<string, string>;
   supplierPrivatePhones: Record<string, string>;
+  adminStaff: AdminStaffRecord[];
 }
 
 const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => ({
@@ -546,7 +597,18 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
   };
 }
 
-export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Promise<AuthenticatedPayload> {
+export async function fetchAuthenticatedData(
+  uid: string,
+  adminProfile: AdminAccessProfile
+): Promise<AuthenticatedPayload> {
+  const canMembers = hasAdminPermission(adminProfile, 'manage_members');
+  const canCafes = hasAdminPermission(adminProfile, 'manage_cafes');
+  const canSuppliers = hasAdminPermission(adminProfile, 'manage_suppliers');
+  const canMarket = hasAdminPermission(adminProfile, 'manage_market');
+  const canRoasteries = hasAdminPermission(adminProfile, 'manage_roasteries');
+  const canConsultReports = hasAdminPermission(adminProfile, 'manage_consultations_reports');
+  const canAnyAdmin = canAccessAdminPanel(adminProfile);
+
   const [
     membersPubSnap,
     ownPrivSnap,
@@ -571,14 +633,15 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
     extraSuppliersSnap,
     cafesPrivSnap,
     suppliersPrivSnap,
+    adminsSnap,
   ] = await Promise.all([
     getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
-    isAdmin ? getDocs(query(collection(db, 'members_private'), limit(250))) : Promise.resolve(null),
+    canMembers ? getDocs(query(collection(db, 'members_private'), limit(250))) : Promise.resolve(null),
     getDocs(query(collection(db, 'members_private', uid, 'personal_beans'), where('ownerUid', '==', uid), limit(100))).catch(() => null),
     getDocs(query(collection(db, 'members_private', uid, 'passport_stamps'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
     getDocs(query(collection(db, 'members_private', uid, 'tasting_journals'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
-    isAdmin
+    canAnyAdmin
       ? getDocs(query(collection(db, 'notifications'), limit(150)))
       : getDocs(query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(100))),
     getDocs(query(collection(db, 'posts'), where('content', '>', ''), limit(150))),
@@ -588,29 +651,32 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
     getDocs(query(collection(db, 'question_answers'), where('content', '>', ''), limit(300))),
     getDocs(query(collection(db, 'jobs'), where('type', 'in', ['opening', 'shift']), limit(150))),
     getDocs(query(collection(db, 'salaries'), where('monthlyIQD', '>=', 50000), limit(200))),
-    isAdmin
+    canConsultReports
       ? getDocs(query(collection(db, 'consultations'), limit(150)))
       : getDocs(query(collection(db, 'consultations'), where('memberUid', '==', uid), limit(50))),
-    isAdmin
+    canConsultReports
       ? getDocs(query(collection(db, 'premium_requests'), limit(150)))
       : getDocs(query(collection(db, 'premium_requests'), where('memberUid', '==', uid), limit(50))),
-    isAdmin
+    canConsultReports
       ? getDocs(query(collection(db, 'reports'), limit(150)))
       : getDocs(query(collection(db, 'reports'), where('reporterUid', '==', uid), limit(50))),
-    isAdmin
+    canRoasteries
       ? getDocs(query(collection(db, 'roasteries'), limit(150)))
       : getDocs(query(collection(db, 'roasteries'), where('ownerUid', '==', uid), limit(50))),
-    isAdmin
+    canMarket
       ? getDocs(query(collection(db, 'market_listings'), limit(200)))
       : getDocs(query(collection(db, 'market_listings'), where('sellerUid', '==', uid), limit(50))),
-    isAdmin
+    canCafes
       ? getDocs(query(collection(db, 'cafes'), limit(200)))
       : getDocs(query(collection(db, 'cafes'), where('ownerUid', '==', uid), limit(50))),
-    isAdmin
+    canSuppliers
       ? getDocs(query(collection(db, 'suppliers'), limit(200)))
       : getDocs(query(collection(db, 'suppliers'), where('ownerUid', '==', uid), limit(50))),
-    isAdmin ? getDocs(query(collection(db, 'cafes_private'), limit(200))) : Promise.resolve(null),
-    isAdmin ? getDocs(query(collection(db, 'suppliers_private'), limit(200))) : Promise.resolve(null),
+    canCafes ? getDocs(query(collection(db, 'cafes_private'), limit(200))) : Promise.resolve(null),
+    canSuppliers ? getDocs(query(collection(db, 'suppliers_private'), limit(200))) : Promise.resolve(null),
+    adminProfile.isSuperAdmin
+      ? getDocs(query(collection(db, 'admins'), limit(100))).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
@@ -635,6 +701,7 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
       workplace: String(pub.workplace || ''),
       bio: String(pub.bio || ''),
       phone: priv?.phone ? String(priv.phone) : '',
+      email: priv?.email ? String(priv.email) : undefined,
       consentTonBonContact: priv ? Boolean(priv.consentTonBonContact) : false,
       photo: pub.photo ? String(pub.photo) : undefined,
       portfolioPhotos: Array.isArray(pub.portfolioPhotos) ? pub.portfolioPhotos.map(String) : [],
@@ -643,7 +710,7 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
       points: Number(pub.points || 0),
       verified: Boolean(pub.verified),
       premiumUntil: pub.premiumUntil ? String(pub.premiumUntil) : undefined,
-      isAdmin: docSnap.id === uid ? isAdmin : undefined,
+      isAdmin: docSnap.id === uid ? canAnyAdmin : undefined,
       createdAt: toIsoDate(pub.createdAt),
     };
   });
@@ -868,6 +935,27 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
     if (phone) supplierPrivatePhones[d.id] = String(phone);
   });
 
+  const adminStaff: AdminStaffRecord[] = (adminsSnap?.docs || []).map((docSnap) => {
+    const d = docSnap.data();
+    const role: AdminRole = d.role === 'moderator' ? 'moderator' : 'super_admin';
+    const perms = Array.isArray(d.permissions)
+      ? d.permissions.filter((p: unknown): p is AdminPermission =>
+          ALL_ADMIN_PERMISSIONS.includes(p as AdminPermission)
+        )
+      : role === 'super_admin'
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : [];
+    return {
+      uid: docSnap.id,
+      email: String(d.email || ''),
+      displayName: String(d.displayName || d.email || docSnap.id),
+      role,
+      permissions: perms,
+      grantedAt: toIsoDate(d.grantedAt),
+      grantedByUid: d.grantedByUid ? String(d.grantedByUid) : undefined,
+    };
+  });
+
   return {
     members,
     ownMemberExists,
@@ -889,6 +977,7 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
     extraSuppliers: extraSuppliersSnap.docs.map((d) => mapSupplierBase(d.id, d.data())),
     cafePrivatePhones,
     supplierPrivatePhones,
+    adminStaff,
   };
 }
 
@@ -896,46 +985,77 @@ export async function fetchAuthenticatedData(uid: string, isAdmin: boolean): Pro
 // Firestore Write Operations (Strict Schema + Server Timestamps + Error Propagation)
 // ============================================================================
 
-export async function createMemberInCloud(uid: string, member: Member, email?: string): Promise<void> {
+export async function createMemberInCloud(
+  uid: string,
+  member: Omit<Member, 'memberNumber'> & { memberNumber?: string },
+  email?: string
+): Promise<string> {
+  const counterRef = doc(db, 'counters', 'members');
   const pubRef = doc(db, 'members_public', uid);
   const privRef = doc(db, 'members_private', uid);
   try {
-    const batch = writeBatch(db);
-    batch.set(
-      pubRef,
-      stripUndefined({
-        uid,
-        memberNumber: member.memberNumber,
-        fullName: member.fullName.trim().slice(0, 100),
-        category: member.category.slice(0, 60),
-        governorate: member.governorate.slice(0, 40),
-        workplace: (member.workplace || '').trim().slice(0, 120),
-        bio: (member.bio || '').trim().slice(0, 600),
-        photo: member.photo ? member.photo.slice(0, 210000) : '',
-        portfolioPhotos: (member.portfolioPhotos || []).slice(0, 6),
-        lookingForWork: Boolean(member.lookingForWork),
-        gearList: (member.gearList || []).slice(0, 20),
-        verified: false,
-        points: 0,
-        premiumUntil: '',
-        createdAt: serverTimestamp(),
+    const assignedMemberNumber = await runTransaction(db, async (tx) => {
+      const [counterSnap, existingPubSnap] = await Promise.all([
+        tx.get(counterRef),
+        tx.get(pubRef),
+      ]);
+
+      if (existingPubSnap.exists()) {
+        const existingNum = existingPubSnap.data()?.memberNumber;
+        if (typeof existingNum === 'string' && /^IQC-[0-9]{6}$/.test(existingNum)) {
+          return existingNum;
+        }
+      }
+
+      const prevNumber = counterSnap.exists() ? Number(counterSnap.data()?.lastNumber || 0) : 0;
+      const nextNumber = Math.max(1, Math.floor(prevNumber) + 1);
+      const memberNumber = formatMemberNumber(nextNumber);
+
+      tx.set(counterRef, {
+        lastNumber: nextNumber,
         updatedAt: serverTimestamp(),
-      })
-    );
-    batch.set(
-      privRef,
-      stripUndefined({
-        uid,
-        phone: normalizePhoneForRule(member.phone),
-        email: (email || '').slice(0, 160),
-        // Respect user's exact choice (never hardcoded true!)
-        consentTonBonContact: Boolean(member.consentTonBonContact),
-        blockedUserIds: [],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-    await batch.commit();
+      });
+
+      tx.set(
+        pubRef,
+        stripUndefined({
+          uid,
+          memberNumber,
+          fullName: member.fullName.trim().slice(0, 100),
+          category: member.category.slice(0, 60),
+          governorate: member.governorate.slice(0, 40),
+          workplace: (member.workplace || '').trim().slice(0, 120),
+          bio: (member.bio || '').trim().slice(0, 600),
+          photo: member.photo ? member.photo.slice(0, 210000) : '',
+          portfolioPhotos: (member.portfolioPhotos || []).slice(0, 6),
+          lookingForWork: Boolean(member.lookingForWork),
+          gearList: (member.gearList || []).slice(0, 20),
+          verified: false,
+          points: 0,
+          premiumUntil: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      tx.set(
+        privRef,
+        stripUndefined({
+          uid,
+          phone: normalizePhoneForRule(member.phone),
+          email: (email || '').slice(0, 160),
+          // Respect user's exact choice (never hardcoded true!)
+          consentTonBonContact: Boolean(member.consentTonBonContact),
+          blockedUserIds: [],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      return memberNumber;
+    });
+
+    return assignedMemberNumber;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `members_public/${uid}`);
   }
@@ -1321,14 +1441,20 @@ export async function createJobInCloud(uid: string, job: JobPosting): Promise<vo
 export async function createSalaryInCloud(uid: string, entry: SalaryEntry): Promise<void> {
   const safeId = sanitizeId(entry.id);
   try {
-    await setDoc(doc(db, 'salaries', safeId), {
-      submittedByUid: uid,
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'salaries', safeId), {
       governorate: entry.governorate.slice(0, 40),
       role: entry.role.trim().slice(0, 80),
       monthlyIQD: Math.max(50000, Math.min(20000000, Number(entry.monthlyIQD) || 50000)),
       experienceYears: Math.max(0, Math.min(50, Number(entry.experienceYears) || 0)),
       createdAt: serverTimestamp(),
     });
+    batch.set(doc(db, 'salaries_private', safeId), {
+      salaryId: safeId,
+      submittedByUid: uid,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `salaries/${safeId}`);
   }
@@ -1527,6 +1653,14 @@ export async function adminUpdateSupplierInCloud(
   const safeId = sanitizeId(supplierId);
   try {
     const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 120);
+    if (patch.category !== undefined) update.category = patch.category.slice(0, 60);
+    if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
+    if (patch.address !== undefined) update.address = patch.address.trim().slice(0, 200);
+    if (patch.about !== undefined) update.about = patch.about.trim().slice(0, 1000);
+    if (patch.contact !== undefined) update.contact = patch.contact.trim().slice(0, 140);
+    if (typeof patch.lat === 'number' && patch.lat >= 28 && patch.lat <= 38) update.lat = patch.lat;
+    if (typeof patch.lng === 'number' && patch.lng >= 38 && patch.lng <= 49) update.lng = patch.lng;
     if (patch.status !== undefined) update.status = patch.status;
     if (patch.subscriptionStatus !== undefined) update.subscriptionStatus = patch.subscriptionStatus;
     if (patch.monthlyPlanIQD !== undefined) {
@@ -1931,5 +2065,259 @@ export async function saveAppConfigInCloud(config: AppConfig): Promise<void> {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'app_config/main');
+  }
+}
+
+export async function updateBaristaOfTheWeekInCloud(memberId: string, note: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'app_config', 'main'), {
+      baristaOfTheWeekId: memberId.slice(0, 128),
+      baristaOfTheWeekNote: note.slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'app_config/main');
+  }
+}
+
+// ============================================================================
+// Admin Full Edit / Delete & Delegated Staff Management
+// ============================================================================
+
+export async function adminUpdateCafeInCloud(cafeId: string, patch: Partial<Cafe>): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 120);
+    if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
+    if (patch.neighborhood !== undefined) update.neighborhood = patch.neighborhood.trim().slice(0, 120);
+    if (patch.about !== undefined) update.about = patch.about.trim().slice(0, 1000);
+    if (patch.specialty !== undefined) update.specialty = patch.specialty.trim().slice(0, 160);
+    if (patch.instagram !== undefined) update.instagram = patch.instagram.trim().slice(0, 120);
+    if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
+    if (patch.status !== undefined) update.status = patch.status;
+    if (typeof patch.lat === 'number' && patch.lat >= 28 && patch.lat <= 38) update.lat = patch.lat;
+    if (typeof patch.lng === 'number' && patch.lng >= 38 && patch.lng <= 49) update.lng = patch.lng;
+    await updateDoc(doc(db, 'cafes', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafes/${safeId}`);
+  }
+}
+
+export async function adminDeleteCafeInCloud(cafeId: string): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    await deleteDoc(doc(db, 'cafes', safeId));
+    await deleteDoc(doc(db, 'cafes_private', safeId)).catch(() => undefined);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafes/${safeId}`);
+  }
+}
+
+export async function adminDeleteSupplierInCloud(supplierId: string): Promise<void> {
+  const safeId = sanitizeId(supplierId);
+  try {
+    await deleteDoc(doc(db, 'suppliers', safeId));
+    await deleteDoc(doc(db, 'suppliers_private', safeId)).catch(() => undefined);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `suppliers/${safeId}`);
+  }
+}
+
+export async function deleteRoasteryInCloud(roasteryId: string): Promise<void> {
+  const safeId = sanitizeId(roasteryId);
+  try {
+    await deleteDoc(doc(db, 'roasteries', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `roasteries/${safeId}`);
+  }
+}
+
+export async function deleteCropInCloud(cropId: string): Promise<void> {
+  const safeId = sanitizeId(cropId);
+  try {
+    await deleteDoc(doc(db, 'crops', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `crops/${safeId}`);
+  }
+}
+
+export async function deleteMarketListingInCloud(listingId: string): Promise<void> {
+  const safeId = sanitizeId(listingId);
+  try {
+    await deleteDoc(doc(db, 'market_listings', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `market_listings/${safeId}`);
+  }
+}
+
+export async function updateEventInCloud(eventId: string, patch: Partial<EventItem>): Promise<void> {
+  const safeId = sanitizeId(eventId);
+  try {
+    const update: Record<string, unknown> = {};
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 160);
+    if (patch.date !== undefined) update.date = patch.date.slice(0, 10);
+    if (patch.time !== undefined) update.time = patch.time.trim().slice(0, 40);
+    if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
+    if (patch.location !== undefined) update.location = patch.location.trim().slice(0, 200);
+    if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1200);
+    await updateDoc(doc(db, 'events', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `events/${safeId}`);
+  }
+}
+
+export async function deleteEventInCloud(eventId: string): Promise<void> {
+  const safeId = sanitizeId(eventId);
+  try {
+    await deleteDoc(doc(db, 'events', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `events/${safeId}`);
+  }
+}
+
+export async function updateContestInCloud(contestId: string, patch: Partial<Contest>): Promise<void> {
+  const safeId = sanitizeId(contestId);
+  try {
+    const update: Record<string, unknown> = {};
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 160);
+    if (patch.category !== undefined) update.category = patch.category;
+    if (patch.prize !== undefined) update.prize = patch.prize.trim().slice(0, 200);
+    if (patch.deadline !== undefined) update.deadline = patch.deadline.slice(0, 10);
+    if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1200);
+    if (patch.bannerImage !== undefined) update.bannerImage = (patch.bannerImage || '').slice(0, 210000);
+    if (patch.active !== undefined) update.active = Boolean(patch.active);
+    await updateDoc(doc(db, 'contests', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `contests/${safeId}`);
+  }
+}
+
+export async function deleteContestInCloud(contestId: string): Promise<void> {
+  const safeId = sanitizeId(contestId);
+  try {
+    await deleteDoc(doc(db, 'contests', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `contests/${safeId}`);
+  }
+}
+
+export async function updateLessonInCloud(lessonId: string, patch: Partial<Lesson>): Promise<void> {
+  const safeId = sanitizeId(lessonId);
+  try {
+    const update: Record<string, unknown> = {};
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 160);
+    if (patch.level !== undefined) update.level = patch.level;
+    if (patch.durationMin !== undefined) {
+      update.durationMin = Math.max(1, Math.min(180, Number(patch.durationMin) || 5));
+    }
+    if (patch.instructor !== undefined) update.instructor = patch.instructor.trim().slice(0, 100);
+    if (patch.summary !== undefined) update.summary = patch.summary.trim().slice(0, 400);
+    if (patch.body !== undefined) update.body = patch.body.slice(0, 30);
+    await updateDoc(doc(db, 'lessons', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `lessons/${safeId}`);
+  }
+}
+
+export async function deleteLessonInCloud(lessonId: string): Promise<void> {
+  const safeId = sanitizeId(lessonId);
+  try {
+    await deleteDoc(doc(db, 'lessons', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `lessons/${safeId}`);
+  }
+}
+
+export async function updatePostInCloud(postId: string, content: string): Promise<void> {
+  const safeId = sanitizeId(postId);
+  try {
+    await updateDoc(doc(db, 'posts', safeId), {
+      content: content.trim().slice(0, 2000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `posts/${safeId}`);
+  }
+}
+
+export async function updateJobInCloud(jobId: string, patch: Partial<JobPosting>): Promise<void> {
+  const safeId = sanitizeId(jobId);
+  try {
+    const update: Record<string, unknown> = {};
+    if (patch.type !== undefined) update.type = patch.type;
+    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
+    if (patch.placeName !== undefined) update.placeName = patch.placeName.trim().slice(0, 120);
+    if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
+    if (patch.salaryText !== undefined) update.salaryText = patch.salaryText.trim().slice(0, 100);
+    if (patch.shiftDate !== undefined) update.shiftDate = patch.shiftDate.trim().slice(0, 30);
+    if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1500);
+    if (patch.contact !== undefined) update.contact = patch.contact.trim().slice(0, 140);
+    await updateDoc(doc(db, 'jobs', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `jobs/${safeId}`);
+  }
+}
+
+export async function deleteJobInCloud(jobId: string): Promise<void> {
+  const safeId = sanitizeId(jobId);
+  try {
+    await deleteDoc(doc(db, 'jobs', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `jobs/${safeId}`);
+  }
+}
+
+export async function adminDeleteMemberInCloud(memberUid: string): Promise<void> {
+  const safeId = sanitizeId(memberUid);
+  try {
+    await deleteDoc(doc(db, 'members_public', safeId));
+    await deleteDoc(doc(db, 'members_private', safeId)).catch(() => undefined);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `members_public/${safeId}`);
+  }
+}
+
+export async function upsertAdminStaffInCloud(input: {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  permissions: AdminPermission[];
+  grantedByUid: string;
+}): Promise<void> {
+  const safeId = sanitizeId(input.uid);
+  const docRef = doc(db, 'admins', safeId);
+  const cleanPerms = input.permissions.filter((p) => ALL_ADMIN_PERMISSIONS.includes(p));
+  try {
+    const existingSnap = await getDoc(docRef);
+    const payload = {
+      uid: safeId,
+      email: input.email.trim().slice(0, 160),
+      displayName: input.displayName.trim().slice(0, 100),
+      role: input.role,
+      permissions: input.role === 'super_admin' ? [...ALL_ADMIN_PERMISSIONS] : cleanPerms,
+      grantedByUid: sanitizeId(input.grantedByUid),
+      updatedAt: serverTimestamp(),
+    };
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, payload);
+    } else {
+      await setDoc(docRef, {
+        ...payload,
+        grantedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `admins/${safeId}`);
+  }
+}
+
+export async function removeAdminStaffInCloud(targetUid: string): Promise<void> {
+  const safeId = sanitizeId(targetUid);
+  try {
+    await deleteDoc(doc(db, 'admins', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `admins/${safeId}`);
   }
 }

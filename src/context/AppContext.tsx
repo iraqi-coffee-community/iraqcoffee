@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ConfirmationResult, onAuthStateChanged, User } from 'firebase/auth';
 import {
+  AdminAccessProfile,
+  AdminPermission,
+  AdminRole,
+  AdminStaffRecord,
   AppConfig,
   Cafe,
   CafeOffer,
@@ -38,10 +42,14 @@ import {
 } from '../types';
 import { auth } from '../firebase';
 import {
+  adminDeleteCafeInCloud,
+  adminDeleteMemberInCloud,
+  adminDeleteSupplierInCloud,
   adminSetCafeStatusInCloud,
   adminSetConsultationStatusInCloud,
   adminSetPremiumRequestStatusInCloud,
   adminSetReportStatusInCloud,
+  adminUpdateCafeInCloud,
   adminUpdateMemberInCloud,
   adminUpdateSupplierInCloud,
   clearPhoneRecaptcha,
@@ -75,16 +83,24 @@ import {
   createSupplierInCloud,
   createSupplierPostInCloud,
   deleteCafeOfferInCloud,
+  deleteContestInCloud,
+  deleteCropInCloud,
+  deleteEventInCloud,
+  deleteJobInCloud,
+  deleteLessonInCloud,
+  deleteMarketListingInCloud,
   deletePassportStampInCloud,
   deletePersonalBeanInCloud,
   deletePostInCloud,
   deleteRecipeInCloud,
+  deleteRoasteryInCloud,
   deleteSupplierPostInCloud,
   fetchAuthenticatedData,
   fetchPublicDirectoryData,
   markBestAnswerInCloud,
   markNotificationsReadInCloud,
-  resolveIsAdmin,
+  removeAdminStaffInCloud,
+  resolveAdminProfile,
   saveAppConfigInCloud,
   sendPhoneOtpFirebase,
   setContestVoteInCloud,
@@ -92,18 +108,28 @@ import {
   setPostLikeInCloud,
   signInWithGoogleFirebase,
   signOutFirebase,
+  updateBaristaOfTheWeekInCloud,
   updateBlockedUsersInCloud,
+  updateContestInCloud,
   updateCropInCloud,
+  updateEventInCloud,
+  updateJobInCloud,
+  updateLessonInCloud,
   updateMarketListingInCloud,
   updateMemberProfileInCloud,
   updatePersonalBeanInCloud,
+  updatePostInCloud,
   updateRecipeInCloud,
   updateRoasteryInCloud,
+  upsertAdminStaffInCloud,
 } from '../data/firebaseSync';
 import { SEED_CONFIG } from '../data/seed';
 import {
+  ALL_ADMIN_PERMISSIONS,
   calculateSupplierTrialEndDate,
+  EMPTY_ADMIN_PROFILE,
   getBeanRecipes,
+  hasAdminPermission,
   isContestClosed,
 } from '../lib/coffeeLogic';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
@@ -126,6 +152,9 @@ interface AppContextValue {
   t: Translations;
   roleMode: UserRoleMode;
   isAdminUser: boolean;
+  adminProfile: AdminAccessProfile;
+  adminStaff: AdminStaffRecord[];
+  hasAdminPerm: (perm: AdminPermission) => boolean;
   needsProfileCompletion: boolean;
   currentMember: Member | null;
   route: ScreenRoute;
@@ -252,11 +281,19 @@ interface AppContextValue {
   blockUser: (memberId: string) => Promise<boolean>;
   unblockUser: (memberId: string) => Promise<boolean>;
 
-  // Admin actions
+  // Admin actions (granular RBAC enforced in client + firestore.rules)
   adminSetMarketStatus: (id: string, status: UsedListing['status']) => Promise<boolean>;
+  adminUpdateMarketListing: (id: string, patch: Partial<UsedListing>) => Promise<boolean>;
+  adminDeleteMarketListing: (id: string) => Promise<boolean>;
   adminSetRoasteryStatus: (id: string, status: Roastery['status']) => Promise<boolean>;
+  adminDeleteRoastery: (id: string) => Promise<boolean>;
+  adminDeleteCrop: (id: string) => Promise<boolean>;
   adminSetCafeStatus: (id: string, status: NonNullable<Cafe['status']>) => Promise<boolean>;
+  adminUpdateCafe: (id: string, patch: Partial<Cafe>) => Promise<boolean>;
+  adminDeleteCafe: (id: string) => Promise<boolean>;
   adminSetSupplierStatus: (id: string, status: Supplier['status']) => Promise<boolean>;
+  adminUpdateSupplier: (id: string, patch: Partial<Supplier>) => Promise<boolean>;
+  adminDeleteSupplier: (id: string) => Promise<boolean>;
   adminUpdateSupplierSubscription: (
     id: string,
     patch: {
@@ -272,11 +309,30 @@ interface AppContextValue {
   adminResolveReport: (reportId: string, status: ReportItem['status']) => Promise<boolean>;
   adminToggleVerified: (memberId: string) => Promise<boolean>;
   adminSetPremiumExpiry: (memberId: string, expiryIso: string) => Promise<boolean>;
+  adminUpdateMemberPoints: (memberId: string, points: number) => Promise<boolean>;
+  adminDeleteMember: (memberId: string) => Promise<boolean>;
   adminSetBaristaOfTheWeek: (memberId: string, note: string) => Promise<boolean>;
   adminUpdatePaymentConfig: (paymentEnabled: boolean, paymentAccountLabel: string) => Promise<boolean>;
   adminCreateEvent: (event: Omit<EventItem, 'id' | 'attendeeIds'>) => Promise<boolean>;
+  adminUpdateEvent: (id: string, patch: Partial<EventItem>) => Promise<boolean>;
+  adminDeleteEvent: (id: string) => Promise<boolean>;
   adminCreateContest: (contest: Omit<Contest, 'id' | 'entries'>) => Promise<boolean>;
+  adminUpdateContest: (id: string, patch: Partial<Contest>) => Promise<boolean>;
+  adminDeleteContest: (id: string) => Promise<boolean>;
   adminCreateLesson: (lesson: Omit<Lesson, 'id'>) => Promise<boolean>;
+  adminUpdateLesson: (id: string, patch: Partial<Lesson>) => Promise<boolean>;
+  adminDeleteLesson: (id: string) => Promise<boolean>;
+  adminUpdatePost: (postId: string, content: string) => Promise<boolean>;
+  adminUpdateJob: (jobId: string, patch: Partial<JobPosting>) => Promise<boolean>;
+  adminDeleteJob: (jobId: string) => Promise<boolean>;
+  adminUpsertStaff: (input: {
+    uid: string;
+    email: string;
+    displayName: string;
+    role: AdminRole;
+    permissions: AdminPermission[];
+  }) => Promise<boolean>;
+  adminRemoveStaff: (targetUid: string) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -284,7 +340,6 @@ const AppContext = createContext<AppContextValue | null>(null);
 const LANG_KEY = 'iqc_v1_lang';
 const uid = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 const todayIso = () => new Date().toISOString().slice(0, 10);
-const generateMemberNumber = () => `IQC-${String(100000 + Math.floor(Math.random() * 900000))}`;
 
 function formatWriteError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || '');
@@ -326,8 +381,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminProfile, setAdminProfile] = useState<AdminAccessProfile>(EMPTY_ADMIN_PROFILE);
+  const [adminStaff, setAdminStaff] = useState<AdminStaffRecord[]>([]);
   const [ownMemberExists, setOwnMemberExists] = useState(false);
+  const isAdminUser = adminProfile.isAdmin;
 
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -398,7 +455,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Hydrate all data exclusively from Firestore
-  const hydrateFromFirestore = useCallback(async (user: User | null, adminFlag: boolean) => {
+  const hydrateFromFirestore = useCallback(async (user: User | null, profile: AdminAccessProfile) => {
     setDataLoading(true);
     setDataError(null);
     try {
@@ -409,7 +466,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let nextSuppliers = pub.suppliers;
 
       if (user) {
-        const priv = await fetchAuthenticatedData(user.uid, adminFlag);
+        const priv = await fetchAuthenticatedData(user.uid, profile);
         setMembers(priv.members);
         setOwnMemberExists(priv.ownMemberExists);
         setBlockedUserIds(priv.blockedUserIds);
@@ -424,6 +481,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setNotifications(priv.notifications);
         setReports(priv.reports);
         setPremiumRequests(priv.premiumRequests);
+        setAdminStaff(priv.adminStaff);
 
         nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
         nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
@@ -460,6 +518,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setNotifications([]);
         setReports([]);
         setPremiumRequests([]);
+        setAdminStaff([]);
       }
 
       setRoasteries(nextRoasteries);
@@ -486,15 +545,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
-        setIsAdminUser(false);
+        setAdminProfile(EMPTY_ADMIN_PROFILE);
         setAuthReady(true);
-        await hydrateFromFirestore(null, false);
+        await hydrateFromFirestore(null, EMPTY_ADMIN_PROFILE);
         return;
       }
-      const adminFlag = await resolveIsAdmin(user);
-      setIsAdminUser(adminFlag);
+      const resolvedProfile = await resolveAdminProfile(user);
+      setAdminProfile(resolvedProfile);
       setAuthReady(true);
-      await hydrateFromFirestore(user, adminFlag);
+      await hydrateFromFirestore(user, resolvedProfile);
     });
     return () => {
       clearPhoneRecaptcha();
@@ -503,8 +562,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [hydrateFromFirestore]);
 
   const reloadData = useCallback(async () => {
-    await hydrateFromFirestore(firebaseUser, isAdminUser);
-  }, [firebaseUser, isAdminUser, hydrateFromFirestore]);
+    await hydrateFromFirestore(firebaseUser, adminProfile);
+  }, [firebaseUser, adminProfile, hydrateFromFirestore]);
+
+  const hasAdminPerm = useCallback(
+    (perm: AdminPermission) => hasAdminPermission(adminProfile, perm),
+    [adminProfile]
+  );
 
   const currentMember = useMemo(() => {
     if (!firebaseUser) return null;
@@ -635,9 +699,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const user = requireSignedIn();
     if (!user) return null;
 
-    const newMember: Member = {
+    const memberDraft: Omit<Member, 'memberNumber'> = {
       id: user.uid,
-      memberNumber: generateMemberNumber(),
       fullName: input.fullName.trim(),
       category: input.category,
       governorate: input.governorate,
@@ -657,7 +720,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     try {
-      await createMemberInCloud(user.uid, newMember, user.email || undefined);
+      const assignedNumber = await createMemberInCloud(user.uid, memberDraft, user.email || undefined);
+      const newMember: Member = {
+        ...memberDraft,
+        memberNumber: assignedNumber,
+      };
       setMembers((prev) => [newMember, ...prev.filter((m) => m.id !== user.uid)]);
       setOwnMemberExists(true);
       setAuthModalOpen(false);
@@ -703,17 +770,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyRoastery: AppContextValue['applyRoastery'] = async (input) => {
     const user = requireSignedIn();
     if (!user) return false;
+    const canApproveDirectly = hasAdminPerm('manage_roasteries');
     const item: Roastery = {
       ...input,
       id: uid('r'),
-      status: isAdminUser ? 'approved' : 'pending',
+      status: canApproveDirectly ? 'approved' : 'pending',
       createdAt: todayIso(),
     };
     try {
-      await createRoasteryInCloud(user.uid, item, isAdminUser);
+      await createRoasteryInCloud(user.uid, item, canApproveDirectly);
       setRoasteries((prev) => [item, ...prev]);
       showToast(
-        isAdminUser
+        canApproveDirectly
           ? 'تمت إضافة المحمصة ونشرها بنجاح'
           : 'تم استلام طلب تسجيل المحمصة وهو بانتظار موافقة الإدارة'
       );
@@ -1130,20 +1198,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyCafe: AppContextValue['applyCafe'] = async (input) => {
     const user = requireSignedIn();
     if (!user) return false;
+    const canApproveDirectly = hasAdminPerm('manage_cafes');
     const item: Cafe = {
       ...input,
       ownerMemberId: user.uid,
       id: uid('cf'),
       ratings: [],
       offers: [],
-      status: isAdminUser ? 'approved' : 'pending',
+      status: canApproveDirectly ? 'approved' : 'pending',
       createdAt: todayIso(),
     };
     try {
-      await createCafeInCloud(user.uid, item, isAdminUser);
+      await createCafeInCloud(user.uid, item, canApproveDirectly);
       setCafes((prev) => [item, ...prev]);
       showToast(
-        isAdminUser
+        canApproveDirectly
           ? 'تمت إضافة الكافيه ونشره بنجاح'
           : 'تم إرسال طلب تسجيل الكافيه! سنتواصل وياك للتحقق من الملكية وتفعيله'
       );
@@ -1367,20 +1436,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applySupplier: AppContextValue['applySupplier'] = async (input) => {
     const user = requireSignedIn();
     if (!user) return false;
+    const canApproveDirectly = hasAdminPerm('manage_suppliers');
     const item: Supplier = {
       ...input,
       ownerMemberId: user.uid,
       id: uid('sup'),
-      status: isAdminUser ? 'approved' : 'pending',
+      status: canApproveDirectly ? 'approved' : 'pending',
       subscriptionStatus: 'trial',
       posts: [],
       createdAt: todayIso(),
     };
     try {
-      await createSupplierInCloud(user.uid, item, isAdminUser);
+      await createSupplierInCloud(user.uid, item, canApproveDirectly);
       setSuppliers((prev) => [item, ...prev]);
       showToast(
-        isAdminUser
+        canApproveDirectly
           ? 'تمت إضافة المجهّز بنجاح'
           : 'تم إرسال طلب تسجيل المجهّز! سنتواصل وياك وتُفعّل لك 3 أشهر مجانية فور القبول'
       );
@@ -1665,14 +1735,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // ============================================================================
-  // Admin Actions (Strictly protected by Firestore Rules + Custom Claims)
+  // Admin Actions (Granular RBAC enforced in client + firestore.rules)
   // ============================================================================
 
-  const adminSetMarketStatus = async (id: string, status: UsedListing['status']): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const requirePerm = (perm: AdminPermission): boolean => {
+    if (!hasAdminPerm(perm)) {
+      showToast('لا تملك الصلاحية المطلوبة لهذا القسم', 'error');
       return false;
     }
+    return true;
+  };
+
+  const requireSuperAdmin = (): boolean => {
+    if (!adminProfile.isSuperAdmin) {
+      showToast('هذا الإجراء متاح للمالك (الإدارة العليا) فقط', 'error');
+      return false;
+    }
+    return true;
+  };
+
+  const adminSetMarketStatus = async (id: string, status: UsedListing['status']): Promise<boolean> => {
+    if (!requirePerm('manage_market')) return false;
     const listing = marketListings.find((u) => u.id === id);
     try {
       await updateMarketListingInCloud(id, { status });
@@ -1686,7 +1769,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           targetScreen: { name: 'market' },
         });
       }
-      showToast(status === 'approved' ? 'تمت الموافقة على الإعلان' : 'تم رفض الإعلان');
+      showToast(status === 'approved' ? 'تمت الموافقة على الإعلان' : 'تم تحديث حالة الإعلان');
       return true;
     } catch (err) {
       console.error('adminSetMarketStatus failed:', err);
@@ -1695,15 +1778,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminSetRoasteryStatus = async (id: string, status: Roastery['status']): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const adminUpdateMarketListing = async (id: string, patch: Partial<UsedListing>): Promise<boolean> => {
+    if (!requirePerm('manage_market')) return false;
+    try {
+      await updateMarketListingInCloud(id, patch);
+      setMarketListings((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, ...patch, updatedAt: todayIso() } : u))
+      );
+      showToast('تم حفظ تعديلات الإعلان بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateMarketListing failed:', err);
+      showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminDeleteMarketListing = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_market')) return false;
+    try {
+      await deleteMarketListingInCloud(id);
+      setMarketListings((prev) => prev.filter((u) => u.id !== id));
+      showToast('تم حذف الإعلان نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteMarketListing failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminSetRoasteryStatus = async (id: string, status: Roastery['status']): Promise<boolean> => {
+    if (!requirePerm('manage_roasteries')) return false;
     try {
       await updateRoasteryInCloud(id, { status });
       setRoasteries((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-      showToast(status === 'approved' ? 'تمت الموافقة على المحمصة' : 'تم رفض الطلب');
+      showToast(status === 'approved' ? 'تمت الموافقة على المحمصة' : 'تم تحديث حالة المحمصة');
       return true;
     } catch (err) {
       console.error('adminSetRoasteryStatus failed:', err);
@@ -1712,11 +1822,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminSetCafeStatus = async (id: string, status: NonNullable<Cafe['status']>): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const adminDeleteRoastery = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_roasteries')) return false;
+    try {
+      await deleteRoasteryInCloud(id);
+      setRoasteries((prev) => prev.filter((r) => r.id !== id));
+      showToast('تم حذف المحمصة نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteRoastery failed:', err);
+      showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminDeleteCrop = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_roasteries')) return false;
+    try {
+      await deleteCropInCloud(id);
+      setCrops((prev) => prev.filter((c) => c.id !== id));
+      showToast('تم حذف المحصول نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteCrop failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminSetCafeStatus = async (id: string, status: NonNullable<Cafe['status']>): Promise<boolean> => {
+    if (!requirePerm('manage_cafes')) return false;
     const target = cafes.find((c) => c.id === id);
     try {
       await adminSetCafeStatusInCloud(id, status);
@@ -1730,7 +1865,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           targetScreen: { name: 'cafes', cafeId: target.id },
         });
       }
-      showToast(status === 'approved' ? 'تم التحقق وتفعيل الكافيه' : 'تم رفض طلب الكافيه');
+      showToast(status === 'approved' ? 'تم التحقق وتفعيل الكافيه' : 'تم تحديث حالة الكافيه');
       return true;
     } catch (err) {
       console.error('adminSetCafeStatus failed:', err);
@@ -1739,11 +1874,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminSetSupplierStatus = async (id: string, status: Supplier['status']): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const adminUpdateCafe = async (id: string, patch: Partial<Cafe>): Promise<boolean> => {
+    if (!requirePerm('manage_cafes')) return false;
+    try {
+      await adminUpdateCafeInCloud(id, patch);
+      setCafes((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+      showToast('تم تحديث بيانات الكافيه بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateCafe failed:', err);
+      showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminDeleteCafe = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_cafes')) return false;
+    try {
+      await adminDeleteCafeInCloud(id);
+      setCafes((prev) => prev.filter((c) => c.id !== id));
+      showToast('تم حذف الكافيه نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteCafe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminSetSupplierStatus = async (id: string, status: Supplier['status']): Promise<boolean> => {
+    if (!requirePerm('manage_suppliers')) return false;
     const target = suppliers.find((s) => s.id === id);
     const trialEnd = calculateSupplierTrialEndDate(todayIso());
     const patch: Partial<Supplier> =
@@ -1762,10 +1922,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           targetScreen: { name: 'suppliers' },
         });
       }
-      showToast(status === 'approved' ? `تم اعتماد المجهّز حتى ${patch.trialEndsAt}` : 'تم رفض طلب المجهّز');
+      showToast(status === 'approved' ? `تم اعتماد المجهّز حتى ${patch.trialEndsAt}` : 'تم تحديث حالة المجهّز');
       return true;
     } catch (err) {
       console.error('adminSetSupplierStatus failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminUpdateSupplier = async (id: string, patch: Partial<Supplier>): Promise<boolean> => {
+    if (!requirePerm('manage_suppliers')) return false;
+    try {
+      await adminUpdateSupplierInCloud(id, patch);
+      setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+      showToast('تم تحديث بيانات المجهّز بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateSupplier failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminDeleteSupplier = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_suppliers')) return false;
+    try {
+      await adminDeleteSupplierInCloud(id);
+      setSuppliers((prev) => prev.filter((s) => s.id !== id));
+      showToast('تم حذف المجهّز نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteSupplier failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -1775,10 +1963,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     id,
     patch
   ) => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_suppliers')) return false;
     try {
       await adminUpdateSupplierInCloud(id, patch);
       setSuppliers((prev) =>
@@ -1808,10 +1993,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     id: string,
     status: ConsultationRequest['status']
   ): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_consultations_reports')) return false;
     try {
       await adminSetConsultationStatusInCloud(id, status);
       setConsultations((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
@@ -1825,10 +2007,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const adminApprovePremiumRequest = async (reqId: string, approved: boolean): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_consultations_reports')) return false;
     const req = premiumRequests.find((r) => r.id === reqId);
     const nextStatus: PremiumPaymentRequest['status'] = approved ? 'approved' : 'rejected';
     try {
@@ -1861,10 +2040,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const adminResolveReport = async (reportId: string, status: ReportItem['status']): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_consultations_reports')) return false;
     try {
       await adminSetReportStatusInCloud(reportId, status);
       setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status } : r)));
@@ -1878,10 +2054,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const adminToggleVerified = async (memberId: string): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_members')) return false;
     const target = members.find((m) => m.id === memberId);
     if (!target) return false;
     const nextVerified = !target.verified;
@@ -1898,10 +2071,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const adminSetPremiumExpiry = async (memberId: string, expiryIso: string): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_members')) return false;
     try {
       await adminUpdateMemberInCloud(memberId, { premiumUntil: expiryIso || '' });
       setMembers((prev) =>
@@ -1916,14 +2086,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminSetBaristaOfTheWeek = async (memberId: string, note: string): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const adminUpdateMemberPoints = async (memberId: string, points: number): Promise<boolean> => {
+    if (!requirePerm('manage_members')) return false;
+    const safePts = Math.max(0, Math.min(1000000, Math.round(points)));
+    try {
+      await adminUpdateMemberInCloud(memberId, { points: safePts });
+      setMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, points: safePts } : m)));
+      showToast('تم تحديث نقاط العضو بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateMemberPoints failed:', err);
+      showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminDeleteMember = async (memberId: string): Promise<boolean> => {
+    if (!requireSuperAdmin()) return false;
+    if (firebaseUser && memberId === firebaseUser.uid) {
+      showToast('لا يمكنك حذف حسابك الشخصي من هنا', 'error');
+      return false;
+    }
+    try {
+      await adminDeleteMemberInCloud(memberId);
+      setMembers((prev) => prev.filter((m) => m.id !== memberId));
+      showToast('تم حذف العضو نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteMember failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminSetBaristaOfTheWeek = async (memberId: string, note: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
     const nextCfg: AppConfig = { ...config, baristaOfTheWeekId: memberId, baristaOfTheWeekNote: note };
     try {
-      await saveAppConfigInCloud(nextCfg);
+      if (adminProfile.isSuperAdmin) {
+        await saveAppConfigInCloud(nextCfg);
+      } else {
+        await updateBaristaOfTheWeekInCloud(memberId, note);
+      }
       setConfig(nextCfg);
       showToast('تم تحديث باريستا الأسبوع بنجاح');
       return true;
@@ -1938,10 +2142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     paymentEnabled: boolean,
     paymentAccountLabel: string
   ): Promise<boolean> => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requireSuperAdmin()) return false;
     const nextCfg: AppConfig = {
       ...config,
       paymentEnabled,
@@ -1960,10 +2161,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const adminCreateEvent: AppContextValue['adminCreateEvent'] = async (event) => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
-      return false;
-    }
+    if (!requirePerm('manage_content')) return false;
     const item: EventItem = { ...event, id: uid('ev'), attendeeIds: [] };
     try {
       await createEventInCloud(item);
@@ -1977,11 +2175,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminCreateContest: AppContextValue['adminCreateContest'] = async (contest) => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const adminUpdateEvent = async (id: string, patch: Partial<EventItem>): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await updateEventInCloud(id, patch);
+      setEvents((prev) => prev.map((ev) => (ev.id === id ? { ...ev, ...patch } : ev)));
+      showToast('تم تحديث الفعالية بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateEvent failed:', err);
+      showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminDeleteEvent = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await deleteEventInCloud(id);
+      setEvents((prev) => prev.filter((ev) => ev.id !== id));
+      showToast('تم حذف الفعالية نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteEvent failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminCreateContest: AppContextValue['adminCreateContest'] = async (contest) => {
+    if (!requirePerm('manage_content')) return false;
     const item: Contest = { ...contest, id: uid('ct'), entries: [] };
     try {
       await createContestInCloud(item);
@@ -1995,11 +2218,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminCreateLesson: AppContextValue['adminCreateLesson'] = async (lesson) => {
-    if (!isAdminUser) {
-      showToast('هذا الإجراء متاح للإدارة فقط', 'error');
+  const adminUpdateContest = async (id: string, patch: Partial<Contest>): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await updateContestInCloud(id, patch);
+      setContests((prev) => prev.map((ct) => (ct.id === id ? { ...ct, ...patch } : ct)));
+      showToast('تم تحديث المسابقة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateContest failed:', err);
+      showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminDeleteContest = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await deleteContestInCloud(id);
+      setContests((prev) => prev.filter((ct) => ct.id !== id));
+      showToast('تم حذف المسابقة نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteContest failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminCreateLesson: AppContextValue['adminCreateLesson'] = async (lesson) => {
+    if (!requirePerm('manage_content')) return false;
     const item: Lesson = { ...lesson, id: uid('les') };
     try {
       await createLessonInCloud(item);
@@ -2008,6 +2256,137 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err) {
       console.error('adminCreateLesson failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminUpdateLesson = async (id: string, patch: Partial<Lesson>): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await updateLessonInCloud(id, patch);
+      setLessons((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+      showToast('تم تحديث الدرس بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateLesson failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminDeleteLesson = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await deleteLessonInCloud(id);
+      setLessons((prev) => prev.filter((l) => l.id !== id));
+      showToast('تم حذف الدرس نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteLesson failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminUpdatePost = async (postId: string, content: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await updatePostInCloud(postId, content);
+      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, content: content.trim() } : p)));
+      showToast('تم تعديل المنشور بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdatePost failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminUpdateJob = async (jobId: string, patch: Partial<JobPosting>): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await updateJobInCloud(jobId, patch);
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j)));
+      showToast('تم تعديل إعلان الوظيفة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateJob failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminDeleteJob = async (jobId: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await deleteJobInCloud(jobId);
+      setJobs((prev) => prev.filter((j) => j.id !== jobId));
+      showToast('تم حذف إعلان الوظيفة نهائياً');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteJob failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminUpsertStaff: AppContextValue['adminUpsertStaff'] = async (input) => {
+    if (!requireSuperAdmin() || !firebaseUser) return false;
+    const targetUid = input.uid.trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(targetUid)) {
+      showToast('معرّف المستخدم (UID) غير صالح', 'error');
+      return false;
+    }
+    if (input.role === 'moderator' && input.permissions.length === 0) {
+      showToast('اختر صلاحية واحدة على الأقل للمشرف', 'error');
+      return false;
+    }
+    const cleanPerms =
+      input.role === 'super_admin'
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : input.permissions.filter((p) => ALL_ADMIN_PERMISSIONS.includes(p));
+    try {
+      await upsertAdminStaffInCloud({
+        uid: targetUid,
+        email: input.email.trim(),
+        displayName: input.displayName.trim(),
+        role: input.role,
+        permissions: cleanPerms,
+        grantedByUid: firebaseUser.uid,
+      });
+      const updatedRecord: AdminStaffRecord = {
+        uid: targetUid,
+        email: input.email.trim(),
+        displayName: input.displayName.trim(),
+        role: input.role,
+        permissions: cleanPerms,
+        grantedAt: adminStaff.find((s) => s.uid === targetUid)?.grantedAt || todayIso(),
+        grantedByUid: firebaseUser.uid,
+      };
+      setAdminStaff((prev) => [updatedRecord, ...prev.filter((s) => s.uid !== targetUid)]);
+      showToast(`تم حفظ صلاحيات المشرف «${updatedRecord.displayName}» بنجاح`);
+      return true;
+    } catch (err) {
+      console.error('adminUpsertStaff failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminRemoveStaff = async (targetUid: string): Promise<boolean> => {
+    if (!requireSuperAdmin()) return false;
+    if (firebaseUser && targetUid === firebaseUser.uid) {
+      showToast('لا يمكنك إزالة صلاحيتك الشخصية من هنا', 'error');
+      return false;
+    }
+    try {
+      await removeAdminStaffInCloud(targetUid);
+      setAdminStaff((prev) => prev.filter((s) => s.uid !== targetUid));
+      showToast('تم سحب صلاحيات المشرف بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminRemoveStaff failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -2024,6 +2403,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     t: TRANSLATIONS[lang],
     roleMode,
     isAdminUser,
+    adminProfile,
+    adminStaff,
+    hasAdminPerm,
     needsProfileCompletion,
     currentMember,
     route,
@@ -2118,20 +2500,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     blockUser,
     unblockUser,
     adminSetMarketStatus,
+    adminUpdateMarketListing,
+    adminDeleteMarketListing,
     adminSetRoasteryStatus,
+    adminDeleteRoastery,
+    adminDeleteCrop,
     adminSetCafeStatus,
+    adminUpdateCafe,
+    adminDeleteCafe,
     adminSetSupplierStatus,
+    adminUpdateSupplier,
+    adminDeleteSupplier,
     adminUpdateSupplierSubscription,
     adminSetConsultationStatus,
     adminApprovePremiumRequest,
     adminResolveReport,
     adminToggleVerified,
     adminSetPremiumExpiry,
+    adminUpdateMemberPoints,
+    adminDeleteMember,
     adminSetBaristaOfTheWeek,
     adminUpdatePaymentConfig,
     adminCreateEvent,
+    adminUpdateEvent,
+    adminDeleteEvent,
     adminCreateContest,
+    adminUpdateContest,
+    adminDeleteContest,
     adminCreateLesson,
+    adminUpdateLesson,
+    adminDeleteLesson,
+    adminUpdatePost,
+    adminUpdateJob,
+    adminDeleteJob,
+    adminUpsertStaff,
+    adminRemoveStaff,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
