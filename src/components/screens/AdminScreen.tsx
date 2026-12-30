@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   BadgeCheck,
   Check,
   Coffee,
   Copy,
   Crown,
   Download,
+  ImagePlus,
   MapPin,
   Phone,
   Plus,
@@ -24,7 +26,9 @@ import {
   generateMembersExcelTsv,
   getAllowedAdminTabs,
   getSupplierSubscriptionInfo,
+  isTonBonRoastery,
 } from '../../lib/coffeeLogic';
+import { compressImageFile } from '../../lib/imageUpload';
 import {
   AdminPanelTab,
   Crop,
@@ -38,6 +42,7 @@ import { EmptyState } from '../ui/StateViews';
 import { MapLocationPreview } from '../ui/IraqiCafesMap';
 import { AdminContentManager } from '../admin/AdminContentManager';
 import { AdminStaffManager } from '../admin/AdminStaffManager';
+import { CropForm } from '../admin/CropForm';
 
 const SupplierSubscriptionRow: React.FC<{
   supplier: Supplier;
@@ -231,20 +236,33 @@ export const AdminScreen: React.FC = () => {
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
 
   // TonBon & Content state
-  const tonbon = roasteries.find((r) => r.id === 'r-tonbon') || roasteries[0];
+  const tonbon =
+    roasteries.find((r) => isTonBonRoastery(r)) ||
+    roasteries.find((r) => r.isOfficialSponsor) ||
+    roasteries[0];
   const [tbAbout, setTbAbout] = useState(tonbon?.about || '');
   const [tbPhone, setTbPhone] = useState(tonbon?.phone || '');
   const [tbAddr, setTbAddr] = useState(tonbon?.address || '');
+  const [tbSponsor, setTbSponsor] = useState(Boolean(tonbon?.isOfficialSponsor));
+  const [tbLogoText, setTbLogoText] = useState(tonbon?.logoText || '');
+  const [tbLogoImage, setTbLogoImage] = useState(tonbon?.logoImage || '');
+  const [tbCoverImage, setTbCoverImage] = useState(tonbon?.coverImage || '');
+  const [tbUploading, setTbUploading] = useState<'logo' | 'cover' | null>(null);
+
+  useEffect(() => {
+    if (!tonbon) return;
+    setTbAbout(tonbon.about || '');
+    setTbPhone(tonbon.phone || '');
+    setTbAddr(tonbon.address || '');
+    setTbSponsor(Boolean(tonbon.isOfficialSponsor));
+    setTbLogoText(tonbon.logoText || '');
+    setTbLogoImage(tonbon.logoImage || '');
+    setTbCoverImage(tonbon.coverImage || '');
+  }, [tonbon?.id]);
 
   // Payment Account config (Premium stays hidden until enabled with a real account)
   const [payEnabled, setPayEnabled] = useState(Boolean(config.paymentEnabled));
   const [payAccountLabel, setPayAccountLabel] = useState(config.paymentAccountLabel || '');
-
-  // New TonBon Crop
-  const [cropName, setCropName] = useState('');
-  const [cropOrigin, setCropOrigin] = useState('إثيوبيا');
-  const [cropProcess, setCropProcess] = useState('مغسولة');
-  const [cropPrice, setCropPrice] = useState('19000');
 
   // Barista of the week
   const [botwId, setBotwId] = useState(config.baristaOfTheWeekId);
@@ -1303,42 +1321,150 @@ export const AdminScreen: React.FC = () => {
           {/* Manage TonBon Info & Crops */}
           {canRoasteries && tonbon && (
             <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
-              <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">إدارة محمصة طن بن ومحاصيلها</h3>
+              <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+                إدارة {tonbon.name} ومحاصيلها
+              </h3>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  updateRoastery(tonbon.id, { about: tbAbout, phone: tbPhone, address: tbAddr });
+                  updateRoastery(tonbon.id, {
+                    about: tbAbout,
+                    phone: tbPhone,
+                    address: tbAddr,
+                    isOfficialSponsor: tbSponsor,
+                    logoText: tbLogoText,
+                    logoImage: tbLogoImage,
+                    coverImage: tbCoverImage,
+                  });
                 }}
                 className="space-y-2.5 pb-3 border-b border-[#E6D8C6]"
               >
                 <input
-                  aria-label="عنوان محمصة طن بن"
+                  aria-label="عنوان المحمصة"
                   value={tbAddr}
                   onChange={(e) => setTbAddr(e.target.value)}
+                  placeholder="العنوان"
                   className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                 />
                 <input
-                  aria-label="هاتف محمصة طن بن"
+                  aria-label="هاتف المحمصة"
                   dir="ltr"
                   value={tbPhone}
                   onChange={(e) => setTbPhone(e.target.value)}
+                  placeholder="07701234567"
                   className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
                 />
                 <textarea
-                  aria-label="نبذة محمصة طن بن"
+                  aria-label="نبذة المحمصة"
                   rows={2}
                   value={tbAbout}
                   onChange={(e) => setTbAbout(e.target.value)}
+                  placeholder="نبذة عن المحمصة"
                   className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
                 />
-                <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
-                  تحديث بيانات طن بن
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#2A1A14] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tbSponsor}
+                    onChange={(e) => setTbSponsor(e.target.checked)}
+                    className="w-4 h-4 accent-[#C49A3F]"
+                  />
+                  <Award className="w-4 h-4 text-[#C49A3F]" />
+                  <span>الراعي الرسمي (تظهر أولاً في دليل المحامص)</span>
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  <div className="p-2.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                    <span className="block text-[11px] font-bold text-[#2A1A14]">الشعار</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                        <span>{tbUploading === 'logo' ? 'جاري الرفع...' : tbLogoImage ? 'تغيير الشعار' : 'رفع شعار'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            setTbUploading('logo');
+                            try {
+                              const img = await compressImageFile(f, { maxWidth: 256, maxHeight: 256, quality: 0.8 });
+                              setTbLogoImage(img);
+                            } finally {
+                              setTbUploading(null);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      {tbLogoImage && (
+                        <>
+                          <img src={tbLogoImage} alt="شعار المحمصة" className="w-10 h-10 rounded-lg object-cover border border-[#E6D8C6]" />
+                          <button
+                            type="button"
+                            onClick={() => setTbLogoImage('')}
+                            className="text-xs text-[#8E1B1B] font-semibold"
+                          >
+                            إزالة
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                    <span className="block text-[11px] font-bold text-[#2A1A14]">صورة الغلاف</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                        <span>{tbUploading === 'cover' ? 'جاري الرفع...' : tbCoverImage ? 'تغيير الغلاف' : 'رفع غلاف'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            setTbUploading('cover');
+                            try {
+                              const img = await compressImageFile(f, { maxWidth: 1080, quality: 0.76 });
+                              setTbCoverImage(img);
+                            } finally {
+                              setTbUploading(null);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      {tbCoverImage && (
+                        <>
+                          <img src={tbCoverImage} alt="غلاف المحمصة" className="w-16 h-10 rounded-lg object-cover border border-[#E6D8C6]" />
+                          <button
+                            type="button"
+                            onClick={() => setTbCoverImage('')}
+                            className="text-xs text-[#8E1B1B] font-semibold"
+                          >
+                            إزالة
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={tbUploading !== null}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  تحديث بيانات {tonbon.name}
                 </button>
               </form>
 
-              {/* Toggle availability on existing TonBon crops */}
+              {/* Toggle availability on existing crops */}
               <div className="space-y-2">
-                <span className="block text-xs font-bold text-[#2A1A14]">توفر محاصيل طن بن:</span>
+                <span className="block text-xs font-bold text-[#2A1A14]">توفر محاصيل {tonbon.name}:</span>
                 <div className="grid grid-cols-2 gap-2">
                   {crops
                     .filter((c) => c.roasteryId === tonbon.id)
@@ -1355,73 +1481,24 @@ export const AdminScreen: React.FC = () => {
                       >
                         <span>{c.name}</span>
                         <span className={c.available ? 'text-[#8E1B1B]' : ''}>
-                          {c.available ? 'متوفر' : 'نفذ'}
+                          {c.available ? 'متوفر' : 'نفد'}
                         </span>
                       </button>
                     ))}
                 </div>
               </div>
 
-              {/* Quick Add Crop to TonBon */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!cropName.trim()) return;
-                  addCrop({
-                    roasteryId: tonbon.id,
-                    name: cropName.trim(),
-                    origin: cropOrigin.trim(),
-                    region: 'مختارة',
-                    process: cropProcess.trim(),
-                    variety: 'أرابيكا مختصة',
-                    altitude: '1850 م',
-                    roastLevel: 'متوسط فاتح',
-                    tastingNotes: ['كراميل', 'فاكهة ناضجة', 'شوكولاتة'],
-                    priceIQD: Number(cropPrice) || 19000,
-                    weightGrams: 250,
-                    photo: ASSETS.cropBag,
-                    available: true,
-                  });
-                  setCropName('');
-                }}
-                className="space-y-2 pt-2 border-t border-[#E6D8C6]"
-              >
-                <span className="block text-xs font-bold">إضافة محصول جديد لمحمصة طن بن</span>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    aria-label="اسم المحصول"
-                    value={cropName}
-                    onChange={(e) => setCropName(e.target.value)}
-                    placeholder="اسم المحصول (مثال: السيّاب)"
-                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-                  />
-                  <input
-                    aria-label="الأصل"
-                    value={cropOrigin}
-                    onChange={(e) => setCropOrigin(e.target.value)}
-                    placeholder="الدولة"
-                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-                  />
-                  <input
-                    aria-label="المعالجة"
-                    value={cropProcess}
-                    onChange={(e) => setCropProcess(e.target.value)}
-                    placeholder="مغسولة / مجففة"
-                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-                  />
-                  <input
-                    aria-label="السعر د.ع"
-                    type="number"
-                    value={cropPrice}
-                    onChange={(e) => setCropPrice(e.target.value)}
-                    className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs tabular-nums"
-                  />
-                </div>
-                <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1">
-                  <Plus className="w-4 h-4" />
-                  إضافة المحصول
-                </button>
-              </form>
+              {/* Add Crop using the unified zero-default CropForm */}
+              <div className="space-y-2 pt-3 border-t border-[#E6D8C6]">
+                <span className="block text-xs font-bold text-[#2A1A14]">
+                  إضافة محصول جديد لـ {tonbon.name}
+                </span>
+                <CropForm
+                  mode="add"
+                  roasteryId={tonbon.id}
+                  onSubmit={(payload) => addCrop(payload)}
+                />
+              </div>
             </div>
           )}
 

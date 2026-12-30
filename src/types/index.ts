@@ -64,25 +64,31 @@ export interface Roastery {
   instagram: string;
   address: string;
   logoText: string;
+  logoImage?: string;
   coverImage?: string;
   isOfficialSponsor?: boolean;
   status: 'approved' | 'pending' | 'rejected';
   createdAt: string;
 }
 
+export type CropRoastLevel = 'فاتح' | 'متوسط فاتح' | 'متوسط' | 'متوسط غامق' | 'غامق';
+export type CropSuitableFor = 'فلتر' | 'إسبريسو' | 'أومني';
+
 export interface Crop {
   id: string;
   roasteryId: string;
   name: string;
-  origin: string;
-  region: string;
-  process: string;
-  variety: string;
-  altitude: string;
-  roastLevel: 'فاتح' | 'متوسط فاتح' | 'متوسط' | 'متوسط غامق' | 'غامق';
-  tastingNotes: string[];
-  priceIQD: number;
-  weightGrams: number;
+  origin?: string;
+  region?: string;
+  process?: string;
+  variety?: string;
+  altitude?: string;
+  roastLevel?: CropRoastLevel;
+  suitableFor?: CropSuitableFor;
+  tastingNotes?: string[];
+  priceIQD?: number;
+  weightGrams?: number;
+  description?: string;
   photo?: string;
   available: boolean;
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ALL_ADMIN_PERMISSIONS,
   buildBrewPourStages,
+  buildCleanCropPayload,
   calculateBrewRatio,
   calculateCupCost,
   calculateSupplierTrialEndDate,
@@ -32,7 +33,9 @@ import {
   isCafeOfferExpired,
   isContestClosed,
   isEventExpired,
+  parseTastingNotesInput,
   runGlobalSearch,
+  sortRoasteriesSponsorFirst,
   validateIraqiPhone,
 } from './coffeeLogic';
 import {
@@ -42,6 +45,7 @@ import {
   Member,
   PassportStamp,
   PersonalBean,
+  Roastery,
   Supplier,
   TastingJournalEntry,
   UsedListing,
@@ -521,6 +525,113 @@ test('isCafeOfferExpired and getActiveCafeOffers filter out expired or missing-d
     ['o-active', 'o-today']
   );
 });
+
+test('parseTastingNotesInput splits Arabic/English separators, deduplicates, and caps at 10', () => {
+  assert.equal(parseTastingNotesInput(''), undefined);
+  assert.deepEqual(
+    parseTastingNotesInput('ياسمين، خوخ, شوكولاتة · ياسمين؛ كراميل'),
+    ['ياسمين', 'خوخ', 'شوكولاتة', 'كراميل']
+  );
+  const many = Array.from({ length: 15 }, (_, i) => `نكهة ${i + 1}`).join(',');
+  assert.equal(parseTastingNotesInput(many)?.length, 10);
+});
+
+test('buildCleanCropPayload omits all empty fields without injecting hardcoded defaults', () => {
+  const minimal = buildCleanCropPayload('r-tonbon', {
+    name: '  السيّاب  ',
+    origin: '   ',
+    region: '',
+    process: '',
+    variety: '',
+    altitude: '',
+    tastingNotesText: '  ',
+    roastLevel: '',
+    suitableFor: '',
+    weightGrams: '',
+    priceIQD: '',
+    description: '',
+    photo: '',
+    available: true,
+  });
+
+  assert.equal(minimal.roasteryId, 'r-tonbon');
+  assert.equal(minimal.name, 'السيّاب');
+  assert.equal(minimal.available, true);
+  assert.equal(minimal.origin, undefined);
+  assert.equal(minimal.region, undefined);
+  assert.equal(minimal.process, undefined);
+  assert.equal(minimal.variety, undefined);
+  assert.equal(minimal.altitude, undefined);
+  assert.equal(minimal.roastLevel, undefined);
+  assert.equal(minimal.suitableFor, undefined);
+  assert.equal(minimal.tastingNotes, undefined);
+  assert.equal(minimal.weightGrams, undefined);
+  assert.equal(minimal.priceIQD, undefined);
+  assert.equal(minimal.description, undefined);
+  assert.equal(minimal.photo, undefined);
+
+  const full = buildCleanCropPayload('r-tonbon', {
+    name: 'كولومبيا هويلا',
+    origin: 'كولومبيا',
+    region: 'هويلا',
+    process: 'مغسولة',
+    variety: 'كاتورا',
+    altitude: '1201–1380 م',
+    tastingNotesText: 'كراميل، تفاح أخضر',
+    roastLevel: 'متوسط',
+    suitableFor: 'فلتر',
+    weightGrams: '250',
+    priceIQD: '21000',
+    description: 'محصول متوازن للترشيح',
+    photo: 'data:image/webp;base64,abc',
+    available: false,
+  });
+
+  assert.equal(full.origin, 'كولومبيا');
+  assert.equal(full.altitude, '1201–1380 م');
+  assert.equal(full.roastLevel, 'متوسط');
+  assert.equal(full.suitableFor, 'فلتر');
+  assert.deepEqual(full.tastingNotes, ['كراميل', 'تفاح أخضر']);
+  assert.equal(full.weightGrams, 250);
+  assert.equal(full.priceIQD, 21000);
+  assert.equal(full.description, 'محصول متوازن للترشيح');
+  assert.equal(full.available, false);
+});
+
+test('sortRoasteriesSponsorFirst places official sponsor and TonBon first', () => {
+  const roasteries: Roastery[] = [
+    {
+      id: 'r-other',
+      name: 'محمصة بغداد',
+      city: 'بغداد',
+      about: 'محمصة محلية',
+      phone: '',
+      instagram: '',
+      address: '',
+      logoText: 'مب',
+      isOfficialSponsor: false,
+      status: 'approved',
+      createdAt: '2026-01-01',
+    },
+    {
+      id: 'r-tonbon',
+      name: 'محمصة طن بن',
+      city: 'البصرة',
+      about: 'الراعي الرسمي',
+      phone: '',
+      instagram: '',
+      address: '',
+      logoText: 'طب',
+      isOfficialSponsor: true,
+      status: 'approved',
+      createdAt: '2026-01-01',
+    },
+  ];
+  const sorted = sortRoasteriesSponsorFirst(roasteries);
+  assert.equal(sorted[0].id, 'r-tonbon');
+  assert.equal(sorted[1].id, 'r-other');
+});
+
 
 
 

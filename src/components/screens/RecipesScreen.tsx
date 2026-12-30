@@ -426,7 +426,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                   >
                     {crops.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} ({c.origin})
+                        {c.origin ? `${c.name} (${c.origin})` : c.name}
                       </option>
                     ))}
                     <option value="custom">محصول آخر (اكتب اسمه)</option>
@@ -641,7 +641,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                   <option value="الكل">كل المحاصيل</option>
                   {crops.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.origin})
+                      {c.origin ? `${c.name} (${c.origin})` : c.name}
                     </option>
                   ))}
                 </select>

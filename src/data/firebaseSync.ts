@@ -54,6 +54,8 @@ import {
   Contest,
   ContestEntry,
   Crop,
+  CropRoastLevel,
+  CropSuitableFor,
   EventItem,
   ExpertAnswer,
   ExpertQuestion,
@@ -276,37 +278,64 @@ export interface AuthenticatedPayload {
   adminStaff: AdminStaffRecord[];
 }
 
-const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => ({
-  id,
-  name: String(d.name || ''),
-  city: (d.city || 'بغداد') as IraqiGovernorate,
-  about: String(d.about || ''),
-  phone: String(d.phone || ''),
-  instagram: String(d.instagram || ''),
-  address: String(d.address || ''),
-  logoText: String(d.logoText || String(d.name || '').slice(0, 2)),
-  coverImage: d.coverImage ? String(d.coverImage) : undefined,
-  isOfficialSponsor: Boolean(d.isOfficialSponsor),
-  status: (d.status || 'approved') as Roastery['status'],
-  createdAt: toIsoDate(d.createdAt),
-});
+const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
+  const name = String(d.name || '');
+  const isTonBon = id === 'r-tonbon' || name.includes('طن بن') || name.toLowerCase().includes('tonbon');
+  const isOfficialSponsor =
+    typeof d.isOfficialSponsor === 'boolean' ? d.isOfficialSponsor : isTonBon;
+  return {
+    id,
+    name,
+    city: (d.city || 'بغداد') as IraqiGovernorate,
+    about: String(d.about || ''),
+    phone: String(d.phone || ''),
+    instagram: String(d.instagram || ''),
+    address: String(d.address || ''),
+    logoText: String(d.logoText || name.slice(0, 2)),
+    logoImage: d.logoImage ? String(d.logoImage) : undefined,
+    coverImage: d.coverImage ? String(d.coverImage) : undefined,
+    isOfficialSponsor,
+    status: (d.status || 'approved') as Roastery['status'],
+    createdAt: toIsoDate(d.createdAt),
+  };
+};
 
-const mapCrop = (id: string, d: Record<string, unknown>): Crop => ({
-  id,
-  roasteryId: String(d.roasteryId || ''),
-  name: String(d.name || ''),
-  origin: String(d.origin || ''),
-  region: String(d.region || ''),
-  process: String(d.process || ''),
-  variety: String(d.variety || ''),
-  altitude: String(d.altitude || ''),
-  roastLevel: (d.roastLevel || 'متوسط') as Crop['roastLevel'],
-  tastingNotes: Array.isArray(d.tastingNotes) ? d.tastingNotes.map(String) : [],
-  priceIQD: Number(d.priceIQD || 0),
-  weightGrams: Number(d.weightGrams || 250),
-  photo: d.photo ? String(d.photo) : undefined,
-  available: d.available !== false,
-});
+const mapCrop = (id: string, d: Record<string, unknown>): Crop => {
+  const cleanOptStr = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  };
+  const notes = Array.isArray(d.tastingNotes)
+    ? d.tastingNotes.map((n) => String(n).trim()).filter(Boolean)
+    : [];
+  const priceIQD =
+    typeof d.priceIQD === 'number' && Number.isFinite(d.priceIQD) && d.priceIQD >= 0
+      ? d.priceIQD
+      : undefined;
+  const weightGrams =
+    typeof d.weightGrams === 'number' && Number.isFinite(d.weightGrams) && d.weightGrams > 0
+      ? d.weightGrams
+      : undefined;
+  return {
+    id,
+    roasteryId: String(d.roasteryId || ''),
+    name: String(d.name || ''),
+    origin: cleanOptStr(d.origin),
+    region: cleanOptStr(d.region),
+    process: cleanOptStr(d.process),
+    variety: cleanOptStr(d.variety),
+    altitude: cleanOptStr(d.altitude),
+    roastLevel: cleanOptStr(d.roastLevel) as CropRoastLevel | undefined,
+    suitableFor: cleanOptStr(d.suitableFor) as CropSuitableFor | undefined,
+    tastingNotes: notes.length > 0 ? notes : undefined,
+    priceIQD,
+    weightGrams,
+    description: cleanOptStr(d.description),
+    photo: cleanOptStr(d.photo),
+    available: d.available !== false,
+  };
+};
 
 const mapGrinder = (id: string, d: Record<string, unknown>): Grinder => ({
   id,
@@ -451,7 +480,7 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
     configSnap,
   ] = await Promise.all([
     getDocs(query(collection(db, 'roasteries'), where('status', '==', 'approved'), limit(100))),
-    getDocs(query(collection(db, 'crops'), where('priceIQD', '>=', 0), limit(200))),
+    getDocs(query(collection(db, 'crops'), where('name', '>', ''), limit(200))),
     getDocs(query(collection(db, 'grinders'), where('type', 'in', ['يدوية', 'كهربائية', 'تجارية']), limit(100))),
     getDocs(query(collection(db, 'recipes'), where('doseGrams', '>', 0), limit(150))),
     getDocs(query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150))),
@@ -1198,7 +1227,8 @@ export async function createRoasteryInCloud(uid: string, roastery: Roastery, isA
         instagram: (roastery.instagram || '').slice(0, 120),
         address: (roastery.address || '').slice(0, 200),
         logoText: (roastery.logoText || roastery.name.slice(0, 2)).slice(0, 10),
-        coverImage: roastery.coverImage ? roastery.coverImage.slice(0, 210000) : '',
+        logoImage: roastery.logoImage ? roastery.logoImage.slice(0, 210000) : undefined,
+        coverImage: roastery.coverImage ? roastery.coverImage.slice(0, 210000) : undefined,
         isOfficialSponsor: isAdmin ? Boolean(roastery.isOfficialSponsor) : false,
         status: isAdmin ? roastery.status : 'pending',
         createdAt: serverTimestamp(),
@@ -1220,8 +1250,18 @@ export async function updateRoasteryInCloud(id: string, patch: Partial<Roastery>
     if (patch.phone !== undefined) update.phone = patch.phone.slice(0, 30);
     if (patch.instagram !== undefined) update.instagram = patch.instagram.slice(0, 120);
     if (patch.address !== undefined) update.address = patch.address.slice(0, 200);
-    if (patch.logoText !== undefined) update.logoText = patch.logoText.slice(0, 10);
-    if (patch.coverImage !== undefined) update.coverImage = (patch.coverImage || '').slice(0, 210000);
+    if (patch.logoText !== undefined) update.logoText = patch.logoText.trim().slice(0, 10);
+    if ('logoImage' in patch) {
+      const cleaned = (patch.logoImage || '').trim().slice(0, 210000);
+      update.logoImage = cleaned ? cleaned : deleteField();
+    }
+    if ('coverImage' in patch) {
+      const cleaned = (patch.coverImage || '').trim().slice(0, 210000);
+      update.coverImage = cleaned ? cleaned : deleteField();
+    }
+    if (patch.isOfficialSponsor !== undefined) {
+      update.isOfficialSponsor = Boolean(patch.isOfficialSponsor);
+    }
     if (patch.status !== undefined) update.status = patch.status;
     await updateDoc(doc(db, 'roasteries', safeId), update);
   } catch (error) {
@@ -1231,6 +1271,24 @@ export async function updateRoasteryInCloud(id: string, patch: Partial<Roastery>
 
 export async function createCropInCloud(uid: string, crop: Crop): Promise<void> {
   const safeId = sanitizeId(crop.id);
+  const optStr = (val: string | undefined, maxLen: number): string | undefined => {
+    if (!val) return undefined;
+    const t = val.trim().slice(0, maxLen);
+    return t.length > 0 ? t : undefined;
+  };
+  const notes = (crop.tastingNotes || [])
+    .map((n) => n.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+  const priceIQD =
+    typeof crop.priceIQD === 'number' && Number.isFinite(crop.priceIQD) && crop.priceIQD >= 0
+      ? Math.min(10000000, Math.round(crop.priceIQD))
+      : undefined;
+  const weightGrams =
+    typeof crop.weightGrams === 'number' && Number.isFinite(crop.weightGrams) && crop.weightGrams >= 1
+      ? Math.min(50000, Math.round(crop.weightGrams))
+      : undefined;
+
   try {
     await setDoc(
       doc(db, 'crops', safeId),
@@ -1238,16 +1296,18 @@ export async function createCropInCloud(uid: string, crop: Crop): Promise<void> 
         authorUid: uid,
         roasteryId: sanitizeId(crop.roasteryId),
         name: crop.name.trim().slice(0, 120),
-        origin: crop.origin.trim().slice(0, 80),
-        region: (crop.region || '').trim().slice(0, 80),
-        process: crop.process.trim().slice(0, 80),
-        variety: (crop.variety || '').trim().slice(0, 80),
-        altitude: (crop.altitude || '').trim().slice(0, 40),
-        roastLevel: (crop.roastLevel || 'متوسط').slice(0, 40),
-        tastingNotes: (crop.tastingNotes || []).slice(0, 10),
-        priceIQD: Math.max(0, Math.min(10000000, Number(crop.priceIQD) || 0)),
-        weightGrams: Math.max(10, Math.min(50000, Number(crop.weightGrams) || 250)),
-        photo: crop.photo ? crop.photo.slice(0, 210000) : '',
+        origin: optStr(crop.origin, 80),
+        region: optStr(crop.region, 80),
+        process: optStr(crop.process, 80),
+        variety: optStr(crop.variety, 80),
+        altitude: optStr(crop.altitude, 60),
+        roastLevel: optStr(crop.roastLevel, 40),
+        suitableFor: optStr(crop.suitableFor, 20),
+        tastingNotes: notes.length > 0 ? notes : undefined,
+        priceIQD,
+        weightGrams,
+        description: optStr(crop.description, 1000),
+        photo: optStr(crop.photo, 210000),
         available: crop.available !== false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1260,19 +1320,38 @@ export async function createCropInCloud(uid: string, crop: Crop): Promise<void> 
 
 export async function updateCropInCloud(id: string, patch: Partial<Crop>): Promise<void> {
   const safeId = sanitizeId(id);
+  const setOrDeleteStr = (key: string, val: string | undefined, maxLen: number, target: Record<string, unknown>) => {
+    const t = (val || '').trim().slice(0, maxLen);
+    target[key] = t.length > 0 ? t : deleteField();
+  };
   try {
     const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
     if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 120);
-    if (patch.origin !== undefined) update.origin = patch.origin.trim().slice(0, 80);
-    if (patch.region !== undefined) update.region = patch.region.trim().slice(0, 80);
-    if (patch.process !== undefined) update.process = patch.process.trim().slice(0, 80);
-    if (patch.variety !== undefined) update.variety = patch.variety.trim().slice(0, 80);
-    if (patch.altitude !== undefined) update.altitude = patch.altitude.trim().slice(0, 40);
-    if (patch.roastLevel !== undefined) update.roastLevel = patch.roastLevel.slice(0, 40);
-    if (patch.tastingNotes !== undefined) update.tastingNotes = patch.tastingNotes.slice(0, 10);
-    if (patch.priceIQD !== undefined) update.priceIQD = Math.max(0, Math.min(10000000, Number(patch.priceIQD) || 0));
-    if (patch.weightGrams !== undefined) update.weightGrams = Math.max(10, Math.min(50000, Number(patch.weightGrams) || 250));
-    if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
+    if ('origin' in patch) setOrDeleteStr('origin', patch.origin, 80, update);
+    if ('region' in patch) setOrDeleteStr('region', patch.region, 80, update);
+    if ('process' in patch) setOrDeleteStr('process', patch.process, 80, update);
+    if ('variety' in patch) setOrDeleteStr('variety', patch.variety, 80, update);
+    if ('altitude' in patch) setOrDeleteStr('altitude', patch.altitude, 60, update);
+    if ('roastLevel' in patch) setOrDeleteStr('roastLevel', patch.roastLevel, 40, update);
+    if ('suitableFor' in patch) setOrDeleteStr('suitableFor', patch.suitableFor, 20, update);
+    if ('tastingNotes' in patch) {
+      const notes = (patch.tastingNotes || []).map((n) => n.trim()).filter(Boolean).slice(0, 10);
+      update.tastingNotes = notes.length > 0 ? notes : deleteField();
+    }
+    if ('priceIQD' in patch) {
+      update.priceIQD =
+        typeof patch.priceIQD === 'number' && Number.isFinite(patch.priceIQD) && patch.priceIQD >= 0
+          ? Math.min(10000000, Math.round(patch.priceIQD))
+          : deleteField();
+    }
+    if ('weightGrams' in patch) {
+      update.weightGrams =
+        typeof patch.weightGrams === 'number' && Number.isFinite(patch.weightGrams) && patch.weightGrams >= 1
+          ? Math.min(50000, Math.round(patch.weightGrams))
+          : deleteField();
+    }
+    if ('description' in patch) setOrDeleteStr('description', patch.description, 1000, update);
+    if ('photo' in patch) setOrDeleteStr('photo', patch.photo, 210000, update);
     if (patch.available !== undefined) update.available = Boolean(patch.available);
     await updateDoc(doc(db, 'crops', safeId), update);
   } catch (error) {

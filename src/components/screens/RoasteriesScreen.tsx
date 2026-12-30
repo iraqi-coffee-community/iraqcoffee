@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ASSETS, IRAQI_GOVERNORATES } from '../../lib/constants';
-import { formatIQD, validateIraqiPhone } from '../../lib/coffeeLogic';
+import { formatIQD, sortRoasteriesSponsorFirst, validateIraqiPhone } from '../../lib/coffeeLogic';
 import { Crop, IraqiGovernorate, Roastery } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState } from '../ui/StateViews';
@@ -50,7 +50,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const [rError, setRError] = useState('');
 
   const approvedRoasteries = useMemo(
-    () => roasteries.filter((r) => r.status === 'approved'),
+    () => sortRoasteriesSponsorFirst(roasteries.filter((r) => r.status === 'approved')),
     [roasteries]
   );
 
@@ -107,6 +107,21 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
       }))
       .filter((group) => group.entries.length > 0);
 
+    const locationLine = [selectedCrop.origin, selectedCrop.region].filter(Boolean).join(' · ');
+    const cropSpecs: { label: string; value: string; accent?: boolean }[] = [];
+    if (selectedCrop.process) cropSpecs.push({ label: 'المعالجة', value: selectedCrop.process });
+    if (selectedCrop.variety) cropSpecs.push({ label: 'السلالة', value: selectedCrop.variety });
+    if (selectedCrop.altitude) cropSpecs.push({ label: 'الارتفاع', value: selectedCrop.altitude });
+    if (selectedCrop.roastLevel) cropSpecs.push({ label: 'درجة التحميص', value: selectedCrop.roastLevel });
+    if (selectedCrop.suitableFor) cropSpecs.push({ label: 'مناسب لـ', value: selectedCrop.suitableFor, accent: true });
+    if (selectedCrop.tastingNotes && selectedCrop.tastingNotes.length > 0) {
+      cropSpecs.push({
+        label: 'الإيحاءات',
+        value: selectedCrop.tastingNotes.join(' · '),
+        accent: true,
+      });
+    }
+
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
@@ -121,24 +136,30 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
         </div>
 
         <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-          <AppImage src={selectedCrop.photo} alt={selectedCrop.name} className="w-full h-56 object-cover" />
+          {selectedCrop.photo && (
+            <AppImage src={selectedCrop.photo} alt={selectedCrop.name} className="w-full h-56 object-cover" />
+          )}
           <div className="p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedCrop.name}</h2>
-                <p className="text-xs text-[#7A675C] mt-0.5">
-                  {selectedCrop.origin} · {selectedCrop.region}
-                </p>
+                {locationLine && <p className="text-xs text-[#7A675C] mt-0.5">{locationLine}</p>}
               </div>
-              <div className="text-end">
-                <div className="font-heading text-lg font-bold text-[#8E1B1B] tabular-nums">
-                  {formatIQD(selectedCrop.priceIQD)}
+              {(selectedCrop.priceIQD !== undefined || selectedCrop.weightGrams !== undefined) && (
+                <div className="text-end shrink-0">
+                  {selectedCrop.priceIQD !== undefined && (
+                    <div className="font-heading text-lg font-bold text-[#8E1B1B] tabular-nums">
+                      {formatIQD(selectedCrop.priceIQD)}
+                    </div>
+                  )}
+                  {selectedCrop.weightGrams !== undefined && (
+                    <div className="text-xs text-[#7A675C] tabular-nums">{selectedCrop.weightGrams} غرام</div>
+                  )}
                 </div>
-                <div className="text-xs text-[#7A675C] tabular-nums">{selectedCrop.weightGrams} غرام</div>
-              </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-semibold">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               {selectedCrop.available ? (
                 <span className="inline-flex items-center gap-1 text-[#2A1A14]">
                   <CheckCircle2 className="w-4 h-4 text-[#8E1B1B]" />
@@ -147,32 +168,45 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
               ) : (
                 <span className="inline-flex items-center gap-1 text-[#7A675C]">
                   <XCircle className="w-4 h-4 text-[#7A675C]" />
-                  غير متوفر مؤقتاً
+                  نفد مؤقتاً
                 </span>
               )}
-              <span>·</span>
-              <span className="text-[#7A675C]">درجة التحميص: {selectedCrop.roastLevel}</span>
+              {selectedCrop.suitableFor && (
+                <>
+                  <span>·</span>
+                  <span className="text-[#8E1B1B]">مناسب لـ: {selectedCrop.suitableFor}</span>
+                </>
+              )}
+              {selectedCrop.roastLevel && (
+                <>
+                  <span>·</span>
+                  <span className="text-[#7A675C]">التحميص: {selectedCrop.roastLevel}</span>
+                </>
+              )}
             </div>
 
-            {/* Specs Grid */}
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="p-3 rounded-xl bg-[#F6EDE0]">
-                <span className="text-[#7A675C] block">المعالجة</span>
-                <strong className="text-[#2A1A14] mt-0.5 block">{selectedCrop.process}</strong>
+            {selectedCrop.description && (
+              <div className="p-3.5 rounded-xl bg-[#F6EDE0]/65 border border-[#E6D8C6]/80 space-y-1">
+                <span className="block text-[11px] font-bold text-[#7A675C]">نبذة عن المحصول</span>
+                <p className="text-sm text-[#2A1A14]/90 leading-relaxed whitespace-pre-line">
+                  {selectedCrop.description}
+                </p>
               </div>
-              <div className="p-3 rounded-xl bg-[#F6EDE0]">
-                <span className="text-[#7A675C] block">السلالة</span>
-                <strong className="text-[#2A1A14] mt-0.5 block">{selectedCrop.variety}</strong>
+            )}
+
+            {/* Specs Grid — only non-empty fields are displayed */}
+            {cropSpecs.length > 0 && (
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                {cropSpecs.map((spec) => (
+                  <div key={spec.label} className="p-3 rounded-xl bg-[#F6EDE0]">
+                    <span className="text-[#7A675C] block">{spec.label}</span>
+                    <strong className={`${spec.accent ? 'text-[#8E1B1B]' : 'text-[#2A1A14]'} mt-0.5 block`}>
+                      {spec.value}
+                    </strong>
+                  </div>
+                ))}
               </div>
-              <div className="p-3 rounded-xl bg-[#F6EDE0]">
-                <span className="text-[#7A675C] block">الارتفاع</span>
-                <strong className="text-[#2A1A14] mt-0.5 block">{selectedCrop.altitude}</strong>
-              </div>
-              <div className="p-3 rounded-xl bg-[#F6EDE0]">
-                <span className="text-[#7A675C] block">الإيحاءات</span>
-                <strong className="text-[#8E1B1B] mt-0.5 block">{selectedCrop.tastingNotes.join(' · ')}</strong>
-              </div>
-            </div>
+            )}
 
             {/* Community Grind Settings per Grinder */}
             <div className="space-y-3 pt-2 border-t border-[#E6D8C6]">
@@ -247,25 +281,36 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
         </button>
 
         <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-          <AppImage
-            src={selectedRoastery.coverImage}
-            alt={selectedRoastery.name}
-            className="w-full h-48 object-cover"
-          />
+          {selectedRoastery.coverImage && (
+            <AppImage
+              src={selectedRoastery.coverImage}
+              alt={selectedRoastery.name}
+              className="w-full h-48 object-cover"
+            />
+          )}
           <div className="p-5 space-y-3">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                {selectedRoastery.isOfficialSponsor && (
-                  <p className="text-xs font-bold text-[#C49A3F] flex items-center gap-1 mb-0.5">
-                    <Award className="w-4 h-4" />
-                    الراعي الرسمي لمجتمع القهوة العراقي
-                  </p>
+              <div className="flex items-start gap-3">
+                {selectedRoastery.logoImage && (
+                  <AppImage
+                    src={selectedRoastery.logoImage}
+                    alt={`شعار ${selectedRoastery.name}`}
+                    className="w-12 h-12 rounded-xl object-cover border border-[#E6D8C6] shrink-0"
+                  />
                 )}
-                <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedRoastery.name}</h2>
-                <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
-                  <MapPin className="w-3.5 h-3.5" />
-                  {selectedRoastery.address}
-                </p>
+                <div>
+                  {selectedRoastery.isOfficialSponsor && (
+                    <p className="text-xs font-bold text-[#C49A3F] flex items-center gap-1 mb-0.5">
+                      <Award className="w-4 h-4" />
+                      الراعي الرسمي لمجتمع القهوة العراقي
+                    </p>
+                  )}
+                  <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedRoastery.name}</h2>
+                  <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
+                    <MapPin className="w-3.5 h-3.5" />
+                    {selectedRoastery.address}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -307,38 +352,49 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
             <EmptyState title="لا توجد محاصيل مضافة بعد" />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {roasteryCrops.map((crop) => (
-                <button
-                  key={crop.id}
-                  type="button"
-                  onClick={() => setSelectedCropId(crop.id)}
-                  className="text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden hover:border-[#C49A3F] transition-colors flex flex-col"
-                >
-                  <AppImage src={crop.photo} alt={crop.name} className="w-full h-36 object-cover" />
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-2">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="font-heading text-base font-bold text-[#2A1A14]">{crop.name}</h4>
-                        <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">
-                          {formatIQD(crop.priceIQD)}
-                        </span>
+              {roasteryCrops.map((crop) => {
+                const metaLine = [crop.origin, crop.process, crop.roastLevel, crop.suitableFor]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <button
+                    key={crop.id}
+                    type="button"
+                    onClick={() => setSelectedCropId(crop.id)}
+                    className="text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden hover:border-[#C49A3F] transition-colors flex flex-col"
+                  >
+                    {crop.photo && (
+                      <AppImage src={crop.photo} alt={crop.name} className="w-full h-36 object-cover" />
+                    )}
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-heading text-base font-bold text-[#2A1A14]">{crop.name}</h4>
+                          {crop.priceIQD !== undefined && (
+                            <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">
+                              {formatIQD(crop.priceIQD)}
+                            </span>
+                          )}
+                        </div>
+                        {metaLine && <p className="text-xs text-[#7A675C] mt-0.5">{metaLine}</p>}
+                        {crop.tastingNotes && crop.tastingNotes.length > 0 && (
+                          <p className="text-xs text-[#2A1A14]/85 mt-1.5 line-clamp-1">
+                            {crop.tastingNotes.join(' · ')}
+                          </p>
+                        )}
                       </div>
-                      <p className="text-xs text-[#7A675C] mt-0.5">
-                        {crop.origin} · {crop.process} · {crop.roastLevel}
-                      </p>
-                      <p className="text-xs text-[#2A1A14]/85 mt-1.5 line-clamp-1">
-                        {crop.tastingNotes.join(' · ')}
-                      </p>
+                      <div className="flex items-center justify-between text-[11px] pt-2 border-t border-[#E6D8C6]/60">
+                        <span className={crop.available ? 'text-[#8E1B1B] font-semibold' : 'text-[#7A675C]'}>
+                          {crop.available ? 'متوفر' : 'نفد'}
+                        </span>
+                        {crop.weightGrams !== undefined && (
+                          <span className="text-[#7A675C] tabular-nums">{crop.weightGrams}g</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] pt-2 border-t border-[#E6D8C6]/60">
-                      <span className={crop.available ? 'text-[#8E1B1B] font-semibold' : 'text-[#7A675C]'}>
-                        {crop.available ? 'متوفر' : 'غير متوفر'}
-                      </span>
-                      <span className="text-[#7A675C] tabular-nums">{crop.weightGrams}g</span>
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
@@ -455,7 +511,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                 r.isOfficialSponsor ? 'border-[#C49A3F] shadow-xs' : 'border-[#E6D8C6] hover:border-[#C49A3F]'
               }`}
             >
-              <AppImage src={r.coverImage} alt={r.name} className="w-full h-40 object-cover" />
+              {r.coverImage && (
+                <AppImage src={r.coverImage} alt={r.name} className="w-full h-40 object-cover" />
+              )}
               <div className="p-4 space-y-1.5">
                 {r.isOfficialSponsor && (
                   <div className="text-xs font-bold text-[#C49A3F] flex items-center gap-1">
@@ -464,8 +522,17 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-heading text-lg font-bold text-[#2A1A14]">{r.name}</h3>
-                  <span className="text-xs font-semibold text-[#8E1B1B] flex items-center gap-1">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {r.logoImage && (
+                      <AppImage
+                        src={r.logoImage}
+                        alt={`شعار ${r.name}`}
+                        className="w-9 h-9 rounded-lg object-cover border border-[#E6D8C6] shrink-0"
+                      />
+                    )}
+                    <h3 className="font-heading text-lg font-bold text-[#2A1A14] truncate">{r.name}</h3>
+                  </div>
+                  <span className="text-xs font-semibold text-[#8E1B1B] flex items-center gap-1 shrink-0">
                     <Coffee className="w-3.5 h-3.5" />
                     {count} محاصيل
                   </span>

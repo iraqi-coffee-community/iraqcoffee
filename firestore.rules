@@ -216,7 +216,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerUid', 'name', 'city', 'about', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'name', 'city', 'about', 'phone', 'instagram', 'address',
-          'logoText', 'coverImage', 'isOfficialSponsor', 'status', 'createdAt', 'updatedAt'
+          'logoText', 'logoImage', 'coverImage', 'isOfficialSponsor', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && isValidString(data.name, 2, 120)
@@ -226,6 +226,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'instagram', 120)
         && isValidOptionalString(data, 'address', 200)
         && isValidOptionalString(data, 'logoText', 10)
+        && isValidOptionalString(data, 'logoImage', 210000)
         && isValidOptionalString(data, 'coverImage', 210000)
         && isValidOptionalBool(data, 'isOfficialSponsor')
         && data.status in ['pending', 'approved', 'rejected']
@@ -235,26 +236,28 @@ service cloud.firestore {
 
     function isValidCrop(data) {
       return data.keys().hasAll([
-          'authorUid', 'roasteryId', 'name', 'origin', 'process',
-          'priceIQD', 'weightGrams', 'available', 'createdAt', 'updatedAt'
+          'authorUid', 'roasteryId', 'name', 'available', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'authorUid', 'roasteryId', 'name', 'origin', 'region', 'process',
-          'variety', 'altitude', 'roastLevel', 'tastingNotes', 'priceIQD',
-          'weightGrams', 'photo', 'available', 'createdAt', 'updatedAt'
+          'variety', 'altitude', 'roastLevel', 'suitableFor', 'tastingNotes',
+          'priceIQD', 'weightGrams', 'description', 'photo', 'available',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorUid)
         && isValidId(data.roasteryId)
         && isValidString(data.name, 2, 120)
-        && isValidString(data.origin, 2, 80)
+        && isValidOptionalString(data, 'origin', 80)
         && isValidOptionalString(data, 'region', 80)
-        && isValidString(data.process, 2, 80)
+        && isValidOptionalString(data, 'process', 80)
         && isValidOptionalString(data, 'variety', 80)
-        && isValidOptionalString(data, 'altitude', 40)
-        && isValidOptionalString(data, 'roastLevel', 40)
+        && isValidOptionalString(data, 'altitude', 60)
+        && (!('roastLevel' in data) || data.roastLevel in ['فاتح', 'متوسط فاتح', 'متوسط', 'متوسط غامق', 'غامق'])
+        && (!('suitableFor' in data) || data.suitableFor in ['فلتر', 'إسبريسو', 'أومني'])
         && isValidStringList(data, 'tastingNotes', 10)
-        && data.priceIQD is number && data.priceIQD >= 0 && data.priceIQD <= 10000000
-        && data.weightGrams is number && data.weightGrams >= 10 && data.weightGrams <= 50000
+        && isValidOptionalNumber(data, 'priceIQD', 0, 10000000)
+        && isValidOptionalNumber(data, 'weightGrams', 1, 50000)
+        && isValidOptionalString(data, 'description', 1000)
         && isValidOptionalString(data, 'photo', 210000)
         && data.available is bool
         && data.createdAt is timestamp
@@ -845,7 +848,7 @@ service cloud.firestore {
             isOwner(existing().ownerUid)
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'city', 'about', 'phone', 'instagram', 'address', 'logoText', 'coverImage', 'updatedAt'
+              'name', 'city', 'about', 'phone', 'instagram', 'address', 'logoText', 'logoImage', 'coverImage', 'updatedAt'
             ])
           )
         );
@@ -854,7 +857,7 @@ service cloud.firestore {
 
     match /crops/{cropId} {
       allow get: if isValidId(cropId);
-      allow list: if resource.data.priceIQD >= 0;
+      allow list: if resource.data.name > '';
       allow create: if isValidId(cropId)
         && isVerifiedUser()
         && isValidCrop(incoming())
@@ -873,7 +876,8 @@ service cloud.firestore {
             isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'origin', 'region', 'process', 'variety', 'altitude',
-              'roastLevel', 'tastingNotes', 'priceIQD', 'weightGrams', 'photo', 'available', 'updatedAt'
+              'roastLevel', 'suitableFor', 'tastingNotes', 'priceIQD',
+              'weightGrams', 'description', 'photo', 'available', 'updatedAt'
             ])
           )
         );

@@ -7,6 +7,8 @@ import {
   CafeRating,
   CommunityPost,
   Crop,
+  CropRoastLevel,
+  CropSuitableFor,
   JobPosting,
   Member,
   MemberLevel,
@@ -14,6 +16,7 @@ import {
   PersonalBean,
   PersonalBeanRecipe,
   Recipe,
+  Roastery,
   Supplier,
   TastingJournalEntry,
   UsedListing,
@@ -437,8 +440,13 @@ export function runGlobalSearch(
     crops: data.crops.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
-        c.origin.toLowerCase().includes(q) ||
-        c.tastingNotes.some((n) => n.toLowerCase().includes(q))
+        (c.origin || '').toLowerCase().includes(q) ||
+        (c.region || '').toLowerCase().includes(q) ||
+        (c.process || '').toLowerCase().includes(q) ||
+        (c.variety || '').toLowerCase().includes(q) ||
+        (c.suitableFor || '').toLowerCase().includes(q) ||
+        (c.description || '').toLowerCase().includes(q) ||
+        (c.tastingNotes || []).some((n) => n.toLowerCase().includes(q))
     ),
     recipes: data.recipes.filter(
       (r) =>
@@ -905,6 +913,118 @@ export function getAllowedAdminTabs(profile: AdminAccessProfile | null | undefin
   if (profile.isSuperAdmin) tabs.push('staff');
 
   return tabs;
+}
+
+export const CROP_ROAST_LEVELS: CropRoastLevel[] = [
+  'فاتح',
+  'متوسط فاتح',
+  'متوسط',
+  'متوسط غامق',
+  'غامق',
+];
+
+export const CROP_SUITABLE_FOR_OPTIONS: CropSuitableFor[] = ['فلتر', 'إسبريسو', 'أومني'];
+
+/**
+ * Splits a comma-separated (Arabic or English comma / middle dot) tasting notes string
+ * into trimmed, deduplicated notes (max 10). Returns undefined when empty.
+ */
+export function parseTastingNotesInput(input: string): string[] | undefined {
+  const parts = input
+    .split(/[,،·;؛]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const unique = Array.from(new Set(parts)).slice(0, 10);
+  return unique.length > 0 ? unique : undefined;
+}
+
+export interface CropFormDraft {
+  name: string;
+  origin: string;
+  region: string;
+  process: string;
+  variety: string;
+  altitude: string;
+  tastingNotesText: string;
+  roastLevel: CropRoastLevel | '';
+  suitableFor: CropSuitableFor | '';
+  weightGrams: string;
+  priceIQD: string;
+  description: string;
+  photo: string;
+  available: boolean;
+}
+
+/**
+ * Converts a CropFormDraft into a clean Crop payload with ZERO default values:
+ * any empty field is explicitly undefined so it is never saved to Firestore or shown on the crop page.
+ */
+export function buildCleanCropPayload(
+  roasteryId: string,
+  draft: CropFormDraft
+): Omit<Crop, 'id'> {
+  const cleanStr = (val: string, maxLen: number): string | undefined => {
+    const trimmed = val.trim().slice(0, maxLen);
+    return trimmed.length > 0 ? trimmed : undefined;
+  };
+
+  const parsedWeight = draft.weightGrams.trim() !== '' ? Number(draft.weightGrams.trim()) : NaN;
+  const weightGrams =
+    Number.isFinite(parsedWeight) && parsedWeight >= 1 && parsedWeight <= 50000
+      ? Math.round(parsedWeight)
+      : undefined;
+
+  const parsedPrice = draft.priceIQD.trim() !== '' ? Number(draft.priceIQD.trim()) : NaN;
+  const priceIQD =
+    Number.isFinite(parsedPrice) && parsedPrice >= 0 && parsedPrice <= 10000000
+      ? Math.round(parsedPrice)
+      : undefined;
+
+  const roastLevel = CROP_ROAST_LEVELS.includes(draft.roastLevel as CropRoastLevel)
+    ? (draft.roastLevel as CropRoastLevel)
+    : undefined;
+
+  const suitableFor = CROP_SUITABLE_FOR_OPTIONS.includes(draft.suitableFor as CropSuitableFor)
+    ? (draft.suitableFor as CropSuitableFor)
+    : undefined;
+
+  return {
+    roasteryId,
+    name: draft.name.trim().slice(0, 120),
+    origin: cleanStr(draft.origin, 80),
+    region: cleanStr(draft.region, 80),
+    process: cleanStr(draft.process, 80),
+    variety: cleanStr(draft.variety, 80),
+    altitude: cleanStr(draft.altitude, 60),
+    roastLevel,
+    suitableFor,
+    tastingNotes: parseTastingNotesInput(draft.tastingNotesText),
+    weightGrams,
+    priceIQD,
+    description: cleanStr(draft.description, 1000),
+    photo: cleanStr(draft.photo, 210000),
+    available: draft.available,
+  };
+}
+
+export function isTonBonRoastery(roastery: Pick<Roastery, 'id' | 'name'>): boolean {
+  const n = (roastery.name || '').trim();
+  return roastery.id === 'r-tonbon' || n.includes('طن بن') || n.toLowerCase().includes('tonbon');
+}
+
+/**
+ * Sorts roasteries so official sponsors always appear first (with TonBon Roastery prioritized first).
+ */
+export function sortRoasteriesSponsorFirst(roasteries: Roastery[]): Roastery[] {
+  return [...roasteries].sort((a, b) => {
+    const aSponsor = a.isOfficialSponsor === true ? 1 : 0;
+    const bSponsor = b.isOfficialSponsor === true ? 1 : 0;
+    if (bSponsor !== aSponsor) return bSponsor - aSponsor;
+    const aTonbon = isTonBonRoastery(a) ? 1 : 0;
+    const bTonbon = isTonBonRoastery(b) ? 1 : 0;
+    if (bTonbon !== aTonbon) return bTonbon - aTonbon;
+    return 0;
+  });
 }
 
 

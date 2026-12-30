@@ -179,22 +179,27 @@ export const HomeScreen: React.FC = () => {
                     <h3 className="text-xs font-semibold text-[#7A675C]">
                       {t.sections.roasteries} ({searchResults.crops.length})
                     </h3>
-                    {searchResults.crops.slice(0, 4).map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => navigate({ name: 'roasteries', roasteryId: c.roasteryId, cropId: c.id })}
-                        className="w-full min-h-[48px] px-3 py-2 rounded-xl hover:bg-[#F6EDE0] flex items-center justify-between text-start transition-colors"
-                      >
-                        <div>
-                          <div className="text-sm font-semibold text-[#2A1A14]">{c.name}</div>
-                          <div className="text-xs text-[#7A675C]">
-                            {c.origin} · {c.process}
+                    {searchResults.crops.slice(0, 4).map((c) => {
+                      const meta = [c.origin, c.process, c.suitableFor].filter(Boolean).join(' · ');
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => navigate({ name: 'roasteries', roasteryId: c.roasteryId, cropId: c.id })}
+                          className="w-full min-h-[48px] px-3 py-2 rounded-xl hover:bg-[#F6EDE0] flex items-center justify-between text-start transition-colors"
+                        >
+                          <div>
+                            <div className="text-sm font-semibold text-[#2A1A14]">{c.name}</div>
+                            {meta && <div className="text-xs text-[#7A675C]">{meta}</div>}
                           </div>
-                        </div>
-                        <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">{formatIQD(c.priceIQD)}</span>
-                      </button>
-                    ))}
+                          {c.priceIQD !== undefined && (
+                            <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">
+                              {formatIQD(c.priceIQD)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
