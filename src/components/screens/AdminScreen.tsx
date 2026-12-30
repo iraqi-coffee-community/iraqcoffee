@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ASSETS, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
+import { ASSETS, EXPERT_SPECIALTIES, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
 import {
   ADMIN_PERMISSION_META,
   formatIQD,
@@ -28,10 +28,16 @@ import {
   getSupplierSubscriptionInfo,
   isTonBonRoastery,
 } from '../../lib/coffeeLogic';
+import {
+  formatBaghdadDateTime,
+  formatRelativeBaghdadTime,
+  getBaghdadDateIso,
+} from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
 import {
   AdminPanelTab,
   Crop,
+  ExpertSpecialty,
   IraqiGovernorate,
   MemberLevel,
   Supplier,
@@ -189,6 +195,7 @@ export const AdminScreen: React.FC = () => {
     suppliers,
     consultations,
     premiumRequests,
+    expertRequests,
     reports,
     config,
     adminSetMarketStatus,
@@ -203,6 +210,8 @@ export const AdminScreen: React.FC = () => {
     adminResolveReport,
     adminToggleHideCafeRating,
     adminToggleVerified,
+    adminSetMemberExpert,
+    adminResolveExpertRequest,
     adminSetPremiumExpiry,
     adminUpdateMemberPoints,
     adminDeleteMember,
@@ -215,6 +224,7 @@ export const AdminScreen: React.FC = () => {
     adminCreateContest,
     adminCreateLesson,
     showToast,
+    lang,
     t,
   } = useApp();
 
@@ -228,12 +238,15 @@ export const AdminScreen: React.FC = () => {
     }
   }, [allowedTabs, tab]);
 
-  // Members filters & inline points/delete state
+  // Members filters & inline points/delete/expert state
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('الكل');
   const [govFilter, setGovFilter] = useState('الكل');
   const [pointsDraft, setPointsDraft] = useState<Record<string, string>>({});
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
+  const [editingExpertMemberId, setEditingExpertMemberId] = useState<string | null>(null);
+  const [expertSpecsDraft, setExpertSpecsDraft] = useState<ExpertSpecialty[]>([]);
+  const [expertRejectNotes, setExpertRejectNotes] = useState<Record<string, string>>({});
 
   // TonBon & Content state
   const tonbon =
@@ -270,7 +283,7 @@ export const AdminScreen: React.FC = () => {
 
   // Create Event / Contest / Lesson
   const [evTitle, setEvTitle] = useState('');
-  const [evDate, setEvDate] = useState(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+  const [evDate, setEvDate] = useState(getBaghdadDateIso(new Date(Date.now() + 7 * 86400000)));
   const [evGov, setEvGov] = useState<IraqiGovernorate>('البصرة');
   const [ctTitle, setCtTitle] = useState('');
   const [ctPrize, setCtPrize] = useState('500,000 د.ع + محاصيل طن بن');
@@ -310,10 +323,12 @@ export const AdminScreen: React.FC = () => {
   const supplierLocationProposals = suppliers.filter((s) => isValidIraqCoords(s.proposedLat, s.proposedLng));
   const approvedSuppliers = suppliers.filter((s) => s.status === 'approved');
   const pendingPremium = premiumRequests.filter((p) => p.status === 'pending');
+  const pendingExpertRequests = expertRequests.filter((r) => r.status === 'pending');
   const pendingConsults = consultations.filter((c) => c.status === 'pending');
   const pendingReports = reports.filter((r) => r.status === 'pending');
 
   const totalPending =
+    (adminProfile.isSuperAdmin ? pendingExpertRequests.length : 0) +
     (canCafes ? pendingCafes.length + cafeLocationProposals.length : 0) +
     (canSuppliers ? pendingSuppliers.length + supplierLocationProposals.length : 0) +
     (canMarket ? pendingMarket.length : 0) +
@@ -372,7 +387,7 @@ export const AdminScreen: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `iqc-members-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `iqc-members-${getBaghdadDateIso()}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -525,8 +540,20 @@ export const AdminScreen: React.FC = () => {
                     <tr key={m.id} className="hover:bg-[#F6EDE0]/40 align-top">
                       <td className="p-2.5">
                         <div className="font-mono text-[11px] font-semibold text-[#8E1B1B]">{m.memberNumber}</div>
-                        <div className="font-bold text-[#2A1A14] truncate">{m.fullName}</div>
+                        <div className="font-bold text-[#2A1A14] truncate flex items-center gap-1">
+                          <span className="truncate">{m.fullName}</span>
+                          {m.isExpert && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#C49A3F]/25 text-[#6F4F0F] text-[9px] font-bold shrink-0">
+                              خبير معتمد
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-[#7A675C] truncate">{m.workplace || '-'}</div>
+                        {m.isExpert && m.expertSpecialties && m.expertSpecialties.length > 0 && (
+                          <div className="text-[10px] text-[#8E1B1B] mt-0.5">
+                            {m.expertSpecialties.join(' · ')}
+                          </div>
+                        )}
                       </td>
                       <td className="p-2.5">
                         <div className="font-medium text-[#2A1A14] leading-snug">{m.category}</div>
@@ -554,6 +581,87 @@ export const AdminScreen: React.FC = () => {
                             <BadgeCheck className="w-3.5 h-3.5" />
                             <span>{m.verified ? 'موثّق' : 'توثيق'}</span>
                           </button>
+                          {adminProfile.isSuperAdmin && (
+                            <div className="space-y-1">
+                              {editingExpertMemberId === m.id ? (
+                                <div className="p-2 rounded-lg bg-[#FDF6E7] border border-[#C49A3F] space-y-1.5">
+                                  <div className="text-[10px] font-bold text-[#6F4F0F]">تخصصات الخبير:</div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {EXPERT_SPECIALTIES.map((spec) => {
+                                      const on = expertSpecsDraft.includes(spec);
+                                      return (
+                                        <button
+                                          key={spec}
+                                          type="button"
+                                          onClick={() =>
+                                            setExpertSpecsDraft((prev) =>
+                                              prev.includes(spec)
+                                                ? prev.filter((s) => s !== spec)
+                                                : [...prev, spec]
+                                            )
+                                          }
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                            on
+                                              ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                                              : 'bg-white text-[#2A1A14] border-[#E6D8C6]'
+                                          }`}
+                                        >
+                                          {spec}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="flex gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await adminSetMemberExpert(m.id, true, expertSpecsDraft);
+                                        setEditingExpertMemberId(null);
+                                      }}
+                                      className="flex-1 py-1 rounded bg-[#8E1B1B] text-white text-[10px] font-bold"
+                                    >
+                                      حفظ كخبير
+                                    </button>
+                                    {m.isExpert && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await adminSetMemberExpert(m.id, false, []);
+                                          setEditingExpertMemberId(null);
+                                        }}
+                                        className="px-2 py-1 rounded border border-[#8E1B1B]/40 bg-white text-[#8E1B1B] text-[10px] font-bold"
+                                      >
+                                        إلغاء الخبير
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingExpertMemberId(null)}
+                                      className="px-1.5 py-1 rounded border border-[#E6D8C6] bg-white text-[10px] text-[#7A675C]"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingExpertMemberId(m.id);
+                                    setExpertSpecsDraft(m.expertSpecialties || []);
+                                  }}
+                                  className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border inline-flex items-center justify-center gap-1 ${
+                                    m.isExpert
+                                      ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
+                                      : 'bg-white text-[#6F4F0F] border-[#C49A3F]/60'
+                                  }`}
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  <span>{m.isExpert ? 'تعديل / إلغاء الخبير' : 'تعيين خبير'}</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                           <div className="flex items-center gap-1">
                             <input
                               type="number"
@@ -626,8 +734,20 @@ export const AdminScreen: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="font-mono text-[11px] font-semibold text-[#8E1B1B]">{m.memberNumber}</div>
-                      <div className="font-bold text-sm text-[#2A1A14]">{m.fullName}</div>
+                      <div className="font-bold text-sm text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                        <span>{m.fullName}</span>
+                        {m.isExpert && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#C49A3F]/25 text-[#6F4F0F] text-[10px] font-bold">
+                            خبير معتمد
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-[#7A675C]">{m.category} · {m.governorate}</div>
+                      {m.isExpert && m.expertSpecialties && m.expertSpecialties.length > 0 && (
+                        <div className="text-[11px] text-[#8E1B1B] mt-0.5">
+                          {m.expertSpecialties.join(' · ')}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -642,6 +762,87 @@ export const AdminScreen: React.FC = () => {
                       <span>{m.verified ? 'موثّق' : 'توثيق'}</span>
                     </button>
                   </div>
+                  {adminProfile.isSuperAdmin && (
+                    <div className="space-y-2">
+                      {editingExpertMemberId === m.id ? (
+                        <div className="p-2.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F] space-y-2">
+                          <div className="text-xs font-bold text-[#6F4F0F]">تحديد تخصصات الخبير:</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {EXPERT_SPECIALTIES.map((spec) => {
+                              const on = expertSpecsDraft.includes(spec);
+                              return (
+                                <button
+                                  key={spec}
+                                  type="button"
+                                  onClick={() =>
+                                    setExpertSpecsDraft((prev) =>
+                                      prev.includes(spec)
+                                        ? prev.filter((s) => s !== spec)
+                                        : [...prev, spec]
+                                    )
+                                  }
+                                  className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border ${
+                                    on
+                                      ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                                      : 'bg-white text-[#2A1A14] border-[#E6D8C6]'
+                                  }`}
+                                >
+                                  {spec}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await adminSetMemberExpert(m.id, true, expertSpecsDraft);
+                                setEditingExpertMemberId(null);
+                              }}
+                              className="flex-1 min-h-[38px] rounded-lg bg-[#8E1B1B] text-white text-xs font-bold"
+                            >
+                              حفظ كخبير
+                            </button>
+                            {m.isExpert && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await adminSetMemberExpert(m.id, false, []);
+                                  setEditingExpertMemberId(null);
+                                }}
+                                className="min-h-[38px] px-3 rounded-lg border border-[#8E1B1B]/40 bg-white text-[#8E1B1B] text-xs font-bold"
+                              >
+                                إلغاء الخبير
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingExpertMemberId(null)}
+                              className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingExpertMemberId(m.id);
+                            setExpertSpecsDraft(m.expertSpecialties || []);
+                          }}
+                          className={`w-full min-h-[40px] rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 ${
+                            m.isExpert
+                              ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
+                              : 'bg-[#FDF6E7] text-[#6F4F0F] border-[#C49A3F]/60'
+                          }`}
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>{m.isExpert ? 'تعديل / إلغاء الخبير' : 'تعيين خبير'}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-xs bg-[#F6EDE0]/60 rounded-xl px-3 py-2">
                     <span className="font-mono tabular-nums" dir="ltr">{m.phone}</span>
                     <span className="text-[#2F6F4E] font-medium">
@@ -723,6 +924,91 @@ export const AdminScreen: React.FC = () => {
       {/* TAB 2: PENDING REQUESTS MODERATION QUEUE */}
       {tab === 'requests' && (
         <section className="space-y-4">
+          {/* Certified Expert Role Requests (Super Admin Only) */}
+          {adminProfile.isSuperAdmin && (
+            <div
+              data-testid="admin-pending-expert-requests"
+              className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4 space-y-3"
+            >
+              <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#C49A3F]" />
+                <span>طلبات صفة الخبير ({pendingExpertRequests.length})</span>
+              </h3>
+              {pendingExpertRequests.length === 0 ? (
+                <p className="text-xs text-[#7A675C]">لا توجد طلبات خبير معلقة حالياً.</p>
+              ) : (
+                pendingExpertRequests.map((req) => {
+                  const applicant = members.find((m) => m.id === req.memberId);
+                  return (
+                    <div
+                      key={req.id}
+                      className="p-3.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/60 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2 flex-wrap">
+                        <div>
+                          <div className="text-sm font-bold text-[#2A1A14]">
+                            {req.memberName || applicant?.fullName || 'عضو'}{' '}
+                            <span className="font-mono text-xs text-[#8E1B1B]">
+                              ({req.memberNumber || applicant?.memberNumber || '—'})
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold text-[#6F4F0F] mt-0.5">
+                            التخصصات: {req.specialties.join(' · ')}
+                          </div>
+                        </div>
+                        <span
+                          className="text-[11px] text-[#7A675C] tabular-nums"
+                          title={formatBaghdadDateTime(req.createdAt, lang)}
+                        >
+                          {formatRelativeBaghdadTime(req.createdAt, lang)}
+                        </span>
+                      </div>
+                      {req.certificates && (
+                        <div className="text-xs text-[#2A1A14] bg-white/80 rounded-lg p-2.5 border border-[#E6D8C6]">
+                          <strong className="block text-[11px] text-[#7A675C] mb-0.5">الشهادات:</strong>
+                          <span className="whitespace-pre-line">{req.certificates}</span>
+                        </div>
+                      )}
+                      <div className="text-xs text-[#2A1A14] bg-white/80 rounded-lg p-2.5 border border-[#E6D8C6]">
+                        <strong className="block text-[11px] text-[#7A675C] mb-0.5">الخبرة العملية:</strong>
+                        <span className="whitespace-pre-line">{req.experience}</span>
+                      </div>
+                      <input
+                        aria-label="ملاحظة الإدارة عند الرفض (اختياري)"
+                        value={expertRejectNotes[req.id] || ''}
+                        onChange={(e) =>
+                          setExpertRejectNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                        }
+                        placeholder="سبب الرفض (اختياري عند الرفض)..."
+                        className="w-full min-h-[38px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => adminResolveExpertRequest(req.id, true)}
+                          className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>اعتماد كخبير معتمد</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveExpertRequest(req.id, false, expertRejectNotes[req.id] || '')
+                          }
+                          className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#7A675C] flex items-center gap-1"
+                        >
+                          <X className="w-4 h-4" />
+                          <span>رفض</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
           {/* Cafe Owner Verification Requests */}
           {canCafes && (
           <div

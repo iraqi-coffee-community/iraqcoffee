@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
 import { formatIraqiPhoneE164, validateIraqiPhone } from '../../lib/coffeeLogic';
 import { IraqiGovernorate, MemberCategory } from '../../types';
@@ -129,6 +130,8 @@ export const ReportModal: React.FC = () => {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useModalBackHandler(Boolean(reportDraft), closeReportModal, 'report-modal');
 
   useEffect(() => {
     if (!reportDraft) return;
@@ -270,6 +273,8 @@ export const AuthModal: React.FC = () => {
     setConfirmation(null);
     setAuthModalOpen(false);
   };
+
+  useModalBackHandler(authModalOpen, resetAndClose, 'auth-modal');
 
   useEffect(() => {
     if (!authModalOpen) return;

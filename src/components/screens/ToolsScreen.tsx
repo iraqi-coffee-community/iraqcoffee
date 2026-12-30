@@ -28,6 +28,7 @@ import {
   getBrewCategory,
 } from '../../lib/coffeeLogic';
 import { exportBrewRatioPdf, exportCupCostPdf } from '../../lib/canvasExport';
+import { getBaghdadDateIso } from '../../lib/dateUtils';
 import { BrewMethod, PersonalBean, PersonalBeanRecipe, Recipe } from '../../types';
 import { EmptyState } from '../ui/StateViews';
 
@@ -1087,7 +1088,7 @@ export const ToolsScreen: React.FC<{ initialSubTab?: ToolTab; initialRecipeId?: 
                   tempC: Number(beanTemp) || undefined,
                   rating: beanRating,
                   notes: beanNotes.trim(),
-                  createdAt: new Date().toISOString().slice(0, 10),
+                  createdAt: getBaghdadDateIso(),
                 };
                 addPersonalBean({
                   ownerId: currentMember.id,

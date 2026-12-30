@@ -49,6 +49,11 @@ import {
   isCafeOfferExpired,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
+import {
+  formatBaghdadDateTime,
+  formatRelativeBaghdadTime,
+  getBaghdadDateIso,
+} from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
 import { BrewMethod, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
@@ -87,20 +92,40 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     setAuthModalOpen,
     setMemberCardModalOpen,
     navigate,
+    goBack,
+    getScreenFilter,
+    setScreenFilter,
+    lang,
     t,
   } = useApp();
 
-  const [selectedGov, setSelectedGov] = useState<IraqiGovernorate | 'الكل'>('الكل');
-  const [selectedCafeId, setSelectedCafeId] = useState<string | null>(initialCafeId || null);
-  const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
+  const [selectedGov, setSelectedGovState] = useState<IraqiGovernorate | 'الكل'>(() =>
+    getScreenFilter<IraqiGovernorate | 'الكل'>('cafes', 'selectedGov', 'الكل')
+  );
+  const selectedCafeId = initialCafeId || null;
+  const [viewMode, setViewModeState] = useState<'map' | 'list'>(() =>
+    getScreenFilter<'map' | 'list'>('cafes', 'viewMode', 'map')
+  );
   const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
   const [locatingUser, setLocatingUser] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [radiusKm, setRadiusKm] = useState<number | 'all'>('all');
+  const [radiusKm, setRadiusKmState] = useState<number | 'all'>(() =>
+    getScreenFilter<number | 'all'>('cafes', 'radiusKm', 'all')
+  );
 
-  useEffect(() => {
-    setSelectedCafeId(initialCafeId || null);
-  }, [initialCafeId]);
+  const setSelectedGov = (val: IraqiGovernorate | 'الكل') => {
+    setSelectedGovState(val);
+    setScreenFilter('cafes', 'selectedGov', val);
+  };
+  const setViewMode = (val: 'map' | 'list') => {
+    setViewModeState(val);
+    setScreenFilter('cafes', 'viewMode', val);
+  };
+  const setRadiusKm = (val: number | 'all') => {
+    setRadiusKmState(val);
+    setScreenFilter('cafes', 'radiusKm', val);
+  };
+  const openCafe = (id: string) => navigate({ name: 'cafes', cafeId: id });
 
   // Register Cafe form state
   const [showRegisterForm, setShowRegisterForm] = useState(false);
@@ -274,7 +299,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
   // ================= CAFE DETAIL PAGE =================
   if (selectedCafe) {
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getBaghdadDateIso();
     const stats = computeCafeWeightedScore(selectedCafe.ratings);
     const breakdown = computeCafeRatingBreakdown(selectedCafe.ratings);
     const triedStats = computeCafeTriedMembersCount(selectedCafe, passportStamps, journalEntries);
@@ -331,7 +356,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
       <div className="space-y-4">
         <button
           type="button"
-          onClick={() => setSelectedCafeId(null)}
+          onClick={goBack}
           className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-semibold hover:border-[#C49A3F]"
         >
           العودة لدليل الكافيهات
@@ -829,7 +854,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                               onClick={() => {
                                 setRenewingOfferId(renewingOfferId === offer.id ? null : offer.id);
                                 setRenewDateInput(
-                                  new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+                                  getBaghdadDateIso(new Date(Date.now() + 30 * 86400000))
                                 );
                               }}
                               className="min-h-[34px] px-2.5 rounded-lg bg-[#2A1A14] text-white text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#3f2920]"
@@ -1201,8 +1226,11 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-[#7A675C] tabular-nums">
-                          {rating.updatedAt || rating.createdAt}
+                        <div
+                          className="text-[11px] text-[#7A675C] tabular-nums"
+                          title={formatBaghdadDateTime(rating.updatedAt || rating.createdAt, lang)}
+                        >
+                          {formatRelativeBaghdadTime(rating.updatedAt || rating.createdAt, lang)}
                         </div>
                       </div>
                       <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/40 text-xs font-extrabold text-[#2A1A14] tabular-nums shrink-0">
@@ -1235,8 +1263,11 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                         <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#8E1B1B]">
                           <span>{t.cafeRatings.ownerReplyLabel}</span>
                           {rating.ownerReplyAt && (
-                            <span className="text-[#7A675C] font-normal tabular-nums">
-                              {rating.ownerReplyAt}
+                            <span
+                              className="text-[#7A675C] font-normal tabular-nums"
+                              title={formatBaghdadDateTime(rating.ownerReplyAt, lang)}
+                            >
+                              {formatRelativeBaghdadTime(rating.ownerReplyAt, lang)}
                             </span>
                           )}
                         </div>
@@ -1813,7 +1844,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedCafeId(proximityData.nearestFallback!.item.cafe.id)}
+                onClick={() => openCafe(proximityData.nearestFallback!.item.cafe.id)}
                 className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
               >
                 فتح الصفحة
@@ -1846,7 +1877,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           governorate={selectedGov}
           places={mapPlaces}
           userCoords={userCoords}
-          onOpenPlace={(id) => setSelectedCafeId(id)}
+          onOpenPlace={(id) => openCafe(id)}
           testId="osm-cafes-map"
         />
       )}
@@ -1954,7 +1985,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedCafeId(cafe.id)}
+                      onClick={() => openCafe(cafe.id)}
                       className="w-full text-start flex items-center gap-3.5"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#8E1B1B] text-[#E8CFA0] font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
@@ -2003,7 +2034,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                       <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E6D8C6]/60">
                         <button
                           type="button"
-                          onClick={() => setSelectedCafeId(cafe.id)}
+                          onClick={() => openCafe(cafe.id)}
                           className="min-h-[36px] px-3 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414]"
                         >
                           فتح الصفحة
@@ -2029,12 +2060,12 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
       {/* Member Offers Section */}
       <MemberOffersSection
-        onOpenCafe={(id) => setSelectedCafeId(id)}
+        onOpenCafe={(id) => openCafe(id)}
         defaultGovernorate={selectedGov}
       />
 
       {/* Top 10 Cafes Section */}
-      <Top10CafesSection onOpenCafe={(id) => setSelectedCafeId(id)} />
+      <Top10CafesSection onOpenCafe={(id) => openCafe(id)} />
     </div>
   );
 };

@@ -30,10 +30,18 @@ export const MarketScreen: React.FC = () => {
     markListingSold,
     openReportModal,
     setAuthModalOpen,
+    getScreenFilter,
+    setScreenFilter,
     t,
   } = useApp();
 
-  const [govFilter, setGovFilter] = useState<string>('الكل');
+  const [govFilter, setGovFilterState] = useState<string>(() =>
+    getScreenFilter<string>('market', 'govFilter', 'الكل')
+  );
+  const setGovFilter = (val: string) => {
+    setGovFilterState(val);
+    setScreenFilter('market', 'govFilter', val);
+  };
   const [showForm, setShowForm] = useState(false);
   const [editingItem, setEditingItem] = useState<UsedListing | null>(null);
 

@@ -3,16 +3,19 @@ import {
   Award,
   BadgeCheck,
   Ban,
+  Edit3,
   Flag,
   Heart,
   HelpCircle,
   ImagePlus,
   MessageCircle,
   Send,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ASSETS } from '../../lib/constants';
+import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState, GuestGate } from '../ui/StateViews';
@@ -25,16 +28,22 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
     posts,
     questions,
     blockedUserIds,
+    isCurrentUserExpert,
+    adminProfile,
+    hasAdminPerm,
     addPost,
     deletePost,
     toggleLikePost,
     addComment,
     addQuestion,
     addExpertAnswer,
+    updateExpertAnswer,
+    deleteExpertAnswer,
     markBestAnswer,
     openReportModal,
     blockUser,
     navigate,
+    lang,
   } = useApp();
 
   const [subTab, setSubTab] = useState<'posts' | 'ask'>(initialSubTab || 'posts');
@@ -45,11 +54,15 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
   const [postError, setPostError] = useState('');
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
 
-  // Ask Expert composer
+  // Ask Expert composer & answer edit/delete state
   const [qTitle, setQTitle] = useState('');
   const [qDetails, setQDetails] = useState('');
   const [qError, setQError] = useState('');
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [editingAnswerId, setEditingAnswerId] = useState<string | null>(null);
+  const [editAnswerText, setEditAnswerText] = useState('');
+  const [savingAnswerId, setSavingAnswerId] = useState<string | null>(null);
+  const [confirmDeleteAnswerId, setConfirmDeleteAnswerId] = useState<string | null>(null);
 
   const visiblePosts = useMemo(
     () => posts.filter((p) => !blockedUserIds.includes(p.authorId)),
@@ -65,7 +78,8 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
     return <GuestGate sectionTitle="المجتمع واسأل خبير" />;
   }
 
-  const isExpert = currentMember?.category === 'خبير أو مستشار' || roleMode === 'admin';
+  const isExpert = isCurrentUserExpert;
+  const canModerateAnswers = adminProfile.isSuperAdmin || hasAdminPerm('manage_content');
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -211,12 +225,22 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
                         {author?.fullName.charAt(0) || 'ع'}
                       </div>
                       <div>
-                        <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1">
+                        <div className="text-sm font-bold text-[#2A1A14] flex flex-wrap items-center gap-1.5">
                           <span>{author?.fullName || 'عضو'}</span>
                           {author?.verified && <BadgeCheck className="w-4 h-4 text-[#8E1B1B]" />}
+                          {author?.isExpert && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#C49A3F]/20 border border-[#C49A3F]/50 text-[#6F4F0F] text-[10px] font-bold">
+                              <ShieldCheck className="w-3 h-3 text-[#8E1B1B]" />
+                              خبير معتمد
+                            </span>
+                          )}
                         </div>
-                        <div className="text-xs text-[#7A675C]">
-                          {author?.category} · {author?.governorate} · {post.createdAt}
+                        <div
+                          className="text-xs text-[#7A675C]"
+                          title={formatBaghdadDateTime(post.createdAt, lang)}
+                        >
+                          {author?.category} · {author?.governorate} ·{' '}
+                          {formatRelativeBaghdadTime(post.createdAt, lang)}
                         </div>
                       </div>
                     </button>
@@ -297,9 +321,21 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
                         const cmAuthor = members.find((m) => m.id === cm.authorId);
                         return (
                           <div key={cm.id} className="text-xs space-y-0.5">
-                            <div className="flex items-center justify-between">
-                              <strong className="text-[#2A1A14]">{cmAuthor?.fullName || 'عضو'}</strong>
-                              <span className="text-[#7A675C]">{cm.createdAt}</span>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <strong className="text-[#2A1A14]">{cmAuthor?.fullName || 'عضو'}</strong>
+                                {cmAuthor?.isExpert && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
+                                    خبير معتمد
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className="text-[#7A675C] tabular-nums"
+                                title={formatBaghdadDateTime(cm.createdAt, lang)}
+                              >
+                                {formatRelativeBaghdadTime(cm.createdAt, lang)}
+                              </span>
                             </div>
                             <p className="text-[#2A1A14]/90 leading-relaxed">{cm.content}</p>
                           </div>
@@ -346,12 +382,23 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
             onSubmit={handleCreateQuestion}
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
           >
-            <div className="flex items-center gap-2 text-[#8E1B1B]">
-              <HelpCircle className="w-5 h-5" aria-hidden="true" />
-              <h2 className="font-heading text-sm font-bold">اسأل خبراء ومستشاري القهوة في العراق</h2>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-[#8E1B1B]">
+                <HelpCircle className="w-5 h-5" aria-hidden="true" />
+                <h2 className="font-heading text-sm font-bold">اسأل خبراء القهوة المعتمدين في العراق</h2>
+              </div>
+              {!isExpert && currentMember && (
+                <button
+                  type="button"
+                  onClick={() => navigate({ name: 'profile' })}
+                  className="min-h-[36px] px-3 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[11px] font-bold text-[#6F4F0F] hover:bg-[#f6e8cb]"
+                >
+                  اطلب صفة خبير
+                </button>
+              )}
             </div>
             <p className="text-xs text-[#7A675C]">
-              الإجابات في هذا القسم حصرية لحسابات «خبير أو مستشار» لضمان دقة المعلومات الفنية.
+              الإجابات في هذا القسم مخصصة للخبراء المعتمدين من إدارة المجتمع لضمان دقة المعلومات الفنية.
             </p>
             <div>
               <label htmlFor="ask-title" className="block text-xs font-medium mb-1">
@@ -393,94 +440,254 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
           {visibleQuestions.map((q) => {
             const asker = members.find((m) => m.id === q.authorId);
             const canPickBest = currentMember?.id === q.authorId || roleMode === 'admin';
+            const draftAnswer = answerDrafts[q.id] || '';
             return (
               <article key={q.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
                 <div>
                   <h3 className="font-heading text-base font-bold text-[#2A1A14]">{q.title}</h3>
-                  {q.details && <p className="text-sm text-[#7A675C] mt-1 leading-relaxed">{q.details}</p>}
-                  <p className="text-xs text-[#7A675C] mt-1.5">
-                    السائل: {asker?.fullName || 'عضو'} · {q.createdAt}
+                  {q.details && (
+                    <p className="text-sm text-[#7A675C] mt-1 leading-relaxed whitespace-pre-line">
+                      {q.details}
+                    </p>
+                  )}
+                  <p
+                    className="text-xs text-[#7A675C] mt-1.5"
+                    title={formatBaghdadDateTime(q.createdAt, lang)}
+                  >
+                    السائل: {asker?.fullName || 'عضو'} · {formatRelativeBaghdadTime(q.createdAt, lang)}
                   </p>
                 </div>
 
                 {/* Expert Answers */}
                 {q.answers.length === 0 ? (
                   <p className="text-xs text-[#7A675C] bg-[#F6EDE0] rounded-xl p-3">
-                    بانتظار إجابة أحد الخبراء والمستشارين المعتمدين...
+                    بانتظار إجابة أحد الخبراء المعتمدين...
                   </p>
                 ) : (
                   <div className="space-y-2.5">
                     {q.answers.map((ans) => {
                       const expert = members.find((m) => m.id === ans.expertId);
                       const isBest = q.bestAnswerId === ans.id;
+                      const canEditOrDelete =
+                        currentMember?.id === ans.expertId || canModerateAnswers;
+                      const isEditingThis = editingAnswerId === ans.id;
+                      const displayTime = ans.updatedAt || ans.createdAt;
                       return (
                         <div
                           key={ans.id}
-                          className={`p-3.5 rounded-xl border space-y-1.5 ${
+                          className={`p-3.5 rounded-xl border space-y-2 ${
                             isBest
                               ? 'bg-[#FDF6E7] border-[#C49A3F]'
                               : 'bg-[#F6EDE0]/60 border-[#E6D8C6]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#2A1A14]">
-                              <span>{expert?.fullName || 'خبير'}</span>
-                              <span className="text-[#8E1B1B] font-normal">· خبير ومستشار</span>
+                          <div className="flex items-start justify-between gap-2 flex-wrap">
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#2A1A14]">
+                                <span>{expert?.fullName || 'خبير'}</span>
+                                {expert?.isExpert && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#C49A3F]/20 border border-[#C49A3F]/50 text-[#6F4F0F] text-[10px] font-bold">
+                                    <ShieldCheck className="w-3 h-3 text-[#8E1B1B]" />
+                                    خبير معتمد
+                                  </span>
+                                )}
+                                {expert?.isExpert &&
+                                  expert.expertSpecialties &&
+                                  expert.expertSpecialties.length > 0 && (
+                                    <span className="text-[11px] font-normal text-[#7A675C]">
+                                      ({expert.expertSpecialties.join(' · ')})
+                                    </span>
+                                  )}
+                              </div>
+                              <div
+                                className="text-[11px] text-[#7A675C] tabular-nums"
+                                title={formatBaghdadDateTime(displayTime, lang)}
+                              >
+                                {formatRelativeBaghdadTime(displayTime, lang)}
+                                {ans.updatedAt ? ' · (معدّلة)' : ''}
+                              </div>
                             </div>
-                            {isBest ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-[#8E1B1B]">
-                                <Award className="w-4 h-4 text-[#C49A3F]" />
-                                أفضل إجابة
-                              </span>
-                            ) : (
-                              canPickBest && (
+
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {isBest ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#8E1B1B]">
+                                  <Award className="w-4 h-4 text-[#C49A3F]" />
+                                  أفضل إجابة
+                                </span>
+                              ) : (
+                                canPickBest && (
+                                  <button
+                                    type="button"
+                                    onClick={() => markBestAnswer(q.id, ans.id)}
+                                    className="text-xs font-semibold text-[#8E1B1B] hover:underline"
+                                  >
+                                    تحديد كأفضل إجابة
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditingThis ? (
+                            <div className="space-y-2 pt-1">
+                              <textarea
+                                rows={4}
+                                maxLength={1500}
+                                aria-label="تعديل إجابة الخبير"
+                                value={editAnswerText}
+                                onChange={(e) => setEditAnswerText(e.target.value.slice(0, 1500))}
+                                className="w-full rounded-xl border border-[#C49A3F] bg-white px-3 py-2 text-sm leading-relaxed"
+                              />
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] text-[#7A675C] tabular-nums">
+                                  {editAnswerText.length} / 1500
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      savingAnswerId === ans.id || editAnswerText.trim().length < 5
+                                    }
+                                    onClick={async () => {
+                                      setSavingAnswerId(ans.id);
+                                      const ok = await updateExpertAnswer(
+                                        q.id,
+                                        ans.id,
+                                        editAnswerText
+                                      );
+                                      setSavingAnswerId(null);
+                                      if (ok) {
+                                        setEditingAnswerId(null);
+                                        setEditAnswerText('');
+                                      }
+                                    }}
+                                    className="min-h-[38px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
+                                  >
+                                    حفظ التعديل
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingAnswerId(null);
+                                      setEditAnswerText('');
+                                    }}
+                                    className="min-h-[38px] px-3 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-sm text-[#2A1A14] leading-relaxed whitespace-pre-line break-words">
+                              {ans.content}
+                            </p>
+                          )}
+
+                          {canEditOrDelete && !isEditingThis && (
+                            <div className="flex items-center justify-end gap-2 pt-1 border-t border-[#E6D8C6]/60">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAnswerId(ans.id);
+                                  setEditAnswerText(ans.content);
+                                  setConfirmDeleteAnswerId(null);
+                                }}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-[11px] font-semibold text-[#2A1A14] hover:border-[#C49A3F] inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                                <span>تعديل</span>
+                              </button>
+                              {confirmDeleteAnswerId === ans.id ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await deleteExpertAnswer(q.id, ans.id);
+                                      setConfirmDeleteAnswerId(null);
+                                    }}
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-[#8E1B1B] text-white text-[11px] font-bold"
+                                  >
+                                    تأكيد الحذف
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAnswerId(null)}
+                                    className="min-h-[34px] px-2 rounded-lg border border-[#E6D8C6] bg-white text-[11px] text-[#7A675C]"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  onClick={() => markBestAnswer(q.id, ans.id)}
-                                  className="text-xs font-semibold text-[#8E1B1B] hover:underline"
+                                  onClick={() => setConfirmDeleteAnswerId(ans.id)}
+                                  className="min-h-[34px] px-2.5 rounded-lg border border-[#8E1B1B]/30 text-[11px] font-semibold text-[#8E1B1B] hover:bg-[#8E1B1B]/5 inline-flex items-center gap-1"
                                 >
-                                  تحديد كأفضل إجابة
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>حذف</span>
                                 </button>
-                              )
-                            )}
-                          </div>
-                          <p className="text-sm text-[#2A1A14] leading-relaxed">{ans.content}</p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
                 )}
 
-                {/* Answer box ONLY for Experts/Admins */}
+                {/* Answer box ONLY for Certified Experts or Super Admin */}
                 {isExpert ? (
                   <form
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
-                      const txt = (answerDrafts[q.id] || '').trim();
+                      const txt = draftAnswer.trim();
                       if (txt.length < 5) return;
-                      addExpertAnswer(q.id, txt);
+                      await addExpertAnswer(q.id, txt);
                       setAnswerDrafts((prev) => ({ ...prev, [q.id]: '' }));
                     }}
-                    className="flex items-center gap-2 pt-1"
+                    className="space-y-2 pt-2 border-t border-[#E6D8C6]/70"
                   >
-                    <input
+                    <textarea
+                      rows={4}
+                      maxLength={1500}
                       aria-label={`أجب كخبير على ${q.title}`}
-                      value={answerDrafts[q.id] || ''}
-                      onChange={(e) => setAnswerDrafts((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                      placeholder="اكتب إجابتك التخصصية كخبير..."
-                      className="flex-1 min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                      value={draftAnswer}
+                      onChange={(e) =>
+                        setAnswerDrafts((prev) => ({
+                          ...prev,
+                          [q.id]: e.target.value.slice(0, 1500),
+                        }))
+                      }
+                      placeholder="اكتب إجابتك التخصصية المفصّلة كخبير معتمد (حتى 1500 حرف)..."
+                      className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3.5 py-2.5 text-sm leading-relaxed"
                     />
-                    <button
-                      type="submit"
-                      className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold"
-                    >
-                      نشر الإجابة
-                    </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#7A675C] tabular-nums">
+                        {draftAnswer.length} / 1500
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={draftAnswer.trim().length < 5}
+                        className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] disabled:opacity-50"
+                      >
+                        نشر الإجابة
+                      </button>
+                    </div>
                   </form>
                 ) : (
-                  <p className="text-[11px] text-[#7A675C]">
-                    * الإجابة متاحة فقط لحسابات فئة «خبير أو مستشار».
-                  </p>
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                    <p className="text-[11px] text-[#7A675C]">
+                      * الإجابة متاحة فقط للخبراء المعتمدين من إدارة المجتمع.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ name: 'profile' })}
+                      className="text-[11px] font-bold text-[#8E1B1B] hover:underline"
+                    >
+                      اطلب صفة خبير
+                    </button>
+                  </div>
                 )}
               </article>
             );

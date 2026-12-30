@@ -76,6 +76,19 @@ service cloud.firestore {
       );
     }
 
+    // Certified Expert: explicit `isExpert == true` on members_public/{uid}, or initial seed expert IQC-000001 unless explicitly revoked
+    function isExpertUser() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/members_public/$(request.auth.uid))
+        && (
+          get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data.get('isExpert', false) == true
+          || (
+            !('isExpert' in get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data)
+            && get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data.memberNumber == 'IQC-000001'
+          )
+        );
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -110,7 +123,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'memberNumber', 'fullName', 'category', 'governorate',
           'workplace', 'bio', 'photo', 'portfolioPhotos', 'lookingForWork',
-          'gearList', 'verified', 'points', 'premiumUntil', 'createdAt', 'updatedAt'
+          'gearList', 'verified', 'isExpert', 'expertSpecialties',
+          'points', 'premiumUntil', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == memberUid
@@ -125,6 +139,15 @@ service cloud.firestore {
         && isValidStringList(data, 'portfolioPhotos', 6)
         && isValidStringList(data, 'gearList', 20)
         && isValidOptionalString(data, 'premiumUntil', 30)
+        && isValidOptionalBool(data, 'isExpert')
+        && (
+          !('expertSpecialties' in data)
+          || (
+            data.expertSpecialties is list
+            && data.expertSpecialties.size() <= 5
+            && data.expertSpecialties.hasOnly(['تحميص', 'إسبريسو', 'تحضير', 'ماء', 'مكائن'])
+          )
+        )
         && data.lookingForWork is bool
         && data.verified is bool
         && data.points is number && data.points >= 0 && data.points <= 1000000
@@ -345,11 +368,12 @@ service cloud.firestore {
 
     function isValidQuestionAnswer(data) {
       return data.keys().hasAll(['questionId', 'expertUid', 'content', 'createdAt'])
-        && data.keys().hasOnly(['questionId', 'expertUid', 'content', 'createdAt'])
+        && data.keys().hasOnly(['questionId', 'expertUid', 'content', 'createdAt', 'updatedAt'])
         && isValidId(data.questionId)
         && isValidId(data.expertUid)
         && isValidString(data.content, 3, 1500)
-        && data.createdAt is timestamp;
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidJob(data) {
@@ -684,16 +708,43 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidExpertRequest(data) {
+      return data.keys().hasAll([
+          'memberUid', 'memberName', 'memberNumber', 'specialties',
+          'experience', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberUid', 'memberName', 'memberNumber', 'specialties',
+          'certificates', 'experience', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.memberUid)
+        && isValidString(data.memberName, 2, 100)
+        && isValidString(data.memberNumber, 4, 24)
+        && data.specialties is list
+        && data.specialties.size() >= 1
+        && data.specialties.size() <= 5
+        && data.specialties.hasOnly(['تحميص', 'إسبريسو', 'تحضير', 'ماء', 'مكائن'])
+        && isValidOptionalString(data, 'certificates', 1000)
+        && isValidString(data.experience, 10, 1500)
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidOptionalString(data, 'adminNote', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // === Collection Rules ===
 
-    // 1. Public Member Directory (No phone PII; non-admins CANNOT modify points, verified, or premiumUntil)
+    // 1. Public Member Directory (No phone PII; ONLY Super Admin can modify isExpert/expertSpecialties)
     match /members_public/{memberUid} {
       allow get: if isValidId(memberUid) && isVerifiedUser();
       allow list: if isVerifiedUser() && resource.data.points >= 0;
       allow create: if isValidId(memberUid)
         && isOwner(memberUid)
         && isValidMemberPublic(incoming(), memberUid)
+        && incoming().category != 'خبير أو مستشار'
         && incoming().verified == false
+        && (!('isExpert' in incoming()) || incoming().isExpert == false)
+        && (!('expertSpecialties' in incoming()) || incoming().expertSpecialties.size() == 0)
         && incoming().points == 0
         && (!('premiumUntil' in incoming()) || incoming().premiumUntil == '')
         && incoming().createdAt == request.time
@@ -706,7 +757,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          hasAdminPerm('manage_members')
+          isSuperAdmin()
+          || (
+            hasAdminPerm('manage_members')
+            && !incoming().diff(existing()).affectedKeys().hasAny(['isExpert', 'expertSpecialties'])
+          )
           || (
             hasAdminPerm('manage_consultations_reports')
             && incoming().points == existing().points
@@ -717,6 +772,7 @@ service cloud.firestore {
             isOwner(memberUid)
             && incoming().points == existing().points
             && incoming().verified == existing().verified
+            && (incoming().category != 'خبير أو مستشار' || incoming().category == existing().category)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'category', 'governorate', 'workplace', 'bio',
               'photo', 'portfolioPhotos', 'lookingForWork', 'gearList', 'updatedAt'
@@ -1002,11 +1058,22 @@ service cloud.firestore {
       allow get: if isValidId(answerId) && isVerifiedUser();
       allow list: if isVerifiedUser() && resource.data.content > '';
       allow create: if isValidId(answerId)
-        && isVerifiedUser()
+        && (isSuperAdmin() || isExpertUser())
         && isValidQuestionAnswer(incoming())
         && incoming().expertUid == request.auth.uid
+        && !('updatedAt' in incoming())
         && exists(/databases/$(database)/documents/questions/$(incoming().questionId))
         && incoming().createdAt == request.time;
+      allow update: if isValidId(answerId)
+        && isVerifiedUser()
+        && isValidQuestionAnswer(incoming())
+        && incoming().questionId == existing().questionId
+        && incoming().expertUid == existing().expertUid
+        && incoming().createdAt == existing().createdAt
+        && 'updatedAt' in incoming()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt'])
+        && (isOwner(existing().expertUid) || hasAdminPerm('manage_content'));
       allow delete: if isValidId(answerId) && (hasAdminPerm('manage_content') || isOwner(existing().expertUid));
     }
 
@@ -1525,6 +1592,28 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(counterId) && isSuperAdmin();
+    }
+
+    // 21. Certified Expert Role Requests (Owner submits/reads own request; ONLY Super Admin lists/reviews)
+    match /expert_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isSuperAdmin() || isOwner(existing().memberUid));
+      allow list: if isSuperAdmin() || (isVerifiedUser() && resource.data.memberUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidExpertRequest(incoming())
+        && incoming().memberUid == request.auth.uid
+        && incoming().status == 'pending'
+        && (!('adminNote' in incoming()) || incoming().adminNote == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isSuperAdmin()
+        && isValidExpertRequest(incoming())
+        && incoming().memberUid == existing().memberUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isSuperAdmin();
     }
   }
 }

@@ -10,6 +10,8 @@ export type MemberCategory =
   | 'صاحب كافيه أو مطعم'
   | 'خبير أو مستشار';
 
+export type ExpertSpecialty = 'تحميص' | 'إسبريسو' | 'تحضير' | 'ماء' | 'مكائن';
+
 export type MemberLevel = 'مبتدئ' | 'متمرس' | 'محترف' | 'خبير';
 
 export type IraqiGovernorate =
@@ -52,6 +54,8 @@ export interface Member {
   verified: boolean;
   premiumUntil?: string; // ISO date string YYYY-MM-DD
   isAdmin?: boolean;
+  isExpert?: boolean;
+  expertSpecialties?: ExpertSpecialty[];
   createdAt: string;
 }
 
@@ -158,6 +162,7 @@ export interface ExpertAnswer {
   expertId: string;
   content: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ExpertQuestion {
@@ -168,6 +173,20 @@ export interface ExpertQuestion {
   answers: ExpertAnswer[];
   bestAnswerId?: string;
   createdAt: string;
+}
+
+export interface ExpertRequest {
+  id: string;
+  memberId: string;
+  memberName: string;
+  memberNumber: string;
+  specialties: ExpertSpecialty[];
+  certificates: string;
+  experience: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface JobPosting {
@@ -480,14 +499,14 @@ export type AdminPanelTab = 'requests' | 'manage' | 'members' | 'tonbon' | 'staf
 
 export type ScreenRoute =
   | { name: 'home' }
-  | { name: 'recipes'; cropId?: string }
+  | { name: 'recipes'; cropId?: string; recipeId?: string; grinderId?: string }
   | { name: 'community'; subTab?: 'posts' | 'ask' }
   | { name: 'jobs'; subTab?: 'openings' | 'shifts' | 'seekers' | 'baristas' | 'salaries' }
   | { name: 'tools'; subTab?: 'ratio' | 'cost' | 'timer' | 'dialin' | 'water' | 'mybeans'; recipeId?: string }
   | { name: 'roasteries'; roasteryId?: string; cropId?: string }
   | { name: 'market' }
   | { name: 'cafes'; cafeId?: string }
-  | { name: 'suppliers' }
+  | { name: 'suppliers'; supplierId?: string }
   | { name: 'consultations' }
   | { name: 'events' }
   | { name: 'contests' }

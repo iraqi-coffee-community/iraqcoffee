@@ -29,6 +29,7 @@ import {
 } from '../../config/mapConfig';
 import { IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
 import { formatIQD, getSupplierSubscriptionInfo, validateIraqiPhone } from '../../lib/coffeeLogic';
+import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { IraqiGovernorate, SupplierCategory, SupplierPostType } from '../../types';
 import {
   MapLocationPicker,
@@ -39,7 +40,7 @@ import { EmptyState } from '../ui/StateViews';
 
 const POST_TYPES: SupplierPostType[] = ['عرض خاص', 'وصل حديثاً', 'خدمة'];
 
-export const SuppliersScreen: React.FC = () => {
+export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ initialSupplierId }) => {
   const {
     suppliers,
     currentMember,
@@ -49,17 +50,48 @@ export const SuppliersScreen: React.FC = () => {
     addSupplierPost,
     deleteSupplierPost,
     setAuthModalOpen,
+    navigate,
+    goBack,
+    getScreenFilter,
+    setScreenFilter,
+    lang,
     t,
   } = useApp();
 
-  const [catFilter, setCatFilter] = useState<string>('الكل');
-  const [govFilter, setGovFilter] = useState<IraqiGovernorate | 'الكل'>('الكل');
-  const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
+  const [catFilter, setCatFilterState] = useState<string>(() =>
+    getScreenFilter<string>('suppliers', 'catFilter', 'الكل')
+  );
+  const [govFilter, setGovFilterState] = useState<IraqiGovernorate | 'الكل'>(() =>
+    getScreenFilter<IraqiGovernorate | 'الكل'>('suppliers', 'govFilter', 'الكل')
+  );
+  const selectedSupplierId = initialSupplierId || null;
+  const [viewMode, setViewModeState] = useState<'map' | 'list'>(() =>
+    getScreenFilter<'map' | 'list'>('suppliers', 'viewMode', 'map')
+  );
   const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
   const [locatingUser, setLocatingUser] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [radiusKm, setRadiusKm] = useState<number | 'all'>('all');
+  const [radiusKm, setRadiusKmState] = useState<number | 'all'>(() =>
+    getScreenFilter<number | 'all'>('suppliers', 'radiusKm', 'all')
+  );
+
+  const setCatFilter = (val: string) => {
+    setCatFilterState(val);
+    setScreenFilter('suppliers', 'catFilter', val);
+  };
+  const setGovFilter = (val: IraqiGovernorate | 'الكل') => {
+    setGovFilterState(val);
+    setScreenFilter('suppliers', 'govFilter', val);
+  };
+  const setViewMode = (val: 'map' | 'list') => {
+    setViewModeState(val);
+    setScreenFilter('suppliers', 'viewMode', val);
+  };
+  const setRadiusKm = (val: number | 'all') => {
+    setRadiusKmState(val);
+    setScreenFilter('suppliers', 'radiusKm', val);
+  };
+  const openSupplier = (id: string) => navigate({ name: 'suppliers', supplierId: id });
 
   // Registration form
   const [showForm, setShowForm] = useState(false);
@@ -189,7 +221,7 @@ export const SuppliersScreen: React.FC = () => {
       <div className="space-y-4">
         <button
           type="button"
-          onClick={() => setSelectedSupplierId(null)}
+          onClick={goBack}
           className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-semibold hover:border-[#C49A3F]"
         >
           العودة لدليل المجهّزين
@@ -485,7 +517,12 @@ export const SuppliersScreen: React.FC = () => {
                     </div>
                   </div>
                   <p className="text-xs text-[#2A1A14]/90 leading-relaxed">{p.details}</p>
-                  <div className="text-[10px] text-[#7A675C] tabular-nums">نُشر بتاريخ {p.createdAt}</div>
+                  <div
+                    className="text-[10px] text-[#7A675C] tabular-nums"
+                    title={formatBaghdadDateTime(p.createdAt, lang)}
+                  >
+                    {formatRelativeBaghdadTime(p.createdAt, lang)}
+                  </div>
                 </div>
               ))}
             </div>
@@ -847,7 +884,7 @@ export const SuppliersScreen: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedSupplierId(proximityData.nearestFallback!.item.id)}
+                onClick={() => openSupplier(proximityData.nearestFallback!.item.id)}
                 className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
               >
                 فتح الصفحة
@@ -880,7 +917,7 @@ export const SuppliersScreen: React.FC = () => {
           governorate={govFilter}
           places={mapPlaces}
           userCoords={userCoords}
-          onOpenPlace={(id) => setSelectedSupplierId(id)}
+          onOpenPlace={(id) => openSupplier(id)}
           testId="osm-suppliers-map"
         />
       )}
@@ -909,7 +946,7 @@ export const SuppliersScreen: React.FC = () => {
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedSupplierId(s.id)}
+                    onClick={() => openSupplier(s.id)}
                     className="w-full text-start space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">

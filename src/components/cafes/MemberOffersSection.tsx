@@ -3,6 +3,7 @@ import { Calendar, CreditCard, Gift, MapPin, Store, UserPlus } from 'lucide-reac
 import { useApp } from '../../context/AppContext';
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import { getActiveCafeOffers } from '../../lib/coffeeLogic';
+import { getBaghdadDateIso } from '../../lib/dateUtils';
 
 interface MemberOffersSectionProps {
   onOpenCafe?: (cafeId: string) => void;
@@ -26,7 +27,7 @@ export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
   const [govFilter, setGovFilter] = useState<string>(defaultGovernorate);
 
   const activeOffers = useMemo(() => {
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getBaghdadDateIso();
     const items: Array<{
       id: string;
       cafeId: string;

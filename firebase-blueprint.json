@@ -17,6 +17,8 @@
         "lookingForWork": { "type": "boolean" },
         "gearList": { "type": "array" },
         "verified": { "type": "boolean" },
+        "isExpert": { "type": "boolean" },
+        "expertSpecialties": { "type": "array" },
         "points": { "type": "number" },
         "premiumUntil": { "type": "string", "maxLength": 30 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -254,7 +256,8 @@
         "questionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "expertUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "content": { "type": "string", "minLength": 3, "maxLength": 1500 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["questionId", "expertUid", "content", "createdAt"]
     },
@@ -612,6 +615,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["lastNumber", "updatedAt"]
+    },
+    "ExpertRequest": {
+      "title": "ExpertRequest",
+      "description": "Application by a community member requesting certified expert status reviewed solely by Super Admin.",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "memberNumber": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "specialties": { "type": "array" },
+        "certificates": { "type": "string", "maxLength": 1000 },
+        "experience": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "memberName", "memberNumber", "specialties", "experience", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -652,6 +673,7 @@
     "/reports/{reportId}": { "schema": { "$ref": "#/entities/ReportItem" }, "description": "Moderation reports." },
     "/app_config/{configId}": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "Global admin-managed configuration." },
     "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Admin allowlist records." },
-    "/counters/{counterId}": { "schema": { "$ref": "#/entities/CounterRecord" }, "description": "Transactional sequence counters (e.g., counters/members for IQC-000001)." }
+    "/counters/{counterId}": { "schema": { "$ref": "#/entities/CounterRecord" }, "description": "Transactional sequence counters (e.g., counters/members for IQC-000001)." },
+    "/expert_requests/{requestId}": { "schema": { "$ref": "#/entities/ExpertRequest" }, "description": "Member applications for certified expert status reviewed by Super Admin." }
   }
 }

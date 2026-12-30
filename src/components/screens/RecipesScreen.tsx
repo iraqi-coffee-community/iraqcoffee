@@ -17,12 +17,17 @@ import {
 import { useApp } from '../../context/AppContext';
 import { ASSETS, BREW_METHODS, GRINDER_TYPES } from '../../lib/constants';
 import { getBrewCategory } from '../../lib/coffeeLogic';
+import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
 import { BrewMethod, GrinderType, Recipe } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState } from '../ui/StateViews';
 
-export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCropId }) => {
+export const RecipesScreen: React.FC<{
+  initialCropId?: string;
+  initialRecipeId?: string;
+  initialGrinderId?: string;
+}> = ({ initialCropId, initialRecipeId, initialGrinderId }) => {
   const {
     recipes,
     crops,
@@ -37,13 +42,47 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
     addGrinder,
     setAuthModalOpen,
     navigate,
+    goBack,
+    getScreenFilter,
+    setScreenFilter,
+    lang,
     t,
   } = useApp();
 
-  const [view, setView] = useState<'recipes' | 'grinders'>('recipes');
-  const [methodFilter, setMethodFilter] = useState<string>('الكل');
-  const [cropFilter, setCropFilter] = useState<string>(initialCropId || 'الكل');
-  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [storedView, setStoredView] = useState<'recipes' | 'grinders'>(() =>
+    getScreenFilter<'recipes' | 'grinders'>('recipes', 'view', 'recipes')
+  );
+  const view: 'recipes' | 'grinders' = initialGrinderId
+    ? 'grinders'
+    : initialRecipeId
+    ? 'recipes'
+    : storedView;
+  const setView = (next: 'recipes' | 'grinders') => {
+    setStoredView(next);
+    setScreenFilter('recipes', 'view', next);
+  };
+
+  const [methodFilter, setMethodFilterState] = useState<string>(() =>
+    getScreenFilter<string>('recipes', 'methodFilter', 'الكل')
+  );
+  const [cropFilter, setCropFilterState] = useState<string>(() =>
+    initialCropId || getScreenFilter<string>('recipes', 'cropFilter', 'الكل')
+  );
+  const setMethodFilter = (val: string) => {
+    setMethodFilterState(val);
+    setScreenFilter('recipes', 'methodFilter', val);
+  };
+  const setCropFilter = (val: string) => {
+    setCropFilterState(val);
+    setScreenFilter('recipes', 'cropFilter', val);
+  };
+
+  const selectedRecipe: Recipe | null = useMemo(
+    () => (initialRecipeId ? recipes.find((r) => r.id === initialRecipeId) || null : null),
+    [recipes, initialRecipeId]
+  );
+  const selectedGrinderId = initialGrinderId || null;
+
   const [showRecipeForm, setShowRecipeForm] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
 
@@ -65,9 +104,20 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
   const [formError, setFormError] = useState('');
 
   // Grinder guide & form state
-  const [grinderFilter, setGrinderFilter] = useState<string>('الكل');
-  const [selectedGrinderId, setSelectedGrinderId] = useState<string | null>(null);
-  const [grinderCategoryFilter, setGrinderCategoryFilter] = useState<'الكل' | 'فلتر' | 'إسبريسو'>('الكل');
+  const [grinderFilter, setGrinderFilterState] = useState<string>(() =>
+    getScreenFilter<string>('recipes', 'grinderFilter', 'الكل')
+  );
+  const [grinderCategoryFilter, setGrinderCategoryFilterState] = useState<'الكل' | 'فلتر' | 'إسبريسو'>(() =>
+    getScreenFilter<'الكل' | 'فلتر' | 'إسبريسو'>('recipes', 'grinderCategoryFilter', 'الكل')
+  );
+  const setGrinderFilter = (val: string) => {
+    setGrinderFilterState(val);
+    setScreenFilter('recipes', 'grinderFilter', val);
+  };
+  const setGrinderCategoryFilter = (val: 'الكل' | 'فلتر' | 'إسبريسو') => {
+    setGrinderCategoryFilterState(val);
+    setScreenFilter('recipes', 'grinderCategoryFilter', val);
+  };
   const [showGrinderForm, setShowGrinderForm] = useState(false);
   const [grName, setGrName] = useState('');
   const [grBrand, setGrBrand] = useState('');
@@ -106,7 +156,9 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
     setRecipePhoto(ASSETS.v60Brew);
     setFormError('');
     setView('recipes');
-    setSelectedGrinderId(null);
+    if (initialGrinderId || initialRecipeId) {
+      navigate({ name: 'recipes' });
+    }
     setShowRecipeForm(true);
   };
 
@@ -129,7 +181,9 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
     setRecipePhoto(rec.photo || ASSETS.v60Brew);
     setFormError('');
     setShowRecipeForm(true);
-    setSelectedRecipe(null);
+    if (initialRecipeId) {
+      navigate({ name: 'recipes' });
+    }
   };
 
   const handleRecipePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -233,8 +287,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
           type="button"
           onClick={() => {
             setView('recipes');
-            setSelectedRecipe(null);
-            setSelectedGrinderId(null);
+            if (initialRecipeId || initialGrinderId) navigate({ name: 'recipes' });
           }}
           className={`min-h-[44px] rounded-xl text-sm font-semibold transition-colors ${
             view === 'recipes' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
@@ -246,7 +299,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
           type="button"
           onClick={() => {
             setView('grinders');
-            setSelectedRecipe(null);
+            if (initialRecipeId || initialGrinderId) navigate({ name: 'recipes' });
           }}
           className={`min-h-[44px] rounded-xl text-sm font-semibold transition-colors ${
             view === 'grinders' ? 'bg-[#FFFDF9] text-[#8E1B1B] shadow-xs' : 'text-[#7A675C]'
@@ -273,14 +326,17 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                     <h2 className="font-heading text-lg font-bold text-[#2A1A14] mt-0.5">
                       {selectedRecipe.title}
                     </h2>
-                    <p className="text-xs text-[#7A675C] mt-1">
+                    <p
+                      className="text-xs text-[#7A675C] mt-1"
+                      title={formatBaghdadDateTime(selectedRecipe.createdAt, lang)}
+                    >
                       بقلم: {selectedRecipe.authorName || members.find((m) => m.id === selectedRecipe.authorId)?.fullName || t.cafeRatings.memberFallback} ·{' '}
-                      {selectedRecipe.createdAt}
+                      {formatRelativeBaghdadTime(selectedRecipe.createdAt, lang)}
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedRecipe(null)}
+                    onClick={goBack}
                     className="min-h-[44px] px-3 rounded-xl border border-[#E6D8C6] text-xs font-medium text-[#7A675C]"
                   >
                     كل الوصفات
@@ -371,7 +427,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                       type="button"
                       onClick={() => {
                         deleteRecipe(selectedRecipe.id);
-                        setSelectedRecipe(null);
+                        goBack();
                       }}
                       className="min-h-[48px] px-4 rounded-xl border border-[#8E1B1B]/30 text-[#8E1B1B] text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#8E1B1B]/5"
                     >
@@ -691,7 +747,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                       <button
                         key={rec.id}
                         type="button"
-                        onClick={() => setSelectedRecipe(rec)}
+                        onClick={() => navigate({ name: 'recipes', recipeId: rec.id })}
                         className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 hover:border-[#C49A3F] transition-colors flex gap-3.5"
                       >
                         <AppImage
@@ -749,7 +805,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setSelectedGrinderId(null)}
+                    onClick={goBack}
                     className="min-h-[44px] px-3 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/60 text-xs font-semibold text-[#2A1A14] flex items-center gap-1.5 hover:border-[#C49A3F]"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -885,11 +941,7 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setView('recipes');
-                              setSelectedRecipe(rec);
-                              setSelectedGrinderId(null);
-                            }}
+                            onClick={() => navigate({ name: 'recipes', recipeId: rec.id })}
                             className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/60 text-xs font-semibold text-[#2A1A14] hover:border-[#C49A3F]"
                           >
                             تفاصيل الوصفة
@@ -1024,8 +1076,8 @@ export const RecipesScreen: React.FC<{ initialCropId?: string }> = ({ initialCro
                       key={g.id}
                       type="button"
                       onClick={() => {
-                        setSelectedGrinderId(g.id);
                         setGrinderCategoryFilter('الكل');
+                        navigate({ name: 'recipes', grinderId: g.id });
                       }}
                       className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex items-center gap-3.5 hover:border-[#C49A3F] transition-colors"
                     >

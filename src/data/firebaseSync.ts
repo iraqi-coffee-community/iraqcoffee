@@ -16,6 +16,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   Query,
   query,
@@ -25,13 +26,15 @@ import {
   serverTimestamp,
   setDoc,
   startAfter,
-  Timestamp,
+  Unsubscribe,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { isValidIraqCoords } from '../config/mapConfig';
+import { EXPERT_SPECIALTIES } from '../lib/constants';
+import { getBaghdadDateIso, parseToDate, toBaghdadTimestampIso } from '../lib/dateUtils';
 import {
   ALL_ADMIN_PERMISSIONS,
   canAccessAdminPanel,
@@ -59,6 +62,8 @@ import {
   EventItem,
   ExpertAnswer,
   ExpertQuestion,
+  ExpertRequest,
+  ExpertSpecialty,
   Grinder,
   GrinderType,
   IraqiGovernorate,
@@ -93,18 +98,21 @@ const OWNER_ADMIN_EMAIL = 'coffeano.iq@gmail.com';
 const sanitizeId = (raw: string): string =>
   raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `id_${Date.now()}`;
 
+/**
+ * Date-only formatter strictly in Asia/Baghdad timezone (fixes UTC midnight rollover).
+ */
 const toIsoDate = (val: unknown): string => {
-  if (val instanceof Timestamp) {
-    return val.toDate().toISOString().slice(0, 10);
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+    return val.trim();
   }
-  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
-    return (val as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
-  }
-  if (typeof val === 'string' && val.length >= 8) {
-    return val.slice(0, 10);
-  }
-  return new Date().toISOString().slice(0, 10);
+  const d = parseToDate(val);
+  return getBaghdadDateIso(d || new Date());
 };
+
+/**
+ * Full timestamp string preserving exact clock time for relative Baghdad time ("قبل ساعتين").
+ */
+const toTimestampIso = (val: unknown): string => toBaghdadTimestampIso(val);
 
 const stripUndefined = <T extends Record<string, unknown>>(obj: T): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
@@ -268,6 +276,7 @@ export interface AuthenticatedPayload {
   notifications: NotificationItem[];
   reports: ReportItem[];
   premiumRequests: PremiumPaymentRequest[];
+  expertRequests: ExpertRequest[];
   // Additional non-approved or private-enriched records visible to owner/admin
   extraRoasteries: Roastery[];
   extraMarketListings: UsedListing[];
@@ -516,8 +525,8 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
       ownerReply: d.ownerReply ? String(d.ownerReply) : undefined,
       ownerReplyAt: d.ownerReplyAt ? String(d.ownerReplyAt) : undefined,
       hidden: Boolean(d.hidden),
-      createdAt: toIsoDate(d.createdAt),
-      updatedAt: d.updatedAt ? toIsoDate(d.updatedAt) : toIsoDate(d.createdAt),
+      createdAt: toTimestampIso(d.createdAt),
+      updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : toTimestampIso(d.createdAt),
     };
     const arr = ratingsByCafe.get(cafeId) || [];
     arr.push(item);
@@ -721,6 +730,7 @@ export async function fetchAuthenticatedData(
     cafesPrivSnap,
     suppliersPrivSnap,
     adminsSnap,
+    expertRequestsSnap,
   ] = await Promise.all([
     getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
@@ -764,6 +774,9 @@ export async function fetchAuthenticatedData(
     adminProfile.isSuperAdmin
       ? getDocs(query(collection(db, 'admins'), limit(100))).catch(() => null)
       : Promise.resolve(null),
+    adminProfile.isSuperAdmin
+      ? getDocs(query(collection(db, 'expert_requests'), limit(150))).catch(() => null)
+      : getDocs(query(collection(db, 'expert_requests'), where('memberUid', '==', uid), limit(20))).catch(() => null),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
@@ -779,9 +792,19 @@ export async function fetchAuthenticatedData(
     const pub = docSnap.data();
     const priv = privByUid.get(docSnap.id);
     if (docSnap.id === uid) ownMemberExists = true;
+    const memberNumber = String(pub.memberNumber || 'IQC-000000');
+    const isExpert =
+      typeof pub.isExpert === 'boolean'
+        ? pub.isExpert
+        : memberNumber === 'IQC-000001';
+    const expertSpecialties = Array.isArray(pub.expertSpecialties)
+      ? pub.expertSpecialties.filter((s: unknown): s is ExpertSpecialty =>
+          EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
+        )
+      : undefined;
     return {
       id: docSnap.id,
-      memberNumber: String(pub.memberNumber || 'IQC-000000'),
+      memberNumber,
       fullName: String(pub.fullName || ''),
       category: (pub.category || 'محب للقهوة') as MemberCategory,
       governorate: (pub.governorate || 'بغداد') as IraqiGovernorate,
@@ -798,6 +821,8 @@ export async function fetchAuthenticatedData(
       verified: Boolean(pub.verified),
       premiumUntil: pub.premiumUntil ? String(pub.premiumUntil) : undefined,
       isAdmin: docSnap.id === uid ? canAnyAdmin : undefined,
+      isExpert,
+      expertSpecialties: expertSpecialties && expertSpecialties.length > 0 ? expertSpecialties : undefined,
       createdAt: toIsoDate(pub.createdAt),
     };
   });
@@ -817,7 +842,7 @@ export async function fetchAuthenticatedData(
       id: docSnap.id,
       authorId: String(d.authorUid || ''),
       content: String(d.content || ''),
-      createdAt: toIsoDate(d.createdAt),
+      createdAt: toTimestampIso(d.createdAt),
     });
     commentsByPost.set(postId, arr);
   });
@@ -842,7 +867,7 @@ export async function fetchAuthenticatedData(
       photo: d.photo ? String(d.photo) : undefined,
       likes: likesByPost.get(docSnap.id) || [],
       comments: commentsByPost.get(docSnap.id) || [],
-      createdAt: toIsoDate(d.createdAt),
+      createdAt: toTimestampIso(d.createdAt),
     };
   });
 
@@ -856,7 +881,8 @@ export async function fetchAuthenticatedData(
       id: docSnap.id,
       expertId: String(d.expertUid || ''),
       content: String(d.content || ''),
-      createdAt: toIsoDate(d.createdAt),
+      createdAt: toTimestampIso(d.createdAt),
+      updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
     });
     answersByQuestion.set(qId, arr);
   });
@@ -870,7 +896,7 @@ export async function fetchAuthenticatedData(
       details: String(d.details || ''),
       bestAnswerId: d.bestAnswerId ? String(d.bestAnswerId) : undefined,
       answers: answersByQuestion.get(docSnap.id) || [],
-      createdAt: toIsoDate(d.createdAt),
+      createdAt: toTimestampIso(d.createdAt),
     };
   });
 
@@ -978,7 +1004,7 @@ export async function fetchAuthenticatedData(
       body: String(d.body || ''),
       read: Boolean(d.read),
       targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
-      createdAt: toIsoDate(d.createdAt),
+      createdAt: toTimestampIso(d.createdAt),
     };
   });
 
@@ -1043,6 +1069,28 @@ export async function fetchAuthenticatedData(
     };
   });
 
+  const expertRequests: ExpertRequest[] = (expertRequestsSnap?.docs || []).map((docSnap) => {
+    const d = docSnap.data();
+    const specs = Array.isArray(d.specialties)
+      ? d.specialties.filter((s: unknown): s is ExpertSpecialty =>
+          EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
+        )
+      : [];
+    return {
+      id: docSnap.id,
+      memberId: String(d.memberUid || ''),
+      memberName: String(d.memberName || ''),
+      memberNumber: String(d.memberNumber || ''),
+      specialties: specs,
+      certificates: String(d.certificates || ''),
+      experience: String(d.experience || ''),
+      status: (d.status || 'pending') as ExpertRequest['status'],
+      adminNote: d.adminNote ? String(d.adminNote) : undefined,
+      createdAt: toTimestampIso(d.createdAt),
+      updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
+    };
+  });
+
   return {
     members,
     ownMemberExists,
@@ -1058,6 +1106,7 @@ export async function fetchAuthenticatedData(
     notifications,
     reports,
     premiumRequests,
+    expertRequests,
     extraRoasteries: extraRoasteriesSnap.docs.map((d) => mapRoastery(d.id, d.data())),
     extraMarketListings: extraMarketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
     extraCafes: extraCafesSnap.docs.map((d) => mapCafeBase(d.id, d.data())),
@@ -1209,6 +1258,78 @@ export async function adminUpdateMemberInCloud(
     await updateDoc(doc(db, 'members_public', memberId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `members_public/${memberId}`);
+  }
+}
+
+export async function adminSetMemberExpertInCloud(
+  memberId: string,
+  isExpert: boolean,
+  expertSpecialties: ExpertSpecialty[]
+): Promise<void> {
+  const safeId = sanitizeId(memberId);
+  const cleanSpecs = expertSpecialties.filter((s) => EXPERT_SPECIALTIES.includes(s)).slice(0, 5);
+  try {
+    await updateDoc(doc(db, 'members_public', safeId), {
+      isExpert: Boolean(isExpert),
+      expertSpecialties: isExpert ? cleanSpecs : [],
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members_public/${safeId}`);
+  }
+}
+
+export async function createExpertRequestInCloud(
+  uid: string,
+  req: Omit<ExpertRequest, 'status' | 'createdAt' | 'updatedAt' | 'adminNote'>
+): Promise<void> {
+  const safeId = sanitizeId(req.id);
+  const cleanSpecs = req.specialties.filter((s) => EXPERT_SPECIALTIES.includes(s)).slice(0, 5);
+  try {
+    await setDoc(doc(db, 'expert_requests', safeId), {
+      memberUid: uid,
+      memberName: req.memberName.trim().slice(0, 100),
+      memberNumber: req.memberNumber.trim().slice(0, 24),
+      specialties: cleanSpecs,
+      certificates: req.certificates.trim().slice(0, 1000),
+      experience: req.experience.trim().slice(0, 1500),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `expert_requests/${safeId}`);
+  }
+}
+
+export async function adminResolveExpertRequestInCloud(
+  requestId: string,
+  memberUid: string,
+  status: 'approved' | 'rejected',
+  specialties: ExpertSpecialty[],
+  adminNote?: string
+): Promise<void> {
+  const safeReqId = sanitizeId(requestId);
+  const safeMemberUid = sanitizeId(memberUid);
+  const cleanSpecs = specialties.filter((s) => EXPERT_SPECIALTIES.includes(s)).slice(0, 5);
+  try {
+    await updateDoc(
+      doc(db, 'expert_requests', safeReqId),
+      stripUndefined({
+        status,
+        adminNote: adminNote ? adminNote.trim().slice(0, 400) : '',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    if (status === 'approved') {
+      await updateDoc(doc(db, 'members_public', safeMemberUid), {
+        isExpert: true,
+        expertSpecialties: cleanSpecs,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `expert_requests/${safeReqId}`);
   }
 }
 
@@ -1537,6 +1658,27 @@ export async function createQuestionAnswerInCloud(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `question_answers/${safeId}`);
+  }
+}
+
+export async function updateQuestionAnswerInCloud(answerId: string, content: string): Promise<void> {
+  const safeId = sanitizeId(answerId);
+  try {
+    await updateDoc(doc(db, 'question_answers', safeId), {
+      content: content.trim().slice(0, 1500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `question_answers/${safeId}`);
+  }
+}
+
+export async function deleteQuestionAnswerInCloud(answerId: string): Promise<void> {
+  const safeId = sanitizeId(answerId);
+  try {
+    await deleteDoc(doc(db, 'question_answers', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `question_answers/${safeId}`);
   }
 }
 
@@ -2647,4 +2789,642 @@ export async function removeAdminStaffInCloud(targetUid: string): Promise<void> 
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `admins/${safeId}`);
   }
+}
+
+// ============================================================================
+// Live Real-Time Firestore Subscriptions (onSnapshot with clean unsubscribe)
+// ============================================================================
+
+export interface PublicLiveCallbacks {
+  onRoasteries: (items: Roastery[]) => void;
+  onCrops: (items: Crop[]) => void;
+  onGrinders: (items: Grinder[]) => void;
+  onRecipes: (items: Recipe[]) => void;
+  onMarketListings: (items: UsedListing[]) => void;
+  onCafes: (items: Cafe[]) => void;
+  onSuppliers: (items: Supplier[]) => void;
+  onEvents: (items: EventItem[]) => void;
+  onContests: (items: Contest[]) => void;
+  onLessons: (items: Lesson[]) => void;
+}
+
+export function subscribePublicDirectoryLive(callbacks: PublicLiveCallbacks): Unsubscribe {
+  const unsubs: Unsubscribe[] = [];
+  const onErr = (label: string) => (err: Error) => {
+    console.warn(`[live:${label}]`, err.message);
+  };
+
+  let cafesReady = false;
+  let cafesBase: Cafe[] = [];
+  let ratingsByCafe = new Map<string, CafeRating[]>();
+  let offersByCafe = new Map<string, CafeOffer[]>();
+
+  const emitCafes = () => {
+    if (!cafesReady) return;
+    callbacks.onCafes(
+      cafesBase.map((c) => ({
+        ...c,
+        ratings: ratingsByCafe.get(c.id) || [],
+        offers: offersByCafe.get(c.id) || [],
+      }))
+    );
+  };
+
+  let suppliersReady = false;
+  let suppliersBase: Supplier[] = [];
+  let postsBySupplier = new Map<string, SupplierPost[]>();
+
+  const emitSuppliers = () => {
+    if (!suppliersReady) return;
+    callbacks.onSuppliers(
+      suppliersBase.map((s) => ({
+        ...s,
+        posts: postsBySupplier.get(s.id) || [],
+      }))
+    );
+  };
+
+  let eventsReady = false;
+  let eventsBase: Omit<EventItem, 'attendeeIds'>[] = [];
+  let rsvpsByEvent = new Map<string, string[]>();
+
+  const emitEvents = () => {
+    if (!eventsReady) return;
+    callbacks.onEvents(
+      eventsBase.map((ev) => ({
+        ...ev,
+        attendeeIds: rsvpsByEvent.get(ev.id) || [],
+      }))
+    );
+  };
+
+  let contestsReady = false;
+  let contestsBase: Omit<Contest, 'entries'>[] = [];
+  let entriesDocs: { id: string; contestId: string; memberId: string; title: string; note: string; photo?: string }[] = [];
+  let votesByEntry = new Map<string, string[]>();
+
+  const emitContests = () => {
+    if (!contestsReady) return;
+    const entriesByContest = new Map<string, ContestEntry[]>();
+    entriesDocs.forEach((e) => {
+      const arr = entriesByContest.get(e.contestId) || [];
+      arr.push({
+        id: e.id,
+        memberId: e.memberId,
+        title: e.title,
+        note: e.note,
+        photo: e.photo,
+        voterIds: votesByEntry.get(e.id) || [],
+      });
+      entriesByContest.set(e.contestId, arr);
+    });
+    callbacks.onContests(
+      contestsBase.map((c) => ({
+        ...c,
+        entries: entriesByContest.get(c.id) || [],
+      }))
+    );
+  };
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'roasteries'), where('status', '==', 'approved'), limit(100)),
+      (snap) => callbacks.onRoasteries(snap.docs.map((d) => mapRoastery(d.id, d.data()))),
+      onErr('roasteries')
+    ),
+    onSnapshot(
+      query(collection(db, 'crops'), where('name', '>', ''), limit(200)),
+      (snap) => callbacks.onCrops(snap.docs.map((d) => mapCrop(d.id, d.data()))),
+      onErr('crops')
+    ),
+    onSnapshot(
+      query(collection(db, 'grinders'), where('type', 'in', ['يدوية', 'كهربائية', 'تجارية']), limit(100)),
+      (snap) => callbacks.onGrinders(snap.docs.map((d) => mapGrinder(d.id, d.data()))),
+      onErr('grinders')
+    ),
+    onSnapshot(
+      query(collection(db, 'recipes'), where('doseGrams', '>', 0), limit(150)),
+      (snap) => callbacks.onRecipes(snap.docs.map((d) => mapRecipe(d.id, d.data()))),
+      onErr('recipes')
+    ),
+    onSnapshot(
+      query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150)),
+      (snap) => callbacks.onMarketListings(snap.docs.map((d) => mapMarketListing(d.id, d.data()))),
+      onErr('market_listings')
+    ),
+    onSnapshot(
+      query(collection(db, 'cafes'), where('status', '==', 'approved'), limit(200)),
+      (snap) => {
+        cafesReady = true;
+        cafesBase = snap.docs.map((d) => mapCafeBase(d.id, d.data()));
+        emitCafes();
+      },
+      onErr('cafes')
+    ),
+    onSnapshot(
+      query(collection(db, 'cafe_ratings'), where('coffee', '>=', 1), limit(1000)),
+      (snap) => {
+        const nextMap = new Map<string, CafeRating[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const cafeId = String(d.cafeId || '');
+          if (!cafeId) return;
+          const arr = nextMap.get(cafeId) || [];
+          arr.push({
+            id: docSnap.id,
+            cafeId,
+            memberId: String(d.memberUid || ''),
+            authorName: d.authorName ? String(d.authorName) : undefined,
+            authorGovernorate: d.authorGovernorate ? String(d.authorGovernorate) : undefined,
+            coffee: Number(d.coffee || 5),
+            service: Number(d.service || 5),
+            place: Number(d.place || 5),
+            note: d.note ? String(d.note) : undefined,
+            ownerReply: d.ownerReply ? String(d.ownerReply) : undefined,
+            ownerReplyAt: d.ownerReplyAt ? String(d.ownerReplyAt) : undefined,
+            hidden: Boolean(d.hidden),
+            createdAt: toTimestampIso(d.createdAt),
+            updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : toTimestampIso(d.createdAt),
+          });
+          nextMap.set(cafeId, arr);
+        });
+        ratingsByCafe = nextMap;
+        emitCafes();
+      },
+      onErr('cafe_ratings')
+    ),
+    onSnapshot(
+      query(collection(db, 'cafe_offers'), where('title', '>', ''), limit(300)),
+      (snap) => {
+        const nextMap = new Map<string, CafeOffer[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const cafeId = String(d.cafeId || '');
+          if (!cafeId) return;
+          const arr = nextMap.get(cafeId) || [];
+          arr.push({
+            id: docSnap.id,
+            title: String(d.title || ''),
+            details: String(d.details || ''),
+            discountLabel: d.discountLabel ? String(d.discountLabel) : undefined,
+            memberCardRequired: d.memberCardRequired !== false,
+            validUntil: d.validUntil ? String(d.validUntil) : undefined,
+            createdAt: toIsoDate(d.createdAt),
+          });
+          nextMap.set(cafeId, arr);
+        });
+        offersByCafe = nextMap;
+        emitCafes();
+      },
+      onErr('cafe_offers')
+    ),
+    onSnapshot(
+      query(collection(db, 'suppliers'), where('status', '==', 'approved'), limit(150)),
+      (snap) => {
+        suppliersReady = true;
+        suppliersBase = snap.docs.map((d) => mapSupplierBase(d.id, d.data()));
+        emitSuppliers();
+      },
+      onErr('suppliers')
+    ),
+    onSnapshot(
+      query(collection(db, 'supplier_posts'), where('title', '>', ''), limit(200)),
+      (snap) => {
+        const nextMap = new Map<string, SupplierPost[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const supplierId = String(d.supplierId || '');
+          if (!supplierId) return;
+          const arr = nextMap.get(supplierId) || [];
+          arr.push({
+            id: docSnap.id,
+            type: (d.type || 'عرض خاص') as SupplierPostType,
+            title: String(d.title || ''),
+            details: String(d.details || ''),
+            priceIQD: typeof d.priceIQD === 'number' ? d.priceIQD : undefined,
+            createdAt: toIsoDate(d.createdAt),
+          });
+          nextMap.set(supplierId, arr);
+        });
+        postsBySupplier = nextMap;
+        emitSuppliers();
+      },
+      onErr('supplier_posts')
+    ),
+    onSnapshot(
+      query(collection(db, 'events'), where('date', '>=', '2000-01-01'), limit(100)),
+      (snap) => {
+        eventsReady = true;
+        eventsBase = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            title: String(d.title || ''),
+            date: String(d.date || ''),
+            time: String(d.time || ''),
+            governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+            location: String(d.location || ''),
+            description: String(d.description || ''),
+          };
+        });
+        emitEvents();
+      },
+      onErr('events')
+    ),
+    onSnapshot(
+      query(collection(db, 'event_rsvps'), where('userUid', '>', ''), limit(500)),
+      (snap) => {
+        const nextMap = new Map<string, string[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const evId = String(d.eventId || '');
+          const uId = String(d.userUid || '');
+          if (!evId || !uId) return;
+          const arr = nextMap.get(evId) || [];
+          if (!arr.includes(uId)) arr.push(uId);
+          nextMap.set(evId, arr);
+        });
+        rsvpsByEvent = nextMap;
+        emitEvents();
+      },
+      onErr('event_rsvps')
+    ),
+    onSnapshot(
+      query(collection(db, 'contests'), where('deadline', '>=', '2000-01-01'), limit(50)),
+      (snap) => {
+        contestsReady = true;
+        contestsBase = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            title: String(d.title || ''),
+            category: (d.category || 'لاتيه آرت') as Contest['category'],
+            prize: String(d.prize || ''),
+            deadline: String(d.deadline || ''),
+            description: String(d.description || ''),
+            bannerImage: d.bannerImage ? String(d.bannerImage) : undefined,
+            active: d.active !== false,
+          };
+        });
+        emitContests();
+      },
+      onErr('contests')
+    ),
+    onSnapshot(
+      query(collection(db, 'contest_entries'), where('title', '>', ''), limit(300)),
+      (snap) => {
+        entriesDocs = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              contestId: String(d.contestId || ''),
+              memberId: String(d.memberUid || ''),
+              title: String(d.title || ''),
+              note: String(d.note || ''),
+              photo: d.photo ? String(d.photo) : undefined,
+            };
+          })
+          .filter((e) => Boolean(e.contestId));
+        emitContests();
+      },
+      onErr('contest_entries')
+    ),
+    onSnapshot(
+      query(collection(db, 'contest_votes'), where('voterUid', '>', ''), limit(600)),
+      (snap) => {
+        const nextMap = new Map<string, string[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const entryId = String(d.entryId || '');
+          const voterUid = String(d.voterUid || '');
+          if (!entryId || !voterUid) return;
+          const arr = nextMap.get(entryId) || [];
+          if (!arr.includes(voterUid)) arr.push(voterUid);
+          nextMap.set(entryId, arr);
+        });
+        votesByEntry = nextMap;
+        emitContests();
+      },
+      onErr('contest_votes')
+    ),
+    onSnapshot(
+      query(collection(db, 'lessons'), where('durationMin', '>=', 1), limit(100)),
+      (snap) => {
+        callbacks.onLessons(
+          snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              title: String(d.title || ''),
+              level: (d.level || 'مبتدئ') as MemberLevel,
+              durationMin: Number(d.durationMin || 5),
+              instructor: String(d.instructor || ''),
+              summary: String(d.summary || ''),
+              body: Array.isArray(d.body) ? d.body.map(String) : [],
+            };
+          })
+        );
+      },
+      onErr('lessons')
+    )
+  );
+
+  return () => {
+    unsubs.forEach((u) => {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe cleanup errors
+      }
+    });
+  };
+}
+
+export interface AuthenticatedLiveCallbacks {
+  onMembersPublic: (members: Member[], ownExists: boolean) => void;
+  onPosts: (posts: CommunityPost[]) => void;
+  onQuestions: (questions: ExpertQuestion[]) => void;
+  onJobs: (jobs: JobPosting[]) => void;
+  onNotifications: (items: NotificationItem[]) => void;
+  onExpertRequests: (items: ExpertRequest[]) => void;
+}
+
+export function subscribeAuthenticatedLive(
+  uid: string,
+  adminProfile: AdminAccessProfile,
+  callbacks: AuthenticatedLiveCallbacks
+): Unsubscribe {
+  const unsubs: Unsubscribe[] = [];
+  const canAnyAdmin = canAccessAdminPanel(adminProfile);
+  const onErr = (label: string) => (err: Error) => {
+    console.warn(`[live-auth:${label}]`, err.message);
+  };
+
+  let postsReady = false;
+  let postsBase: { id: string; authorId: string; content: string; photo?: string; createdAt: string }[] = [];
+  let commentsByPost = new Map<string, PostComment[]>();
+  let likesByPost = new Map<string, string[]>();
+
+  const emitPosts = () => {
+    if (!postsReady) return;
+    callbacks.onPosts(
+      postsBase.map((p) => ({
+        ...p,
+        likes: likesByPost.get(p.id) || [],
+        comments: commentsByPost.get(p.id) || [],
+      }))
+    );
+  };
+
+  let questionsReady = false;
+  let questionsBase: { id: string; authorId: string; title: string; details: string; bestAnswerId?: string; createdAt: string }[] = [];
+  let answersByQuestion = new Map<string, ExpertAnswer[]>();
+
+  const emitQuestions = () => {
+    if (!questionsReady) return;
+    callbacks.onQuestions(
+      questionsBase.map((q) => ({
+        ...q,
+        answers: answersByQuestion.get(q.id) || [],
+      }))
+    );
+  };
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'members_public'), where('points', '>=', 0), limit(250)),
+      (snap) => {
+        let ownExists = false;
+        const mapped: Member[] = snap.docs.map((docSnap) => {
+          const pub = docSnap.data();
+          if (docSnap.id === uid) ownExists = true;
+          const memberNumber = String(pub.memberNumber || 'IQC-000000');
+          const isExpert =
+            typeof pub.isExpert === 'boolean'
+              ? pub.isExpert
+              : memberNumber === 'IQC-000001';
+          const expertSpecialties = Array.isArray(pub.expertSpecialties)
+            ? pub.expertSpecialties.filter((s: unknown): s is ExpertSpecialty =>
+                EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
+              )
+            : undefined;
+          return {
+            id: docSnap.id,
+            memberNumber,
+            fullName: String(pub.fullName || ''),
+            category: (pub.category || 'محب للقهوة') as MemberCategory,
+            governorate: (pub.governorate || 'بغداد') as IraqiGovernorate,
+            workplace: String(pub.workplace || ''),
+            bio: String(pub.bio || ''),
+            phone: '',
+            consentTonBonContact: false,
+            photo: pub.photo ? String(pub.photo) : undefined,
+            portfolioPhotos: Array.isArray(pub.portfolioPhotos) ? pub.portfolioPhotos.map(String) : [],
+            lookingForWork: Boolean(pub.lookingForWork),
+            gearList: Array.isArray(pub.gearList) ? pub.gearList.map(String) : [],
+            points: Number(pub.points || 0),
+            verified: Boolean(pub.verified),
+            premiumUntil: pub.premiumUntil ? String(pub.premiumUntil) : undefined,
+            isAdmin: docSnap.id === uid ? canAnyAdmin : undefined,
+            isExpert,
+            expertSpecialties: expertSpecialties && expertSpecialties.length > 0 ? expertSpecialties : undefined,
+            createdAt: toIsoDate(pub.createdAt),
+          };
+        });
+        callbacks.onMembersPublic(mapped, ownExists);
+      },
+      onErr('members_public')
+    ),
+    onSnapshot(
+      query(collection(db, 'posts'), where('content', '>', ''), limit(150)),
+      (snap) => {
+        postsReady = true;
+        postsBase = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            authorId: String(d.authorUid || ''),
+            content: String(d.content || ''),
+            photo: d.photo ? String(d.photo) : undefined,
+            createdAt: toTimestampIso(d.createdAt),
+          };
+        });
+        emitPosts();
+      },
+      onErr('posts')
+    ),
+    onSnapshot(
+      query(collection(db, 'post_comments'), where('content', '>', ''), limit(400)),
+      (snap) => {
+        const nextMap = new Map<string, PostComment[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const postId = String(d.postId || '');
+          if (!postId) return;
+          const arr = nextMap.get(postId) || [];
+          arr.push({
+            id: docSnap.id,
+            authorId: String(d.authorUid || ''),
+            content: String(d.content || ''),
+            createdAt: toTimestampIso(d.createdAt),
+          });
+          nextMap.set(postId, arr);
+        });
+        commentsByPost = nextMap;
+        emitPosts();
+      },
+      onErr('post_comments')
+    ),
+    onSnapshot(
+      query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(600)),
+      (snap) => {
+        const nextMap = new Map<string, string[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const postId = String(d.postId || '');
+          const userUid = String(d.userUid || '');
+          if (!postId || !userUid) return;
+          const arr = nextMap.get(postId) || [];
+          if (!arr.includes(userUid)) arr.push(userUid);
+          nextMap.set(postId, arr);
+        });
+        likesByPost = nextMap;
+        emitPosts();
+      },
+      onErr('post_likes')
+    ),
+    onSnapshot(
+      query(collection(db, 'questions'), where('title', '>', ''), limit(150)),
+      (snap) => {
+        questionsReady = true;
+        questionsBase = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            authorId: String(d.authorUid || ''),
+            title: String(d.title || ''),
+            details: String(d.details || ''),
+            bestAnswerId: d.bestAnswerId ? String(d.bestAnswerId) : undefined,
+            createdAt: toTimestampIso(d.createdAt),
+          };
+        });
+        emitQuestions();
+      },
+      onErr('questions')
+    ),
+    onSnapshot(
+      query(collection(db, 'question_answers'), where('content', '>', ''), limit(300)),
+      (snap) => {
+        const nextMap = new Map<string, ExpertAnswer[]>();
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          const qId = String(d.questionId || '');
+          if (!qId) return;
+          const arr = nextMap.get(qId) || [];
+          arr.push({
+            id: docSnap.id,
+            expertId: String(d.expertUid || ''),
+            content: String(d.content || ''),
+            createdAt: toTimestampIso(d.createdAt),
+            updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
+          });
+          nextMap.set(qId, arr);
+        });
+        answersByQuestion = nextMap;
+        emitQuestions();
+      },
+      onErr('question_answers')
+    ),
+    onSnapshot(
+      query(collection(db, 'jobs'), where('type', 'in', ['opening', 'shift']), limit(150)),
+      (snap) => {
+        callbacks.onJobs(
+          snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              authorId: String(d.authorUid || ''),
+              cafeId: d.cafeId ? String(d.cafeId) : undefined,
+              type: (d.type || 'opening') as JobPosting['type'],
+              title: String(d.title || ''),
+              placeName: String(d.placeName || ''),
+              governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+              salaryText: String(d.salaryText || ''),
+              shiftDate: d.shiftDate ? String(d.shiftDate) : undefined,
+              description: String(d.description || ''),
+              contact: String(d.contact || ''),
+              createdAt: toTimestampIso(d.createdAt),
+            };
+          })
+        );
+      },
+      onErr('jobs')
+    ),
+    onSnapshot(
+      canAnyAdmin
+        ? query(collection(db, 'notifications'), limit(150))
+        : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(100)),
+      (snap) => {
+        callbacks.onNotifications(
+          snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
+            return {
+              id: docSnap.id,
+              recipientId: String(d.recipientUid || ''),
+              type: (d.type || 'system') as NotificationItem['type'],
+              title: String(d.title || ''),
+              body: String(d.body || ''),
+              read: Boolean(d.read),
+              targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
+              createdAt: toTimestampIso(d.createdAt),
+            };
+          })
+        );
+      },
+      onErr('notifications')
+    ),
+    onSnapshot(
+      adminProfile.isSuperAdmin
+        ? query(collection(db, 'expert_requests'), limit(150))
+        : query(collection(db, 'expert_requests'), where('memberUid', '==', uid), limit(20)),
+      (snap) => {
+        callbacks.onExpertRequests(
+          snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            const specs = Array.isArray(d.specialties)
+              ? d.specialties.filter((s: unknown): s is ExpertSpecialty =>
+                  EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
+                )
+              : [];
+            return {
+              id: docSnap.id,
+              memberId: String(d.memberUid || ''),
+              memberName: String(d.memberName || ''),
+              memberNumber: String(d.memberNumber || ''),
+              specialties: specs,
+              certificates: String(d.certificates || ''),
+              experience: String(d.experience || ''),
+              status: (d.status || 'pending') as ExpertRequest['status'],
+              adminNote: d.adminNote ? String(d.adminNote) : undefined,
+              createdAt: toTimestampIso(d.createdAt),
+              updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
+            };
+          })
+        );
+      },
+      onErr('expert_requests')
+    )
+  );
+
+  return () => {
+    unsubs.forEach((u) => {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe cleanup errors
+      }
+    });
+  };
 }

@@ -23,6 +23,7 @@ import {
   UserRoleMode,
 } from '../types';
 import { GLOSSARY_TERMS, GlossaryTerm } from './constants';
+import { getBaghdadDateIso } from './dateUtils';
 
 /**
  * Validates Iraqi mobile numbers: 11 digits starting with 07 (e.g. 07701234567).
@@ -83,7 +84,10 @@ export function getLevelFromPoints(points: number): {
 
 export function isMemberPremium(member: Member, referenceDate = new Date()): boolean {
   if (!member.premiumUntil) return false;
-  const expiry = new Date(member.premiumUntil + 'T23:59:59');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(member.premiumUntil)) {
+    return member.premiumUntil >= getBaghdadDateIso(referenceDate);
+  }
+  const expiry = new Date(member.premiumUntil);
   return !Number.isNaN(expiry.getTime()) && expiry >= referenceDate;
 }
 
@@ -267,7 +271,7 @@ export function computeTop10Cafes(
  */
 export function isCafeOfferExpired(
   validUntil?: string,
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = getBaghdadDateIso()
 ): boolean {
   if (!validUntil || !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) return true;
   return validUntil < todayIso;
@@ -278,7 +282,7 @@ export function isCafeOfferExpired(
  */
 export function getActiveCafeOffers<T extends { validUntil?: string }>(
   offers: T[] | undefined,
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = getBaghdadDateIso()
 ): T[] {
   return (offers || []).filter((o) => !isCafeOfferExpired(o.validUntil, todayIso));
 }
@@ -668,7 +672,8 @@ export function computeCafeTriedMembersCount(
  * Calculates the 3-month (90 days) free trial end date in ISO YYYY-MM-DD format.
  */
 export function calculateSupplierTrialEndDate(fromIso?: string): string {
-  const base = fromIso ? new Date(`${fromIso}T00:00:00Z`) : new Date();
+  const baseIso = fromIso && /^\d{4}-\d{2}-\d{2}$/.test(fromIso) ? fromIso : getBaghdadDateIso();
+  const base = new Date(`${baseIso}T00:00:00Z`);
   const end = new Date(base.getTime() + 90 * 24 * 60 * 60 * 1000);
   return end.toISOString().slice(0, 10);
 }
@@ -678,7 +683,7 @@ export function calculateSupplierTrialEndDate(fromIso?: string): string {
  */
 export function getSupplierSubscriptionInfo(
   supplier: Supplier,
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = getBaghdadDateIso()
 ): {
   status: 'trial' | 'active' | 'expired';
   daysRemaining: number;
@@ -768,7 +773,7 @@ export function formatIraqiPhoneE164(localPhone: string): string {
  */
 export function isEventExpired(
   dateIso: string,
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = getBaghdadDateIso()
 ): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return false;
   return dateIso < todayIso;
@@ -779,7 +784,7 @@ export function isEventExpired(
  */
 export function getUpcomingEvents<T extends { date: string }>(
   events: T[],
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = getBaghdadDateIso()
 ): T[] {
   return events
     .filter((ev) => !isEventExpired(ev.date, todayIso))
@@ -792,7 +797,7 @@ export function getUpcomingEvents<T extends { date: string }>(
  */
 export function isContestClosed(
   contest: { active: boolean; deadline: string },
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = getBaghdadDateIso()
 ): boolean {
   if (!contest.active) return true;
   if (/^\d{4}-\d{2}-\d{2}$/.test(contest.deadline) && contest.deadline < todayIso) {

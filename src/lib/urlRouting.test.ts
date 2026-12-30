@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { pathToRoute, routeToPath } from './urlRouting';
+import { getParentRoute, pathToRoute, routeToPath } from './urlRouting';
 import { buildPageSeo, CANONICAL_ORIGIN } from './seo';
 import { Cafe } from '../types';
 
@@ -15,6 +15,12 @@ describe('urlRouting', () => {
     assert.equal(routeToPath({ name: 'recipes', cropId: 'c-faw' }), '/recipes?crop=c-faw');
     assert.deepEqual(pathToRoute('/recipes', '?crop=c-faw'), { name: 'recipes', cropId: 'c-faw' });
 
+    assert.equal(routeToPath({ name: 'recipes', recipeId: 'rec-1' }), '/recipes/rec-1');
+    assert.deepEqual(pathToRoute('/recipes/rec-1'), { name: 'recipes', recipeId: 'rec-1' });
+
+    assert.equal(routeToPath({ name: 'recipes', grinderId: 'g-c40' }), '/recipes/grinders/g-c40');
+    assert.deepEqual(pathToRoute('/recipes/grinders/g-c40'), { name: 'recipes', grinderId: 'g-c40' });
+
     assert.equal(routeToPath({ name: 'tools', subTab: 'cost' }), '/tools/cost');
     assert.deepEqual(pathToRoute('/tools/cost'), { name: 'tools', subTab: 'cost' });
 
@@ -25,11 +31,17 @@ describe('urlRouting', () => {
     assert.deepEqual(pathToRoute('/jobs/salaries'), { name: 'jobs', subTab: 'salaries' });
   });
 
-  it('encodes and decodes nested entity parameters cleanly', () => {
+  it('encodes and decodes nested entity parameters cleanly including canonical beans path and legacy fallback', () => {
     assert.equal(
       routeToPath({ name: 'roasteries', roasteryId: 'r-tonbon', cropId: 'c-faw' }),
-      '/roasteries/r-tonbon/c-faw'
+      '/roasteries/r-tonbon/beans/c-faw'
     );
+    assert.deepEqual(pathToRoute('/roasteries/r-tonbon/beans/c-faw'), {
+      name: 'roasteries',
+      roasteryId: 'r-tonbon',
+      cropId: 'c-faw',
+    });
+    // Legacy link compatibility
     assert.deepEqual(pathToRoute('/roasteries/r-tonbon/c-faw'), {
       name: 'roasteries',
       roasteryId: 'r-tonbon',
@@ -41,6 +53,25 @@ describe('urlRouting', () => {
 
     assert.equal(routeToPath({ name: 'cafes', cafeId: 'cf-1' }), '/cafes/cf-1');
     assert.deepEqual(pathToRoute('/cafes/cf-1'), { name: 'cafes', cafeId: 'cf-1' });
+
+    assert.equal(routeToPath({ name: 'suppliers', supplierId: 'sup-1' }), '/suppliers/sup-1');
+    assert.deepEqual(pathToRoute('/suppliers/sup-1'), { name: 'suppliers', supplierId: 'sup-1' });
+  });
+
+  it('resolves logical parent chain for direct-link Back navigation', () => {
+    assert.deepEqual(
+      getParentRoute({ name: 'roasteries', roasteryId: 'r-tonbon', cropId: 'c-faw' }),
+      { name: 'roasteries', roasteryId: 'r-tonbon' }
+    );
+    assert.deepEqual(getParentRoute({ name: 'roasteries', roasteryId: 'r-tonbon' }), {
+      name: 'roasteries',
+    });
+    assert.deepEqual(getParentRoute({ name: 'roasteries' }), { name: 'home' });
+    assert.deepEqual(getParentRoute({ name: 'cafes', cafeId: 'cf-1' }), { name: 'cafes' });
+    assert.deepEqual(getParentRoute({ name: 'suppliers', supplierId: 'sup-1' }), { name: 'suppliers' });
+    assert.deepEqual(getParentRoute({ name: 'recipes', recipeId: 'rec-1' }), { name: 'recipes' });
+    assert.deepEqual(getParentRoute({ name: 'recipes', grinderId: 'g-1' }), { name: 'recipes' });
+    assert.equal(getParentRoute({ name: 'home' }), null);
   });
 
   it('supports legacy #/ hash URLs and returns not_found for unknown paths', () => {

@@ -13,14 +13,15 @@ import {
   MapPin,
   Phone,
   Plus,
+  ShieldCheck,
   Wrench,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
+import { EXPERT_SPECIALTIES, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
 import { canViewMemberPhone, getLevelFromPoints, isMemberPremium } from '../../lib/coffeeLogic';
 import { downloadBaristaCvPng, downloadMembershipCardPng } from '../../lib/canvasExport';
-import { IraqiGovernorate, MemberCategory } from '../../types';
+import { ExpertSpecialty, IraqiGovernorate, MemberCategory } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { BrandLogo } from '../ui/BrandLogo';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
@@ -32,7 +33,9 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
     roleMode,
     currentMember,
     members,
+    expertRequests,
     updateMemberProfile,
+    submitExpertRequest,
     openReportModal,
     blockUser,
     navigate,
@@ -48,7 +51,11 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
 
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState(targetMember?.fullName || '');
-  const [category, setCategory] = useState<MemberCategory>(targetMember?.category || 'باريستا');
+  const [category, setCategory] = useState<MemberCategory>(
+    targetMember?.category && MEMBER_CATEGORIES.includes(targetMember.category)
+      ? targetMember.category
+      : 'باريستا'
+  );
   const [governorate, setGovernorate] = useState<IraqiGovernorate>(targetMember?.governorate || 'البصرة');
   const [workplace, setWorkplace] = useState(targetMember?.workplace || '');
   const [bio, setBio] = useState(targetMember?.bio || '');
@@ -58,13 +65,28 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
   const [avatarPhoto, setAvatarPhoto] = useState<string | undefined>(targetMember?.photo);
   const [portfolioPhotos, setPortfolioPhotos] = useState<string[]>(targetMember?.portfolioPhotos || []);
 
+  // Expert request form state
+  const [showExpertReqForm, setShowExpertReqForm] = useState(false);
+  const [reqSpecialties, setReqSpecialties] = useState<ExpertSpecialty[]>([]);
+  const [reqCertificates, setReqCertificates] = useState('');
+  const [reqExperience, setReqExperience] = useState('');
+  const [reqError, setReqError] = useState('');
+  const [submittingExpertReq, setSubmittingExpertReq] = useState(false);
+
+  const myLatestExpertRequest = useMemo(() => {
+    if (!currentMember) return undefined;
+    return expertRequests.find((r) => r.memberId === currentMember.id);
+  }, [expertRequests, currentMember]);
+
   if (roleMode === 'guest' || !targetMember) {
     return <GuestGate sectionTitle="الملفات الشخصية وبطاقة العضوية" />;
   }
 
   const startEditing = () => {
     setFullName(targetMember.fullName);
-    setCategory(targetMember.category);
+    setCategory(
+      MEMBER_CATEGORIES.includes(targetMember.category) ? targetMember.category : 'باريستا'
+    );
     setGovernorate(targetMember.governorate);
     setWorkplace(targetMember.workplace);
     setBio(targetMember.bio);
@@ -141,10 +163,23 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
                 <BadgeCheck className="w-5 h-5 text-[#C49A3F]" aria-label="عضو موثّق" />
               )}
               {isPrem && <Crown className="w-5 h-5 text-[#E8CFA0]" aria-label="عضوية مميزة" />}
+              {targetMember.isExpert && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#C49A3F] text-[#2A1A14] text-[11px] font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  خبير معتمد
+                </span>
+              )}
             </div>
             <p className="text-xs text-[#F6EDE0]">
               {targetMember.category} · {targetMember.governorate}
             </p>
+            {targetMember.isExpert &&
+              targetMember.expertSpecialties &&
+              targetMember.expertSpecialties.length > 0 && (
+                <p className="text-[11px] text-[#E8CFA0]">
+                  التخصصات: {targetMember.expertSpecialties.join(' · ')}
+                </p>
+              )}
             {targetMember.workplace && (
               <p className="text-xs text-[#E8CFA0]/90">{targetMember.workplace}</p>
             )}
@@ -466,6 +501,151 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
                   />
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Request Certified Expert Role (Own Profile, Non-Expert) */}
+          {isOwn && !targetMember.isExpert && (
+            <div className="rounded-xl border border-[#C49A3F]/70 bg-[#FDF6E7] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2 flex-wrap">
+                <div>
+                  <h4 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-[#C49A3F]" />
+                    <span>صفة «خبير معتمد»</span>
+                  </h4>
+                  <p className="text-xs text-[#5A463B] mt-0.5">
+                    تتيح لك الإجابة في قسم «اسأل خبير» بشارة «خبير معتمد» بعد مراجعة الإدارة العليا.
+                  </p>
+                </div>
+                {myLatestExpertRequest?.status === 'pending' ? (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#C49A3F]/25 text-[#6F4F0F] text-xs font-bold">
+                    طلبك قيد المراجعة
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExpertReqForm((v) => !v);
+                      setReqError('');
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414]"
+                  >
+                    {showExpertReqForm ? 'إغلاق النموذج' : 'اطلب صفة خبير'}
+                  </button>
+                )}
+              </div>
+
+              {myLatestExpertRequest?.status === 'rejected' && (
+                <div className="p-2.5 rounded-lg bg-white border border-[#8E1B1B]/25 text-xs text-[#8E1B1B]">
+                  تم رفض طلبك السابق
+                  {myLatestExpertRequest.adminNote ? `: ${myLatestExpertRequest.adminNote}` : ''}. يمكنك
+                  التقديم مجدداً بعد تحديث تفاصيل خبرتك.
+                </div>
+              )}
+
+              {showExpertReqForm && myLatestExpertRequest?.status !== 'pending' && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setReqError('');
+                    if (reqSpecialties.length === 0) {
+                      setReqError('اختر تخصصاً واحداً على الأقل.');
+                      return;
+                    }
+                    if (reqExperience.trim().length < 10) {
+                      setReqError('يرجى كتابة نبذة واضحة عن خبرتك العملية (10 أحرف على الأقل).');
+                      return;
+                    }
+                    setSubmittingExpertReq(true);
+                    const ok = await submitExpertRequest({
+                      specialties: reqSpecialties,
+                      certificates: reqCertificates.trim(),
+                      experience: reqExperience.trim(),
+                    });
+                    setSubmittingExpertReq(false);
+                    if (ok) {
+                      setShowExpertReqForm(false);
+                      setReqSpecialties([]);
+                      setReqCertificates('');
+                      setReqExperience('');
+                    }
+                  }}
+                  className="space-y-3 pt-2 border-t border-[#C49A3F]/40"
+                >
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-bold text-[#2A1A14]">التخصصات *</span>
+                    <div className="flex flex-wrap gap-2">
+                      {EXPERT_SPECIALTIES.map((spec) => {
+                        const checked = reqSpecialties.includes(spec);
+                        return (
+                          <button
+                            key={spec}
+                            type="button"
+                            onClick={() =>
+                              setReqSpecialties((prev) =>
+                                prev.includes(spec)
+                                  ? prev.filter((s) => s !== spec)
+                                  : [...prev, spec]
+                              )
+                            }
+                            className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                              checked
+                                ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                                : 'bg-white text-[#2A1A14] border-[#E6D8C6]'
+                            }`}
+                          >
+                            {spec}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="exp-certs" className="block text-xs font-semibold text-[#2A1A14] mb-1">
+                      الشهادات والدورات (اختياري)
+                    </label>
+                    <textarea
+                      id="exp-certs"
+                      rows={2}
+                      maxLength={800}
+                      value={reqCertificates}
+                      onChange={(e) => setReqCertificates(e.target.value.slice(0, 800))}
+                      placeholder="مثال: SCA Barista Intermediate، دورة تحميص..."
+                      className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="exp-bio" className="block text-xs font-semibold text-[#2A1A14] mb-1">
+                      الخبرة العملية *
+                    </label>
+                    <textarea
+                      id="exp-bio"
+                      rows={3}
+                      maxLength={1200}
+                      value={reqExperience}
+                      onChange={(e) => setReqExperience(e.target.value.slice(0, 1200))}
+                      placeholder="اذكر سنوات خبرتك وأبرز المحامص أو الكافيهات التي عملت بها أو درّبتها..."
+                      className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  {reqError && (
+                    <p role="alert" className="text-xs text-[#8E1B1B]">
+                      {reqError}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submittingExpertReq}
+                    className="w-full min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] disabled:opacity-60"
+                  >
+                    {submittingExpertReq ? 'جارٍ إرسال الطلب...' : 'إرسال طلب صفة الخبير للإدارة'}
+                  </button>
+                </form>
+              )}
             </div>
           )}
 

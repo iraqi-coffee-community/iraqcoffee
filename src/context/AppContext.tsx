@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmationResult, onAuthStateChanged, User } from 'firebase/auth';
 import {
   AdminAccessProfile,
@@ -15,6 +15,8 @@ import {
   Crop,
   EventItem,
   ExpertQuestion,
+  ExpertRequest,
+  ExpertSpecialty,
   Grinder,
   IraqiGovernorate,
   JobPosting,
@@ -45,9 +47,11 @@ import {
   adminDeleteCafeInCloud,
   adminDeleteMemberInCloud,
   adminDeleteSupplierInCloud,
+  adminResolveExpertRequestInCloud,
   adminSetCafeRatingHiddenInCloud,
   adminSetCafeStatusInCloud,
   adminSetConsultationStatusInCloud,
+  adminSetMemberExpertInCloud,
   adminSetPremiumRequestStatusInCloud,
   adminSetReportStatusInCloud,
   adminUpdateCafeInCloud,
@@ -62,6 +66,7 @@ import {
   createContestInCloud,
   createCropInCloud,
   createEventInCloud,
+  createExpertRequestInCloud,
   createGrinderInCloud,
   createJobInCloud,
   createJournalEntryInCloud,
@@ -93,6 +98,7 @@ import {
   deletePassportStampInCloud,
   deletePersonalBeanInCloud,
   deletePostInCloud,
+  deleteQuestionAnswerInCloud,
   deleteRecipeInCloud,
   deleteRoasteryInCloud,
   deleteSupplierPostInCloud,
@@ -115,6 +121,8 @@ import {
   setPostLikeInCloud,
   signInWithGoogleFirebase,
   signOutFirebase,
+  subscribeAuthenticatedLive,
+  subscribePublicDirectoryLive,
   updateBaristaOfTheWeekInCloud,
   updateBlockedUsersInCloud,
   updateCafeOfferInCloud,
@@ -127,6 +135,7 @@ import {
   updateMemberProfileInCloud,
   updatePersonalBeanInCloud,
   updatePostInCloud,
+  updateQuestionAnswerInCloud,
   updateRecipeInCloud,
   updateRoasteryInCloud,
   upsertAdminStaffInCloud,
@@ -143,9 +152,10 @@ import {
   isCafeOfferExpired,
   isContestClosed,
 } from '../lib/coffeeLogic';
+import { getBaghdadDateIso } from '../lib/dateUtils';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
 import { isValidIraqCoords } from '../config/mapConfig';
-import { pathToRoute, routeToPath } from '../lib/urlRouting';
+import { getParentRoute, pathToRoute, routeToPath } from '../lib/urlRouting';
 
 export interface ToastState {
   message: string;
@@ -175,6 +185,8 @@ interface AppContextValue {
   navigate: (next: ScreenRoute) => void;
   goBack: () => void;
   selectMainTab: (tab: MainTab) => void;
+  getScreenFilter: <T>(screen: string, key: string, fallback: T) => T;
+  setScreenFilter: (screen: string, key: string, value: unknown) => void;
   toast: ToastState | null;
   showToast: (msg: string, tone?: 'success' | 'error') => void;
   authModalOpen: boolean;
@@ -184,8 +196,10 @@ interface AppContextValue {
   firebaseUser: User | null;
   authReady: boolean;
   dataLoading: boolean;
+  isRefreshing: boolean;
   dataError: string | null;
   reloadData: () => Promise<void>;
+  refreshData: () => Promise<void>;
   signInWithGoogle: () => Promise<User | null>;
   sendPhoneOtp: (phoneE164: string, containerId?: string) => Promise<ConfirmationResult>;
   verifyPhoneOtp: (confirmation: ConfirmationResult, code: string) => Promise<User>;
@@ -202,6 +216,8 @@ interface AppContextValue {
   recipes: Recipe[];
   posts: CommunityPost[];
   questions: ExpertQuestion[];
+  expertRequests: ExpertRequest[];
+  isCurrentUserExpert: boolean;
   jobs: JobPosting[];
   salaries: SalaryEntry[];
   marketListings: UsedListing[];
@@ -231,6 +247,11 @@ interface AppContextValue {
     consentTonBonContact: boolean;
   }) => Promise<Member | null>;
   updateMemberProfile: (memberId: string, patch: Partial<Member>) => Promise<boolean>;
+  submitExpertRequest: (input: {
+    specialties: ExpertSpecialty[];
+    certificates: string;
+    experience: string;
+  }) => Promise<boolean>;
 
   // Roasteries & Crops
   applyRoastery: (input: Omit<Roastery, 'id' | 'status' | 'createdAt'>) => Promise<boolean>;
@@ -251,6 +272,8 @@ interface AppContextValue {
   addComment: (postId: string, content: string) => Promise<boolean>;
   addQuestion: (title: string, details: string) => Promise<boolean>;
   addExpertAnswer: (questionId: string, content: string) => Promise<boolean>;
+  updateExpertAnswer: (questionId: string, answerId: string, content: string) => Promise<boolean>;
+  deleteExpertAnswer: (questionId: string, answerId: string) => Promise<boolean>;
   markBestAnswer: (questionId: string, answerId: string) => Promise<boolean>;
 
   // Jobs & Salaries
@@ -330,6 +353,16 @@ interface AppContextValue {
   adminApprovePremiumRequest: (reqId: string, approved: boolean) => Promise<boolean>;
   adminResolveReport: (reportId: string, status: ReportItem['status']) => Promise<boolean>;
   adminToggleVerified: (memberId: string) => Promise<boolean>;
+  adminSetMemberExpert: (
+    memberId: string,
+    isExpert: boolean,
+    specialties: ExpertSpecialty[]
+  ) => Promise<boolean>;
+  adminResolveExpertRequest: (
+    requestId: string,
+    approve: boolean,
+    adminNote?: string
+  ) => Promise<boolean>;
   adminSetPremiumExpiry: (memberId: string, expiryIso: string) => Promise<boolean>;
   adminUpdateMemberPoints: (memberId: string, points: number) => Promise<boolean>;
   adminDeleteMember: (memberId: string) => Promise<boolean>;
@@ -360,8 +393,11 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 const LANG_KEY = 'iqc_v1_lang';
+const FILTERS_STORAGE_KEY = 'iqc_v1_filters';
+const STALE_REFETCH_MS = 60_000;
 const uid = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => getBaghdadDateIso();
+const nowTimestampIso = () => new Date().toISOString();
 
 function formatWriteError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || '');
@@ -391,15 +427,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  const [history, setHistory] = useState<ScreenRoute[]>(() => {
+  const [route, setRoute] = useState<ScreenRoute>(() => {
     const initial = pathToRoute(window.location.pathname, window.location.search, window.location.hash);
-    // Clean legacy hash URLs to path URLs on first load
-    if (window.location.hash && window.location.hash.startsWith('#/')) {
-      const cleanPath = routeToPath(initial);
-      window.history.replaceState(null, '', cleanPath);
+    const cleanPath = routeToPath(initial);
+    const existingState =
+      window.history.state && typeof window.history.state === 'object' ? window.history.state : {};
+    const initialDepth = typeof existingState.iqcDepth === 'number' ? existingState.iqcDepth : 0;
+    try {
+      window.history.replaceState(
+        { ...existingState, iqcDepth: initialDepth, iqcPath: cleanPath },
+        '',
+        cleanPath
+      );
+    } catch {
+      // ignore restricted history environments
     }
-    return initial.name === 'home' ? [{ name: 'home' }] : [{ name: 'home' }, initial];
+    return initial;
   });
+
+  const navDepthRef = useRef<number>(
+    typeof window.history.state?.iqcDepth === 'number' ? window.history.state.iqcDepth : 0
+  );
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const currentPathRef = useRef<string>(routeToPath(route));
+  currentPathRef.current = routeToPath(route);
+
+  const [screenFilters, setScreenFilters] = useState<Record<string, Record<string, unknown>>>(() => {
+    try {
+      const raw = sessionStorage.getItem(FILTERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
+
+  const getScreenFilter = useCallback(
+    <T,>(screen: string, key: string, fallback: T): T => {
+      const screenBag = screenFilters[screen];
+      if (screenBag && key in screenBag && screenBag[key] !== undefined) {
+        return screenBag[key] as T;
+      }
+      return fallback;
+    },
+    [screenFilters]
+  );
+
+  const setScreenFilter = useCallback((screen: string, key: string, value: unknown) => {
+    setScreenFilters((prev) => {
+      const next = {
+        ...prev,
+        [screen]: {
+          ...(prev[screen] || {}),
+          [key]: value,
+        },
+      };
+      try {
+        sessionStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -409,11 +502,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isAdminUser = adminProfile.isAdmin;
 
   const [dataLoading, setDataLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [memberCardModalOpen, setMemberCardModalOpen] = useState(false);
   const [reportDraft, setReportDraft] = useState<ReportDraft | null>(null);
+
+  const hasLoadedOnceRef = useRef(false);
+  const lastFetchedAtRef = useRef<number>(0);
+  const refreshInFlightRef = useRef(false);
+  const firebaseUserRef = useRef<User | null>(null);
+  const adminProfileRef = useRef<AdminAccessProfile>(EMPTY_ADMIN_PROFILE);
+  firebaseUserRef.current = firebaseUser;
+  adminProfileRef.current = adminProfile;
+
+  // Keep owner/admin extra records & private contact caches so public onSnapshot updates merge without losing them
+  const extraRoasteriesRef = useRef<Roastery[]>([]);
+  const extraMarketRef = useRef<UsedListing[]>([]);
+  const extraCafesRef = useRef<Cafe[]>([]);
+  const extraSuppliersRef = useRef<Supplier[]>([]);
+  const cafePrivatePhonesRef = useRef<Record<string, string>>({});
+  const supplierPrivatePhonesRef = useRef<Record<string, string>>({});
+  const memberPrivateCacheRef = useRef<
+    Map<string, { phone: string; email?: string; consentTonBonContact: boolean }>
+  >(new Map());
 
   // 100% Firestore-backed entity states (initially empty — zero demo/seed data)
   const [members, setMembers] = useState<Member[]>([]);
@@ -423,6 +536,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [questions, setQuestions] = useState<ExpertQuestion[]>([]);
+  const [expertRequests, setExpertRequests] = useState<ExpertRequest[]>([]);
   const [jobs, setJobs] = useState<JobPosting[]>([]);
   const [salaries, setSalaries] = useState<SalaryEntry[]>([]);
   const [marketListings, setMarketListings] = useState<UsedListing[]>([]);
@@ -459,109 +573,170 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [lang]);
 
-  // Listen to browser popstate (native Back/Forward with clean URL paths)
+  // Manual scroll restoration + native browser/swipe/Android popstate listener
   useEffect(() => {
-    const onPopState = () => {
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+    const onPopState = (e: PopStateEvent) => {
       const parsed = pathToRoute(window.location.pathname, window.location.search, window.location.hash);
-      setHistory((prev) => {
-        const top = prev[prev.length - 1];
-        if (routeToPath(top) === routeToPath(parsed)) return prev;
-        if (prev.length > 1 && routeToPath(prev[prev.length - 2]) === routeToPath(parsed)) {
-          return prev.slice(0, -1);
+      const nextPath = routeToPath(parsed);
+      const stateDepth =
+        e.state && typeof e.state === 'object' && typeof e.state.iqcDepth === 'number'
+          ? e.state.iqcDepth
+          : Math.max(0, navDepthRef.current - 1);
+      navDepthRef.current = stateDepth;
+
+      // Modal-only back pop keeps the exact same URL; leave scroll & route untouched
+      if (nextPath === currentPathRef.current) {
+        return;
+      }
+
+      currentPathRef.current = nextPath;
+      setRoute(parsed);
+
+      const savedY = scrollPositionsRef.current.get(nextPath) ?? 0;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
+        if (savedY > 0) {
+          setTimeout(() => {
+            if (Math.abs(window.scrollY - savedY) > 20) {
+              window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
+            }
+          }, 60);
         }
-        return parsed.name === 'home' ? [{ name: 'home' }] : [...prev, parsed];
       });
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Hydrate all data exclusively from Firestore
-  const hydrateFromFirestore = useCallback(async (user: User | null, profile: AdminAccessProfile) => {
-    setDataLoading(true);
-    setDataError(null);
-    try {
-      const pub = await fetchPublicDirectoryData();
-      let nextRoasteries = pub.roasteries;
-      let nextMarket = pub.marketListings;
-      let nextCafes = pub.cafes;
-      let nextSuppliers = pub.suppliers;
-
-      if (user) {
-        const priv = await fetchAuthenticatedData(user.uid, profile);
-        setMembers(priv.members);
-        setOwnMemberExists(priv.ownMemberExists);
-        setBlockedUserIds(priv.blockedUserIds);
-        setPosts(priv.posts);
-        setQuestions(priv.questions);
-        setJobs(priv.jobs);
-        setSalaries(priv.salaries);
-        setConsultations(priv.consultations);
-        setPersonalBeans(priv.personalBeans);
-        setPassportStamps(priv.passportStamps);
-        setJournalEntries(priv.journalEntries);
-        setNotifications(priv.notifications);
-        setReports(priv.reports);
-        setPremiumRequests(priv.premiumRequests);
-        setAdminStaff(priv.adminStaff);
-
-        nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
-        nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
-
-        const mergedCafes = mergeById(
-          priv.extraCafes,
-          pub.cafes
-        ).map((c) => ({
-          ...c,
-          ownerPhone: priv.cafePrivatePhones[c.id] || c.ownerPhone,
-        }));
-        nextCafes = mergedCafes;
-
-        const mergedSuppliers = mergeById(
-          priv.extraSuppliers,
-          pub.suppliers
-        ).map((s) => ({
-          ...s,
-          ownerPhone: priv.supplierPrivatePhones[s.id] || s.ownerPhone,
-        }));
-        nextSuppliers = mergedSuppliers;
+  // Hydrate all data exclusively from Firestore (supports silent background refresh without losing scroll/drafts)
+  const hydrateFromFirestore = useCallback(
+    async (user: User | null, profile: AdminAccessProfile, options?: { silent?: boolean }) => {
+      if (refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      const silent = Boolean(options?.silent && hasLoadedOnceRef.current);
+      if (silent) {
+        setIsRefreshing(true);
       } else {
-        setMembers([]);
-        setOwnMemberExists(false);
-        setBlockedUserIds([]);
-        setPosts([]);
-        setQuestions([]);
-        setJobs([]);
-        setSalaries([]);
-        setConsultations([]);
-        setPersonalBeans([]);
-        setPassportStamps([]);
-        setJournalEntries([]);
-        setNotifications([]);
-        setReports([]);
-        setPremiumRequests([]);
-        setAdminStaff([]);
+        setDataLoading(true);
+        setDataError(null);
       }
+      try {
+        const pub = await fetchPublicDirectoryData();
+        let nextRoasteries = pub.roasteries;
+        let nextMarket = pub.marketListings;
+        let nextCafes = pub.cafes;
+        let nextSuppliers = pub.suppliers;
 
-      setRoasteries(nextRoasteries);
-      setCrops(pub.crops);
-      setGrinders(pub.grinders);
-      setRecipes(pub.recipes);
-      setMarketListings(nextMarket);
-      setCafes(nextCafes);
-      setSuppliers(nextSuppliers);
-      setEvents(pub.events);
-      setContests(pub.contests);
-      setLessons(pub.lessons);
-      setConfig(pub.config);
-    } catch (err) {
-      console.error('Firestore hydration failed:', err);
-      setDataError('تعذّر تحميل البيانات من قاعدة البيانات. يرجى المحاولة مرة أخرى.');
-    } finally {
-      setDataLoading(false);
-    }
-  }, []);
+        if (user) {
+          const priv = await fetchAuthenticatedData(user.uid, profile);
+
+          const nextPrivCache = new Map<string, { phone: string; email?: string; consentTonBonContact: boolean }>();
+          priv.members.forEach((m) => {
+            if (m.phone || m.email || m.consentTonBonContact) {
+              nextPrivCache.set(m.id, {
+                phone: m.phone,
+                email: m.email,
+                consentTonBonContact: m.consentTonBonContact,
+              });
+            }
+          });
+          memberPrivateCacheRef.current = nextPrivCache;
+          extraRoasteriesRef.current = priv.extraRoasteries;
+          extraMarketRef.current = priv.extraMarketListings;
+          extraCafesRef.current = priv.extraCafes;
+          extraSuppliersRef.current = priv.extraSuppliers;
+          cafePrivatePhonesRef.current = priv.cafePrivatePhones;
+          supplierPrivatePhonesRef.current = priv.supplierPrivatePhones;
+
+          setMembers(priv.members);
+          setOwnMemberExists(priv.ownMemberExists);
+          setBlockedUserIds(priv.blockedUserIds);
+          setPosts(priv.posts);
+          setQuestions(priv.questions);
+          setExpertRequests(priv.expertRequests);
+          setJobs(priv.jobs);
+          setSalaries(priv.salaries);
+          setConsultations(priv.consultations);
+          setPersonalBeans(priv.personalBeans);
+          setPassportStamps(priv.passportStamps);
+          setJournalEntries(priv.journalEntries);
+          setNotifications(priv.notifications);
+          setReports(priv.reports);
+          setPremiumRequests(priv.premiumRequests);
+          setAdminStaff(priv.adminStaff);
+
+          nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
+          nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
+
+          const mergedCafes = mergeById(priv.extraCafes, pub.cafes).map((c) => ({
+            ...c,
+            ownerPhone: priv.cafePrivatePhones[c.id] || c.ownerPhone,
+          }));
+          nextCafes = mergedCafes;
+
+          const mergedSuppliers = mergeById(priv.extraSuppliers, pub.suppliers).map((s) => ({
+            ...s,
+            ownerPhone: priv.supplierPrivatePhones[s.id] || s.ownerPhone,
+          }));
+          nextSuppliers = mergedSuppliers;
+        } else {
+          memberPrivateCacheRef.current = new Map();
+          extraRoasteriesRef.current = [];
+          extraMarketRef.current = [];
+          extraCafesRef.current = [];
+          extraSuppliersRef.current = [];
+          cafePrivatePhonesRef.current = {};
+          supplierPrivatePhonesRef.current = {};
+
+          setMembers([]);
+          setOwnMemberExists(false);
+          setBlockedUserIds([]);
+          setPosts([]);
+          setQuestions([]);
+          setExpertRequests([]);
+          setJobs([]);
+          setSalaries([]);
+          setConsultations([]);
+          setPersonalBeans([]);
+          setPassportStamps([]);
+          setJournalEntries([]);
+          setNotifications([]);
+          setReports([]);
+          setPremiumRequests([]);
+          setAdminStaff([]);
+        }
+
+        setRoasteries(nextRoasteries);
+        setCrops(pub.crops);
+        setGrinders(pub.grinders);
+        setRecipes(pub.recipes);
+        setMarketListings(nextMarket);
+        setCafes(nextCafes);
+        setSuppliers(nextSuppliers);
+        setEvents(pub.events);
+        setContests(pub.contests);
+        setLessons(pub.lessons);
+        setConfig(pub.config);
+
+        hasLoadedOnceRef.current = true;
+        lastFetchedAtRef.current = Date.now();
+        setDataError(null);
+      } catch (err) {
+        console.error('Firestore hydration failed:', err);
+        if (!silent) {
+          setDataError('تعذّر تحميل البيانات من قاعدة البيانات. يرجى المحاولة مرة أخرى.');
+        }
+      } finally {
+        refreshInFlightRef.current = false;
+        setDataLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    []
+  );
 
   // Subscribe to real Firebase Auth state
   useEffect(() => {
@@ -570,13 +745,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!user) {
         setAdminProfile(EMPTY_ADMIN_PROFILE);
         setAuthReady(true);
-        await hydrateFromFirestore(null, EMPTY_ADMIN_PROFILE);
+        await hydrateFromFirestore(null, EMPTY_ADMIN_PROFILE, { silent: hasLoadedOnceRef.current });
         return;
       }
       const resolvedProfile = await resolveAdminProfile(user);
       setAdminProfile(resolvedProfile);
       setAuthReady(true);
-      await hydrateFromFirestore(user, resolvedProfile);
+      await hydrateFromFirestore(user, resolvedProfile, { silent: hasLoadedOnceRef.current });
     });
     return () => {
       clearPhoneRecaptcha();
@@ -584,8 +759,99 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [hydrateFromFirestore]);
 
+  // Real-time onSnapshot listeners for public directory collections (unsubscribes cleanly on unmount)
+  useEffect(() => {
+    const unsub = subscribePublicDirectoryLive({
+      onRoasteries: (pubList) => {
+        setRoasteries(mergeById(pubList, extraRoasteriesRef.current));
+        lastFetchedAtRef.current = Date.now();
+      },
+      onCrops: (items) => setCrops(items),
+      onGrinders: (items) => setGrinders(items),
+      onRecipes: (items) => setRecipes(items),
+      onMarketListings: (pubList) => {
+        setMarketListings(mergeById(pubList, extraMarketRef.current));
+      },
+      onCafes: (pubCafes) => {
+        const merged = mergeById(extraCafesRef.current, pubCafes).map((c) => ({
+          ...c,
+          ownerPhone: cafePrivatePhonesRef.current[c.id] || c.ownerPhone,
+        }));
+        setCafes(merged);
+      },
+      onSuppliers: (pubSuppliers) => {
+        const merged = mergeById(extraSuppliersRef.current, pubSuppliers).map((s) => ({
+          ...s,
+          ownerPhone: supplierPrivatePhonesRef.current[s.id] || s.ownerPhone,
+        }));
+        setSuppliers(merged);
+      },
+      onEvents: (items) => setEvents(items),
+      onContests: (items) => setContests(items),
+      onLessons: (items) => setLessons(items),
+    });
+    return () => unsub();
+  }, []);
+
+  // Real-time onSnapshot listeners for authenticated collections (unsubscribes cleanly on sign-out/unmount)
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const unsub = subscribeAuthenticatedLive(firebaseUser.uid, adminProfile, {
+      onMembersPublic: (pubMembers, ownExists) => {
+        setOwnMemberExists(ownExists);
+        setMembers(
+          pubMembers.map((m) => {
+            const cachedPriv = memberPrivateCacheRef.current.get(m.id);
+            return cachedPriv
+              ? {
+                  ...m,
+                  phone: cachedPriv.phone,
+                  email: cachedPriv.email,
+                  consentTonBonContact: cachedPriv.consentTonBonContact,
+                }
+              : m;
+          })
+        );
+      },
+      onPosts: (items) => setPosts(items),
+      onQuestions: (items) => setQuestions(items),
+      onJobs: (items) => setJobs(items),
+      onNotifications: (items) => setNotifications(items),
+      onExpertRequests: (items) => setExpertRequests(items),
+    });
+    return () => unsub();
+  }, [authReady, firebaseUser, adminProfile]);
+
+  // Refetch on visibilitychange, pageshow, focus, and online if > 60s elapsed since last fetch
+  useEffect(() => {
+    const maybeRefetch = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!hasLoadedOnceRef.current) return;
+      if (Date.now() - lastFetchedAtRef.current < STALE_REFETCH_MS) return;
+      void hydrateFromFirestore(firebaseUserRef.current, adminProfileRef.current, { silent: true });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') maybeRefetch();
+    };
+    window.addEventListener('focus', maybeRefetch);
+    window.addEventListener('pageshow', maybeRefetch);
+    window.addEventListener('online', maybeRefetch);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', maybeRefetch);
+      window.removeEventListener('pageshow', maybeRefetch);
+      window.removeEventListener('online', maybeRefetch);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [hydrateFromFirestore]);
+
   const reloadData = useCallback(async () => {
-    await hydrateFromFirestore(firebaseUser, adminProfile);
+    await hydrateFromFirestore(firebaseUser, adminProfile, { silent: false });
+  }, [firebaseUser, adminProfile, hydrateFromFirestore]);
+
+  const refreshData = useCallback(async () => {
+    await hydrateFromFirestore(firebaseUser, adminProfile, { silent: true });
   }, [firebaseUser, adminProfile, hydrateFromFirestore]);
 
   const hasAdminPerm = useCallback(
@@ -597,6 +863,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!firebaseUser) return null;
     return members.find((m) => m.id === firebaseUser.uid) || null;
   }, [firebaseUser, members]);
+
+  const isCurrentUserExpert = useMemo(
+    () => Boolean(currentMember?.isExpert || adminProfile.isSuperAdmin),
+    [currentMember, adminProfile.isSuperAdmin]
+  );
 
   const needsProfileCompletion = Boolean(firebaseUser && authReady && !dataLoading && !ownMemberExists);
 
@@ -648,8 +919,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setLang = (next: Language) => setLangState(next);
 
-  const route = history[history.length - 1];
-  const canGoBack = history.length > 1;
+  const canGoBack = route.name !== 'home';
 
   const activeTab: MainTab = useMemo(() => {
     if (
@@ -664,39 +934,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'home';
   }, [route]);
 
-  const pushPath = (target: ScreenRoute) => {
-    const targetPath = routeToPath(target);
-    const currentFull = `${window.location.pathname}${window.location.search}`;
-    if (currentFull !== targetPath) {
-      window.history.pushState(null, '', targetPath);
+  const navigate = useCallback((next: ScreenRoute) => {
+    const prevPath = currentPathRef.current;
+    scrollPositionsRef.current.set(prevPath, window.scrollY);
+
+    const nextPath = routeToPath(next);
+    if (nextPath === prevPath) {
+      setRoute(next);
+      return;
     }
-  };
 
-  const navigate = (next: ScreenRoute) => {
-    setHistory((prev) => [...prev, next]);
-    pushPath(next);
+    const nextDepth = navDepthRef.current + 1;
+    navDepthRef.current = nextDepth;
+    currentPathRef.current = nextPath;
+    try {
+      window.history.pushState({ iqcDepth: nextDepth, iqcPath: nextPath }, '', nextPath);
+    } catch {
+      // ignore restricted history environments
+    }
+    setRoute(next);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
+  }, []);
 
-  const goBack = () => {
-    setHistory((prev) => {
-      const nextStack = prev.length > 1 ? prev.slice(0, -1) : [{ name: 'home' as const }];
-      pushPath(nextStack[nextStack.length - 1]);
-      return nextStack;
+  const goBack = useCallback(() => {
+    if (navDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    // Direct deep link: go to logical parent route without pushing a new history entry
+    const parent = getParentRoute(route) || { name: 'home' as const };
+    const parentPath = routeToPath(parent);
+    currentPathRef.current = parentPath;
+    try {
+      window.history.replaceState({ iqcDepth: 0, iqcPath: parentPath }, '', parentPath);
+    } catch {
+      // ignore
+    }
+    setRoute(parent);
+    const savedY = scrollPositionsRef.current.get(parentPath) ?? 0;
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
     });
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
+  }, [route]);
 
-  const selectMainTab = (tab: MainTab) => {
-    const nextRoute: ScreenRoute = { name: tab };
-    setHistory([nextRoute]);
-    pushPath(nextRoute);
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  };
+  const selectMainTab = useCallback(
+    (tab: MainTab) => {
+      navigate({ name: tab });
+    },
+    [navigate]
+  );
 
   const pushNotification = async (n: Omit<NotificationItem, 'id' | 'createdAt' | 'read'>) => {
     if (!firebaseUser) return;
-    const item: NotificationItem = { ...n, id: uid('n'), read: false, createdAt: todayIso() };
+    const item: NotificationItem = { ...n, id: uid('n'), read: false, createdAt: nowTimestampIso() };
     try {
       await createNotificationInCloud(firebaseUser.uid, item);
       setNotifications((prev) => [item, ...prev]);
@@ -781,6 +1071,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err) {
       console.error('updateMemberProfile failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const submitExpertRequest: AppContextValue['submitExpertRequest'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user || !currentMember) return false;
+    if (currentMember.isExpert) {
+      showToast('لديك صفة خبير معتمد مسبقاً');
+      return false;
+    }
+    const existingPending = expertRequests.find(
+      (r) => r.memberId === user.uid && r.status === 'pending'
+    );
+    if (existingPending) {
+      showToast('لديك طلب قيد المراجعة بالفعل لدى الإدارة', 'error');
+      return false;
+    }
+    if (input.specialties.length === 0) {
+      showToast('يرجى اختيار تخصص واحد على الأقل', 'error');
+      return false;
+    }
+    if (input.experience.trim().length < 15) {
+      showToast('يرجى كتابة نبذة واضحة عن خبرتك (15 حرفاً على الأقل)', 'error');
+      return false;
+    }
+    const reqId = uid('expreq');
+    const draft: ExpertRequest = {
+      id: reqId,
+      memberId: user.uid,
+      memberName: currentMember.fullName,
+      memberNumber: currentMember.memberNumber,
+      specialties: input.specialties,
+      certificates: input.certificates.trim(),
+      experience: input.experience.trim(),
+      status: 'pending',
+      createdAt: nowTimestampIso(),
+    };
+    try {
+      await createExpertRequestInCloud(user.uid, draft);
+      setExpertRequests((prev) => [draft, ...prev]);
+      showToast('تم إرسال طلب صفة الخبير للإدارة للمراجعة');
+      return true;
+    } catch (err) {
+      console.error('submitExpertRequest failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -944,7 +1280,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       photo,
       likes: [],
       comments: [],
-      createdAt: todayIso(),
+      createdAt: nowTimestampIso(),
     };
     try {
       await createPostInCloud(user.uid, authorName, item);
@@ -1015,7 +1351,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...p,
                 comments: [
                   ...p.comments,
-                  { id: commentId, authorId: user.uid, content: content.trim(), createdAt: todayIso() },
+                  { id: commentId, authorId: user.uid, content: content.trim(), createdAt: nowTimestampIso() },
                 ],
               }
             : p
@@ -1048,12 +1384,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       title: title.trim(),
       details: details.trim(),
       answers: [],
-      createdAt: todayIso(),
+      createdAt: nowTimestampIso(),
     };
     try {
       await createQuestionInCloud(user.uid, item);
       setQuestions((prev) => [item, ...prev]);
-      showToast('تم نشر سؤالك للخبراء والمستشارين');
+      showToast('تم نشر سؤالك للخبراء المعتمدين');
       return true;
     } catch (err) {
       console.error('addQuestion failed:', err);
@@ -1065,10 +1401,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addExpertAnswer = async (questionId: string, content: string): Promise<boolean> => {
     const user = requireSignedIn();
     if (!user) return false;
+    if (!isCurrentUserExpert) {
+      showToast('الإجابة في قسم اسأل خبير مخصّصة للخبراء المعتمدين أو الإدارة فقط', 'error');
+      return false;
+    }
+    const clean = content.trim();
+    if (clean.length < 3 || clean.length > 1500) {
+      showToast('يجب أن تكون الإجابة بين 3 و 1500 حرف', 'error');
+      return false;
+    }
     const q = questions.find((x) => x.id === questionId);
     const answerId = uid('ans');
     try {
-      await createQuestionAnswerInCloud(answerId, questionId, user.uid, content);
+      await createQuestionAnswerInCloud(answerId, questionId, user.uid, clean);
       setQuestions((prev) =>
         prev.map((item) =>
           item.id === questionId
@@ -1076,7 +1421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...item,
                 answers: [
                   ...item.answers,
-                  { id: answerId, expertId: user.uid, content: content.trim(), createdAt: todayIso() },
+                  { id: answerId, expertId: user.uid, content: clean, createdAt: nowTimestampIso() },
                 ],
               }
             : item
@@ -1086,7 +1431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await pushNotification({
           recipientId: q.authorId,
           type: 'answer',
-          title: 'إجابة خبير على سؤالك',
+          title: 'إجابة خبير معتمد على سؤالك',
           body: `أجاب ${currentMember?.fullName || user.displayName || 'خبير'} على: ${q.title}`,
           targetScreen: { name: 'community', subTab: 'ask' },
         });
@@ -1095,6 +1440,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     } catch (err) {
       console.error('addExpertAnswer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const updateExpertAnswer = async (
+    questionId: string,
+    answerId: string,
+    content: string
+  ): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const clean = content.trim();
+    if (clean.length < 3 || clean.length > 1500) {
+      showToast('يجب أن تكون الإجابة بين 3 و 1500 حرف', 'error');
+      return false;
+    }
+    try {
+      await updateQuestionAnswerInCloud(answerId, clean);
+      const nowIso = nowTimestampIso();
+      setQuestions((prev) =>
+        prev.map((item) =>
+          item.id === questionId
+            ? {
+                ...item,
+                answers: item.answers.map((ans) =>
+                  ans.id === answerId ? { ...ans, content: clean, updatedAt: nowIso } : ans
+                ),
+              }
+            : item
+        )
+      );
+      showToast('تم تعديل الإجابة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('updateExpertAnswer failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const deleteExpertAnswer = async (questionId: string, answerId: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deleteQuestionAnswerInCloud(answerId);
+      setQuestions((prev) =>
+        prev.map((item) =>
+          item.id === questionId
+            ? {
+                ...item,
+                answers: item.answers.filter((ans) => ans.id !== answerId),
+                bestAnswerId: item.bestAnswerId === answerId ? undefined : item.bestAnswerId,
+              }
+            : item
+        )
+      );
+      showToast('تم حذف الإجابة');
+      return true;
+    } catch (err) {
+      console.error('deleteExpertAnswer failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -2393,7 +2799,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (req && approved) {
         const nextYear = new Date();
         nextYear.setFullYear(nextYear.getFullYear() + 1);
-        const expiryIso = nextYear.toISOString().slice(0, 10);
+        const expiryIso = getBaghdadDateIso(nextYear);
         await adminUpdateMemberInCloud(req.memberId, { premiumUntil: expiryIso });
         setMembers((prev) =>
           prev.map((m) => (m.id === req.memberId ? { ...m, premiumUntil: expiryIso } : m))
@@ -2768,6 +3174,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const adminSetMemberExpert: AppContextValue['adminSetMemberExpert'] = async (
+    memberId,
+    isExpert,
+    specialties
+  ) => {
+    if (!requireSuperAdmin()) return false;
+    try {
+      await adminSetMemberExpertInCloud(memberId, isExpert, specialties);
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.id === memberId
+            ? {
+                ...m,
+                isExpert,
+                expertSpecialties: isExpert && specialties.length > 0 ? specialties : undefined,
+              }
+            : m
+        )
+      );
+      await pushNotification({
+        recipientId: memberId,
+        type: 'approval',
+        title: isExpert ? 'تم اعتمادك كخبير في مجتمع القهوة العراقي' : 'تحديث صفة الخبير',
+        body: isExpert
+          ? `أصبح بإمكانك الآن الإجابة في قسم «اسأل خبير» بشارة خبير معتمد${
+              specialties.length > 0 ? ` (${specialties.join(' · ')})` : ''
+            }.`
+          : 'تم إلغاء صفة الخبير عن حسابك، مع بقاء إجاباتك السابقة محفوظة.',
+        targetScreen: { name: 'community', subTab: 'ask' },
+      });
+      showToast(isExpert ? 'تم تعيين العضو كخبير معتمد' : 'تم إلغاء صفة الخبير عن العضو');
+      return true;
+    } catch (err) {
+      console.error('adminSetMemberExpert failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminResolveExpertRequest: AppContextValue['adminResolveExpertRequest'] = async (
+    requestId,
+    approve,
+    adminNote
+  ) => {
+    if (!requireSuperAdmin()) return false;
+    const req = expertRequests.find((r) => r.id === requestId);
+    if (!req) return false;
+    const nextStatus = approve ? 'approved' : 'rejected';
+    try {
+      await adminResolveExpertRequestInCloud(
+        requestId,
+        req.memberId,
+        nextStatus,
+        req.specialties,
+        adminNote
+      );
+      setExpertRequests((prev) =>
+        prev.map((r) =>
+          r.id === requestId
+            ? { ...r, status: nextStatus, adminNote: adminNote?.trim() || undefined, updatedAt: nowTimestampIso() }
+            : r
+        )
+      );
+      if (approve) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.id === req.memberId
+              ? { ...m, isExpert: true, expertSpecialties: req.specialties }
+              : m
+          )
+        );
+      }
+      await pushNotification({
+        recipientId: req.memberId,
+        type: 'approval',
+        title: approve ? 'تمت الموافقة على طلب صفة الخبير' : 'بخصوص طلب صفة الخبير',
+        body: approve
+          ? `مبارك! أصبحت خبيراً معتمداً في التخصصات: ${req.specialties.join(' · ')}.`
+          : `لم يتم قبول الطلب حالياً${adminNote?.trim() ? `: ${adminNote.trim()}` : '.'}`,
+        targetScreen: { name: 'profile' },
+      });
+      showToast(approve ? 'تمت الموافقة ومنح العضو صفة الخبير المعتمد' : 'تم رفض طلب صفة الخبير');
+      return true;
+    } catch (err) {
+      console.error('adminResolveExpertRequest failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
   const unreadNotificationsCount = useMemo(() => {
     if (!firebaseUser) return 0;
     return notifications.filter((n) => n.recipientId === firebaseUser.uid && !n.read).length;
@@ -2790,6 +3286,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     navigate,
     goBack,
     selectMainTab,
+    getScreenFilter,
+    setScreenFilter,
     toast,
     showToast,
     authModalOpen,
@@ -2799,8 +3297,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     firebaseUser,
     authReady,
     dataLoading,
+    isRefreshing,
     dataError,
     reloadData,
+    refreshData,
     signInWithGoogle,
     sendPhoneOtp,
     verifyPhoneOtp,
@@ -2815,6 +3315,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     recipes,
     posts,
     questions,
+    expertRequests,
+    isCurrentUserExpert,
     jobs,
     salaries,
     marketListings,
@@ -2835,6 +3337,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     unreadNotificationsCount,
     registerMember,
     updateMemberProfile,
+    submitExpertRequest,
     applyRoastery,
     updateRoastery,
     addCrop,
@@ -2849,6 +3352,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addComment,
     addQuestion,
     addExpertAnswer,
+    updateExpertAnswer,
+    deleteExpertAnswer,
     markBestAnswer,
     addJob,
     addSalaryEntry,
@@ -2902,6 +3407,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminApprovePremiumRequest,
     adminResolveReport,
     adminToggleVerified,
+    adminSetMemberExpert,
+    adminResolveExpertRequest,
     adminSetPremiumExpiry,
     adminUpdateMemberPoints,
     adminDeleteMember,

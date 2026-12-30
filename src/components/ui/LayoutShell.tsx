@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   Briefcase,
   Home,
   MessageSquare,
+  RefreshCw,
   User,
   Wrench,
 } from 'lucide-react';
@@ -14,7 +15,7 @@ import { useApp } from '../../context/AppContext';
 import { isRtlLanguage } from '../../lib/i18n';
 import { MainTab } from '../../types';
 import { BrandLogo } from './BrandLogo';
-import { OfflineIndicator, PWAInstallButton } from './PWAInstallUI';
+import { OfflineIndicator, PWAInstallButton, PWAUpdateBanner } from './PWAInstallUI';
 import { AuthModal, ReportModal, ToastBanner } from './StateViews';
 import { MemberCardModal } from './MemberCardModal';
 
@@ -23,11 +24,13 @@ interface LayoutShellProps {
   children: React.ReactNode;
 }
 
+const PULL_TRIGGER_PX = 54;
+
 export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children }) => {
   const {
     lang,
     t,
-    activeTab,
+    route,
     canGoBack,
     goBack,
     navigate,
@@ -35,10 +38,15 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
     unreadNotificationsCount,
     roleMode,
     setAuthModalOpen,
+    isRefreshing,
+    refreshData,
   } = useApp();
 
   const rtl = isRtlLanguage(lang);
   const BackIcon = rtl ? ArrowRight : ArrowLeft;
+
+  const pullStartYRef = useRef<number | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
 
   const tabs: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: t.tabs.home, icon: Home },
@@ -56,6 +64,40 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
     }
   };
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (window.scrollY <= 0 && e.touches.length === 1) {
+      pullStartYRef.current = e.touches[0].clientY;
+    } else {
+      pullStartYRef.current = null;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (pullStartYRef.current === null || e.touches.length !== 1) return;
+    if (window.scrollY > 0) {
+      pullStartYRef.current = null;
+      if (pullDistance > 0) setPullDistance(0);
+      return;
+    }
+    const delta = e.touches[0].clientY - pullStartYRef.current;
+    if (delta > 8) {
+      setPullDistance(Math.min(84, Math.round((delta - 8) * 0.5)));
+    } else if (pullDistance > 0) {
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (pullDistance >= PULL_TRIGGER_PX && !isRefreshing) {
+      void refreshData();
+    }
+    pullStartYRef.current = null;
+    setPullDistance(0);
+  };
+
+  const refreshLabel =
+    lang === 'en' ? 'Refresh data' : lang === 'ku' ? 'نوێکردنەوەی داتا' : 'تحديث البيانات';
+
   return (
     <div className="min-h-screen bg-[#F6EDE0] text-[#2A1A14] flex flex-col">
       {/* Compact Red Top Header (56px) */}
@@ -67,6 +109,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
                 type="button"
                 onClick={goBack}
                 aria-label={t.common.back}
+                data-testid="header-back-btn"
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors shrink-0"
               >
                 <BackIcon className="w-5 h-5" />
@@ -86,17 +129,28 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
             </h1>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              disabled={isRefreshing}
+              aria-label={refreshLabel}
+              title={refreshLabel}
+              data-testid="header-refresh-btn"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors disabled:opacity-70"
+            >
+              <RefreshCw className={`w-[18px] h-[18px] ${isRefreshing ? 'animate-spin text-[#E8CFA0]' : ''}`} />
+            </button>
             <button
               type="button"
               onClick={() => navigate({ name: 'notifications' })}
               aria-label={t.common.notifications}
-              className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
+              className="relative min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
             >
               <Bell className="w-5 h-5" />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute top-1.5 end-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C49A3F] text-[#2A1A14] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute top-1 end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C49A3F] text-[#2A1A14] text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {unreadNotificationsCount}
                 </span>
               )}
@@ -105,7 +159,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
               type="button"
               onClick={handleProfileClick}
               aria-label={t.common.profile}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
             >
               <User className="w-5 h-5" />
             </button>
@@ -113,8 +167,39 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
         </div>
       </header>
 
-      {/* Centered max-w-720px Main Canvas */}
-      <main className="flex-1 w-full max-w-[720px] mx-auto px-4 pt-4 pb-24">
+      {/* Centered max-w-720px Main Canvas with Pull-to-Refresh */}
+      <main
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className="flex-1 w-full max-w-[720px] mx-auto px-4 pt-4 pb-24"
+      >
+        {(pullDistance > 10 || isRefreshing) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-3 flex items-center justify-center gap-2 rounded-xl bg-[#FFFDF9] border border-[#E6D8C6] py-2 px-3 text-xs font-semibold text-[#7A675C] shadow-xs transition-all no-print"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-[#8E1B1B] ${
+                isRefreshing ? 'animate-spin' : pullDistance >= PULL_TRIGGER_PX ? 'rotate-180' : ''
+              } transition-transform`}
+            />
+            <span>
+              {isRefreshing
+                ? lang === 'en'
+                  ? 'Refreshing...'
+                  : 'جاري تحديث البيانات...'
+                : pullDistance >= PULL_TRIGGER_PX
+                ? lang === 'en'
+                  ? 'Release to refresh'
+                  : 'أفلت للتحديث'
+                : lang === 'en'
+                ? 'Pull to refresh'
+                : 'اسحب للأسفل للتحديث'}
+            </span>
+          </div>
+        )}
         {children}
       </main>
 
@@ -126,7 +211,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
         <div className="max-w-[720px] mx-auto grid grid-cols-5 h-[62px]">
           {tabs.map((tab) => {
             const Icon = tab.icon;
-            const isActive = activeTab === tab.id && !canGoBack;
+            const isActive = route.name === tab.id;
             return (
               <button
                 key={tab.id}
@@ -147,6 +232,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
         </div>
       </nav>
 
+      <PWAUpdateBanner />
       <OfflineIndicator />
       <ToastBanner />
       <ReportModal />

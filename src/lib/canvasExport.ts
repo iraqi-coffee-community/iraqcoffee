@@ -1,5 +1,6 @@
 import { Member } from '../types';
 import { formatIQD, getLevelFromPoints, isMemberPremium } from './coffeeLogic';
+import { getBaghdadDateIso } from './dateUtils';
 
 /**
  * Generates a deterministic 21x21 QR-style visual matrix for a given string.
@@ -427,7 +428,7 @@ export function downloadBaristaCvPng(member: Member): void {
   ctx.fillStyle = '#7A675C';
   ctx.font = '400 20px "Tajawal", sans-serif';
   ctx.fillText('برعاية محمصة طن بن – البصرة · رقم الهاتف محمي وفق سياسة الخصوصية', 935, 1295);
-  ctx.fillText(`تاريخ الإصدار: ${new Date().toISOString().slice(0, 10)}`, 935, 1332);
+  ctx.fillText(`تاريخ الإصدار: ${getBaghdadDateIso()}`, 935, 1332);
 
   canvas.toBlob((blob) => {
     if (blob) triggerDownload(blob, `CV-${member.memberNumber}.png`);

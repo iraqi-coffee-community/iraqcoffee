@@ -33,11 +33,12 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     togglePassportStamp,
     applyRoastery,
     navigate,
+    goBack,
     t,
   } = useApp();
 
-  const [selectedRoasteryId, setSelectedRoasteryId] = useState<string | null>(initialRoasteryId || null);
-  const [selectedCropId, setSelectedCropId] = useState<string | null>(initialCropId || null);
+  const selectedRoasteryId = initialRoasteryId || null;
+  const selectedCropId = initialCropId || null;
   const [showApplyForm, setShowApplyForm] = useState(false);
 
   // Apply form state
@@ -127,7 +128,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
         <div className="flex items-center justify-between">
           <button
             type="button"
-            onClick={() => setSelectedCropId(null)}
+            onClick={goBack}
             className="min-h-[44px] px-3 rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-semibold text-[#2A1A14]"
           >
             العودة إلى {parentRoastery?.name || 'المحامص'}
@@ -274,7 +275,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
       <div className="space-y-4">
         <button
           type="button"
-          onClick={() => setSelectedRoasteryId(null)}
+          onClick={goBack}
           className="min-h-[44px] px-3 rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-semibold text-[#2A1A14]"
         >
           العودة لكل المحامص العراقية
@@ -360,7 +361,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   <button
                     key={crop.id}
                     type="button"
-                    onClick={() => setSelectedCropId(crop.id)}
+                    onClick={() =>
+                      navigate({ name: 'roasteries', roasteryId: selectedRoastery.id, cropId: crop.id })
+                    }
                     className="text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden hover:border-[#C49A3F] transition-colors flex flex-col"
                   >
                     {crop.photo && (
@@ -506,7 +509,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
             <button
               key={r.id}
               type="button"
-              onClick={() => setSelectedRoasteryId(r.id)}
+              onClick={() => navigate({ name: 'roasteries', roasteryId: r.id })}
               className={`w-full text-start bg-[#FFFDF9] rounded-2xl overflow-hidden border transition-colors ${
                 r.isOfficialSponsor ? 'border-[#C49A3F] shadow-xs' : 'border-[#E6D8C6] hover:border-[#C49A3F]'
               }`}

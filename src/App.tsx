@@ -101,7 +101,13 @@ const AppRouter: React.FC = () => {
       case 'home':
         return <HomeScreen />;
       case 'recipes':
-        return <RecipesScreen initialCropId={route.cropId} />;
+        return (
+          <RecipesScreen
+            initialCropId={route.cropId}
+            initialRecipeId={route.recipeId}
+            initialGrinderId={route.grinderId}
+          />
+        );
       case 'community':
         return <CommunityScreen initialSubTab={route.subTab} />;
       case 'jobs':
@@ -115,7 +121,7 @@ const AppRouter: React.FC = () => {
       case 'cafes':
         return <CafesScreen initialCafeId={route.cafeId} />;
       case 'suppliers':
-        return <SuppliersScreen />;
+        return <SuppliersScreen initialSupplierId={route.supplierId} />;
       case 'consultations':
         return <ConsultationsScreen />;
       case 'events':

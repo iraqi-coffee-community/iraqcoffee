@@ -1,15 +1,18 @@
 import { ScreenRoute } from '../types';
 
 /**
- * Clean History API path routing helpers (`/recipes`, `/cafes/id`, etc.)
- * without `#` hashes. Still gracefully parses legacy `#/...` hashes if opened
- * from older shared links.
+ * Clean History API path routing helpers (`/roasteries/:id/beans/:beanId`,
+ * `/cafes/:id`, `/suppliers/:id`, `/recipes/:id`, etc.) without `#` hashes.
+ * Still gracefully parses legacy `#/...` hashes and `/roasteries/:id/:beanId`
+ * if opened from older shared links.
  */
 export function routeToPath(route: ScreenRoute): string {
   switch (route.name) {
     case 'home':
       return '/';
     case 'recipes':
+      if (route.grinderId) return `/recipes/grinders/${encodeURIComponent(route.grinderId)}`;
+      if (route.recipeId) return `/recipes/${encodeURIComponent(route.recipeId)}`;
       return route.cropId ? `/recipes?crop=${encodeURIComponent(route.cropId)}` : '/recipes';
     case 'community':
       return route.subTab ? `/community/${encodeURIComponent(route.subTab)}` : '/community';
@@ -18,13 +21,18 @@ export function routeToPath(route: ScreenRoute): string {
     case 'tools':
       return route.subTab ? `/tools/${encodeURIComponent(route.subTab)}` : '/tools';
     case 'roasteries': {
-      const parts = ['/roasteries'];
-      if (route.roasteryId) parts.push(encodeURIComponent(route.roasteryId));
-      if (route.cropId) parts.push(encodeURIComponent(route.cropId));
-      return parts.join('/');
+      if (route.roasteryId && route.cropId) {
+        return `/roasteries/${encodeURIComponent(route.roasteryId)}/beans/${encodeURIComponent(route.cropId)}`;
+      }
+      if (route.roasteryId) {
+        return `/roasteries/${encodeURIComponent(route.roasteryId)}`;
+      }
+      return '/roasteries';
     }
     case 'cafes':
       return route.cafeId ? `/cafes/${encodeURIComponent(route.cafeId)}` : '/cafes';
+    case 'suppliers':
+      return route.supplierId ? `/suppliers/${encodeURIComponent(route.supplierId)}` : '/suppliers';
     case 'profile':
       return route.memberId ? `/profile/${encodeURIComponent(route.memberId)}` : '/profile';
     case 'not_found':
@@ -61,6 +69,12 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
 
   switch (first) {
     case 'recipes':
+      if (segments[1] === 'grinders' && segments[2]) {
+        return { name: 'recipes', grinderId: segments[2] };
+      }
+      if (segments[1]) {
+        return { name: 'recipes', recipeId: segments[1] };
+      }
       return { name: 'recipes', cropId: params.get('crop') || undefined };
     case 'community':
       return {
@@ -77,14 +91,25 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
       const sub = valid.find((v) => v === segments[1]);
       return { name: 'tools', subTab: sub };
     }
-    case 'roasteries':
-      return { name: 'roasteries', roasteryId: segments[1], cropId: segments[2] };
+    case 'roasteries': {
+      const roasteryId = segments[1];
+      if (!roasteryId) return { name: 'roasteries' };
+      // Canonical `/roasteries/:id/beans/:beanId` + legacy `/roasteries/:id/:beanId`
+      if (segments[2] === 'beans' && segments[3]) {
+        return { name: 'roasteries', roasteryId, cropId: segments[3] };
+      }
+      if (segments[2] && segments[2] !== 'beans') {
+        return { name: 'roasteries', roasteryId, cropId: segments[2] };
+      }
+      return { name: 'roasteries', roasteryId };
+    }
     case 'cafes':
       return { name: 'cafes', cafeId: segments[1] };
+    case 'suppliers':
+      return { name: 'suppliers', supplierId: segments[1] };
     case 'profile':
       return { name: 'profile', memberId: segments[1] };
     case 'market':
-    case 'suppliers':
     case 'consultations':
     case 'events':
     case 'contests':
@@ -103,5 +128,41 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
       return { name: first };
     default:
       return { name: 'not_found', path: `/${pathPart.replace(/^\/+/, '')}` };
+  }
+}
+
+/**
+ * Returns the logical parent route for direct-link Back navigation:
+ * bean -> roastery -> roasteries list -> home
+ * cafe -> cafes list -> home
+ * supplier -> suppliers list -> home
+ * recipe/grinder -> recipes list -> home
+ */
+export function getParentRoute(route: ScreenRoute): ScreenRoute | null {
+  switch (route.name) {
+    case 'home':
+      return null;
+    case 'roasteries':
+      if (route.roasteryId && route.cropId) {
+        return { name: 'roasteries', roasteryId: route.roasteryId };
+      }
+      if (route.roasteryId) {
+        return { name: 'roasteries' };
+      }
+      return { name: 'home' };
+    case 'cafes':
+      if (route.cafeId) return { name: 'cafes' };
+      return { name: 'home' };
+    case 'suppliers':
+      if (route.supplierId) return { name: 'suppliers' };
+      return { name: 'home' };
+    case 'recipes':
+      if (route.recipeId || route.grinderId) return { name: 'recipes' };
+      return { name: 'home' };
+    case 'profile':
+      if (route.memberId) return { name: 'home' };
+      return { name: 'home' };
+    default:
+      return { name: 'home' };
   }
 }

@@ -41,6 +41,7 @@ import {
   isMemberPremium,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
+import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { exportTemplatePdf } from '../../lib/canvasExport';
 import { compressImageFile } from '../../lib/imageUpload';
 import { BrewMethod, IraqiGovernorate } from '../../types';
@@ -1087,7 +1088,7 @@ export const InviteScreen: React.FC = () => {
 
 /* ================= NOTIFICATIONS ================= */
 export const NotificationsScreen: React.FC = () => {
-  const { notifications, currentMember, markAllNotificationsRead, navigate } = useApp();
+  const { notifications, currentMember, markAllNotificationsRead, navigate, lang } = useApp();
   const mine = currentMember
     ? notifications.filter((n) => n.recipientId === currentMember.id)
     : [];
@@ -1124,7 +1125,12 @@ export const NotificationsScreen: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-2">
               <strong className="text-sm text-[#2A1A14]">{n.title}</strong>
-              <span className="text-[11px] text-[#7A675C]">{n.createdAt}</span>
+              <span
+                className="text-[11px] text-[#7A675C] tabular-nums shrink-0"
+                title={formatBaghdadDateTime(n.createdAt, lang)}
+              >
+                {formatRelativeBaghdadTime(n.createdAt, lang)}
+              </span>
             </div>
             <p className="text-xs text-[#2A1A14]/85 leading-relaxed">{n.body}</p>
           </button>

@@ -1,5 +1,6 @@
 import {
   BrewMethod,
+  ExpertSpecialty,
   GrinderType,
   IraqiGovernorate,
   MemberCategory,
@@ -66,7 +67,14 @@ export const MEMBER_CATEGORIES: MemberCategory[] = [
   'باريستا',
   'حمّاص',
   'صاحب كافيه أو مطعم',
-  'خبير أو مستشار',
+];
+
+export const EXPERT_SPECIALTIES: ExpertSpecialty[] = [
+  'تحميص',
+  'إسبريسو',
+  'تحضير',
+  'ماء',
+  'مكائن',
 ];
 
 export const BREW_METHODS: BrewMethod[] = [

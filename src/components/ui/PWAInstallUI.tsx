@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, PlusSquare, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { Download, PlusSquare, RefreshCw, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { useOnlineStatus, usePWAInstall } from '../../hooks/usePWAInstall';
+import { usePWAUpdate } from '../../hooks/usePWAUpdate';
 import { BrandLogo } from './BrandLogo';
 
 const PWA_COPY = {
@@ -21,6 +23,9 @@ const PWA_COPY = {
     installBtn: 'تثبيت الآن',
     howToBtn: 'طريقة التثبيت',
     offlineBanner: 'لا يوجد اتصال بالإنترنت حالياً',
+    updateAvailable: 'يوجد تحديث جديد',
+    updateNow: 'حدّث الآن',
+    updating: 'جاري التحديث...',
   },
   ku: {
     modalAria: 'دامەزراندنی ئەپی کۆمەڵگای قاوەی عێراقی',
@@ -37,6 +42,9 @@ const PWA_COPY = {
     installBtn: 'ئێستا دایبمەزرێنە',
     howToBtn: 'چۆنیەتی دامەزراندن',
     offlineBanner: 'لە ئێستادا پەیوەندی ئینتەرنێت نییە',
+    updateAvailable: 'نوێکردنەوەی نوێ بەردەستە',
+    updateNow: 'ئێستا نوێی بکەرەوە',
+    updating: 'نوێ دەکرێتەوە...',
   },
   en: {
     modalAria: 'Install Iraqi Coffee Community App',
@@ -53,6 +61,9 @@ const PWA_COPY = {
     installBtn: 'Install Now',
     howToBtn: 'How to Install',
     offlineBanner: 'You are currently offline',
+    updateAvailable: 'A new update is available',
+    updateNow: 'Update Now',
+    updating: 'Updating...',
   },
 } as const;
 
@@ -74,6 +85,7 @@ const InstallGuideModal: React.FC<InstallGuideModalProps> = ({
   const { lang, t } = useApp();
   const copy = PWA_COPY[lang];
   const [platformTab, setPlatformTab] = useState<'ios' | 'android'>(isIOS ? 'ios' : 'android');
+  useModalBackHandler(open, onClose, 'pwa-install-guide');
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -355,6 +367,46 @@ export const OfflineIndicator: React.FC = () => {
     >
       <WifiOff className="w-4 h-4 text-[#C49A3F] shrink-0" />
       <span>{copy.offlineBanner}</span>
+    </div>
+  );
+};
+
+export const PWAUpdateBanner: React.FC = () => {
+  const { lang, t } = useApp();
+  const copy = PWA_COPY[lang];
+  const { needRefresh, updating, applyUpdate, dismissUpdate } = usePWAUpdate();
+
+  if (!needRefresh) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="pwa-update-banner"
+      className="fixed top-16 inset-x-4 max-w-[688px] mx-auto z-50 rounded-2xl bg-[#2A1A14] text-[#FFFDF9] border border-[#C49A3F] px-4 py-3 shadow-xl flex items-center justify-between gap-3 no-print"
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <RefreshCw className={`w-4 h-4 text-[#C49A3F] shrink-0 ${updating ? 'animate-spin' : ''}`} />
+        <span className="text-xs sm:text-sm font-bold truncate">{copy.updateAvailable}</span>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => void applyUpdate()}
+          disabled={updating}
+          className="min-h-[36px] px-3.5 rounded-xl bg-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#d4aa4f] disabled:opacity-60"
+        >
+          {updating ? copy.updating : copy.updateNow}
+        </button>
+        <button
+          type="button"
+          onClick={dismissUpdate}
+          aria-label={t.common.close}
+          className="min-w-[36px] min-h-[36px] rounded-xl text-[#E8CFA0] hover:bg-white/10 flex items-center justify-center"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };

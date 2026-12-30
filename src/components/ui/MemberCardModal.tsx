@@ -1,6 +1,7 @@
 import React from 'react';
 import { BadgeCheck, Crown, Download, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { isMemberPremium } from '../../lib/coffeeLogic';
 import { downloadMembershipCardPng } from '../../lib/canvasExport';
 import { BrandLogo } from './BrandLogo';
@@ -8,6 +9,12 @@ import { QrCodeSvg } from './QrCodeSvg';
 
 export const MemberCardModal: React.FC = () => {
   const { memberCardModalOpen, setMemberCardModalOpen, currentMember, showToast, t } = useApp();
+
+  useModalBackHandler(
+    Boolean(memberCardModalOpen && currentMember),
+    () => setMemberCardModalOpen(false),
+    'member-card-modal'
+  );
 
   if (!memberCardModalOpen || !currentMember) return null;
 
