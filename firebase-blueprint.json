@@ -112,13 +112,16 @@
     },
     "Roastery": {
       "title": "Roastery",
-      "description": "Iraqi coffee roastery listing.",
+      "description": "Iraqi coffee roastery listing with unified ownership and manager delegation.",
       "type": "object",
       "properties": {
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": ["string", "null"], "maxLength": 128 },
+        "addedByAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownership": { "type": "string", "enum": ["unclaimed", "claim_pending", "claimed"] },
+        "managers": { "type": "array" },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "city": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "about": { "type": "string", "minLength": 4, "maxLength": 1000 },
+        "about": { "type": "string", "maxLength": 1000 },
         "phone": { "type": "string", "maxLength": 30 },
         "instagram": { "type": "string", "maxLength": 120 },
         "address": { "type": "string", "maxLength": 200 },
@@ -126,11 +129,11 @@
         "logoImage": { "type": "string", "maxLength": 210000 },
         "coverImage": { "type": "string", "maxLength": 210000 },
         "isOfficialSponsor": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["draft", "pending", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "name", "city", "about", "status", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "name", "city", "status", "createdAt", "updatedAt"]
     },
     "Crop": {
       "title": "Crop",
@@ -272,13 +275,14 @@
         "title": { "type": "string", "minLength": 3, "maxLength": 140 },
         "placeName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "salaryText": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "salaryText": { "type": "string", "maxLength": 100 },
         "shiftDate": { "type": "string", "maxLength": 30 },
         "description": { "type": "string", "maxLength": 1500 },
-        "contact": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "contact": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["draft", "published"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["authorUid", "type", "title", "placeName", "governorate", "salaryText", "contact", "createdAt"]
+      "required": ["authorUid", "type", "title", "placeName", "governorate", "createdAt"]
     },
     "SalaryEntry": {
       "title": "SalaryEntry",
@@ -312,12 +316,12 @@
         "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "sellerName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "title": { "type": "string", "minLength": 4, "maxLength": 140 },
-        "description": { "type": "string", "minLength": 8, "maxLength": 1200 },
+        "description": { "type": "string", "maxLength": 1200 },
         "priceIQD": { "type": "number" },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
         "contact": { "type": "string", "maxLength": 140 },
         "photos": { "type": "array" },
-        "status": { "type": "string", "enum": ["pending", "approved", "sold", "rejected"] },
+        "status": { "type": "string", "enum": ["draft", "pending", "approved", "sold", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -325,24 +329,33 @@
     },
     "Cafe": {
       "title": "Cafe",
-      "description": "Public Iraqi specialty cafe directory record (no ownerPhone PII).",
+      "description": "Public Iraqi specialty cafe directory record (no ownerPhone PII) with unified ownership, public phone, type, and branch linking.",
       "type": "object",
       "properties": {
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": ["string", "null"], "maxLength": 128 },
+        "addedByAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownership": { "type": "string", "enum": ["unclaimed", "claim_pending", "claimed"] },
+        "managers": { "type": "array" },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "neighborhood": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "neighborhood": { "type": "string", "maxLength": 120 },
         "about": { "type": "string", "maxLength": 1000 },
         "specialty": { "type": "string", "maxLength": 160 },
+        "cafeType": { "type": "string", "enum": ["كافيه مختص", "كافيه وحلويات", "محمصة وبار"] },
+        "publicPhone": { "type": "string", "maxLength": 30 },
+        "parentCafeId": { "type": "string", "maxLength": 128 },
         "photo": { "type": "string", "maxLength": 210000 },
         "instagram": { "type": "string", "maxLength": 120 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "proposedLat": { "type": "number" },
+        "proposedLng": { "type": "number" },
+        "proposedLocationAt": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["draft", "pending", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "name", "governorate", "neighborhood", "status", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "name", "governorate", "status", "createdAt", "updatedAt"]
     },
     "CafePrivate": {
       "title": "CafePrivate",
@@ -396,10 +409,14 @@
     },
     "Supplier": {
       "title": "Supplier",
-      "description": "Public coffee supplier directory record (no ownerPhone PII).",
+      "description": "Public coffee supplier directory record (no ownerPhone PII) with unified ownership and claim-triggered 3-month free trial.",
       "type": "object",
       "properties": {
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": ["string", "null"], "maxLength": 128 },
+        "addedByAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownership": { "type": "string", "enum": ["unclaimed", "claim_pending", "claimed"] },
+        "managers": { "type": "array" },
+        "claimedAt": { "type": "string", "maxLength": 30 },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "category": { "type": "string", "minLength": 2, "maxLength": 60 },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
@@ -408,12 +425,15 @@
         "contact": { "type": "string", "maxLength": 140 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
+        "proposedLat": { "type": "number" },
+        "proposedLng": { "type": "number" },
+        "proposedLocationAt": { "type": "string", "maxLength": 40 },
         "monthlyPlanIQD": { "type": "number" },
-        "subscriptionStatus": { "type": "string", "enum": ["trial", "active", "expired"] },
+        "subscriptionStatus": { "type": "string", "enum": ["unclaimed", "trial", "active", "expired"] },
         "trialEndsAt": { "type": "string", "maxLength": 30 },
         "subscriptionEndsAt": { "type": "string", "maxLength": 30 },
         "subscriptionLabel": { "type": "string", "maxLength": 40 },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["draft", "pending", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -474,6 +494,7 @@
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
         "location": { "type": "string", "minLength": 2, "maxLength": 200 },
         "description": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["draft", "published"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "date", "time", "governorate", "location", "createdAt"]
@@ -539,12 +560,13 @@
         "title": { "type": "string", "minLength": 3, "maxLength": 160 },
         "level": { "type": "string", "enum": ["مبتدئ", "متمرس", "محترف", "خبير"] },
         "durationMin": { "type": "number" },
-        "instructor": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "instructor": { "type": "string", "maxLength": 100 },
         "summary": { "type": "string", "maxLength": 400 },
         "body": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["title", "level", "durationMin", "instructor", "summary", "body", "createdAt"]
+      "required": ["title", "level", "durationMin", "body", "createdAt"]
     },
     "PremiumRequest": {
       "title": "PremiumRequest",
@@ -564,11 +586,11 @@
     },
     "ReportItem": {
       "title": "ReportItem",
-      "description": "Moderation report submitted by a verified community member.",
+      "description": "Moderation report or place removal request submitted by a verified community member.",
       "type": "object",
       "properties": {
         "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetType": { "type": "string", "enum": ["post", "member", "listing", "comment", "job", "cafe", "cafe_rating"] },
+        "targetType": { "type": "string", "enum": ["post", "member", "listing", "comment", "job", "cafe", "supplier", "roastery", "cafe_rating", "place_removal"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetLabel": { "type": "string", "maxLength": 160 },
         "reason": { "type": "string", "minLength": 4, "maxLength": 500 },
@@ -633,6 +655,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["memberUid", "memberName", "memberNumber", "specialties", "experience", "status", "createdAt", "updatedAt"]
+    },
+    "OwnershipClaim": {
+      "title": "OwnershipClaim",
+      "description": "Place ownership claim request (phone and proof image strictly restricted to applicant and authorized place admins).",
+      "type": "object",
+      "properties": {
+        "entityType": { "type": "string", "enum": ["cafe", "supplier", "roastery"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "applicantUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "applicantMemberNumber": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "applicantRole": { "type": "string", "enum": ["مالك", "مدير"] },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 20 },
+        "instagram": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 800 },
+        "proofImage": { "type": "string", "maxLength": 210000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "info_requested"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "applicantReply": { "type": "string", "maxLength": 800 },
+        "reviewedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityType", "entityId", "entityName", "applicantUid", "applicantName", "applicantMemberNumber", "applicantRole", "phone", "status", "createdAt", "updatedAt"]
+    },
+    "PlaceAuditLog": {
+      "title": "PlaceAuditLog",
+      "description": "Immutable admin-only audit log for place edits, ownership transfers, manager updates, and migrations.",
+      "type": "object",
+      "properties": {
+        "entityType": { "type": "string", "enum": ["cafe", "supplier", "roastery"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "action": { "type": "string", "enum": ["create", "update", "claim_approved", "ownership_transferred", "ownership_revoked", "managers_updated", "migration_unclaimed"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "changedFields": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityType", "entityId", "entityName", "actorUid", "actorName", "action", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -674,6 +738,8 @@
     "/app_config/{configId}": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "Global admin-managed configuration." },
     "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Admin allowlist records." },
     "/counters/{counterId}": { "schema": { "$ref": "#/entities/CounterRecord" }, "description": "Transactional sequence counters (e.g., counters/members for IQC-000001)." },
-    "/expert_requests/{requestId}": { "schema": { "$ref": "#/entities/ExpertRequest" }, "description": "Member applications for certified expert status reviewed by Super Admin." }
+    "/expert_requests/{requestId}": { "schema": { "$ref": "#/entities/ExpertRequest" }, "description": "Member applications for certified expert status reviewed by Super Admin." },
+    "/ownership_claims/{claimId}": { "schema": { "$ref": "#/entities/OwnershipClaim" }, "description": "Unified place ownership claim requests (applicant + authorized admins only)." },
+    "/place_audit_logs/{logId}": { "schema": { "$ref": "#/entities/PlaceAuditLog" }, "description": "Immutable admin-only audit log for place changes and ownership actions." }
   }
 }

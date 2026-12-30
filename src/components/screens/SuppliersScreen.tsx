@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   CalendarClock,
   ChevronLeft,
+  Edit3,
   Gift,
   List,
   Loader2,
@@ -30,7 +31,10 @@ import {
 import { IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
 import { formatIQD, getSupplierSubscriptionInfo, validateIraqiPhone } from '../../lib/coffeeLogic';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
-import { IraqiGovernorate, SupplierCategory, SupplierPostType } from '../../types';
+import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
+import { useModalBackHandler } from '../../hooks/useModalBackHandler';
+import { IraqiGovernorate, Supplier, SupplierCategory, SupplierPostType } from '../../types';
+import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
 import {
   MapLocationPicker,
   RegisteredMapPlace,
@@ -44,9 +48,11 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
   const {
     suppliers,
     currentMember,
-    roleMode,
+    firebaseUser,
+    hasAdminPerm,
     applySupplier,
     proposeSupplierLocation,
+    updateManagedPlace,
     addSupplierPost,
     deleteSupplierPost,
     setAuthModalOpen,
@@ -116,6 +122,36 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
   const [proposedCoords, setProposedCoords] = useState<GeoCoords | null>(null);
   const [submittingProposal, setSubmittingProposal] = useState(false);
 
+  // Owner / Manager / Admin Edit Supplier Modal
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState<SupplierCategory>('بن ومحاصيل');
+  const [editGovernorate, setEditGovernorate] = useState<IraqiGovernorate>('بغداد');
+  const [editAddress, setEditAddress] = useState('');
+  const [editAbout, setEditAbout] = useState('');
+  const [editContact, setEditContact] = useState('');
+  const [editCoords, setEditCoords] = useState<GeoCoords | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editErr, setEditErr] = useState('');
+
+  useModalBackHandler(Boolean(editingSupplier), () => setEditingSupplier(null), 'edit-supplier-modal');
+
+  const openEditSupplierModal = (sup: Supplier) => {
+    setEditingSupplier(sup);
+    setEditName(sup.name);
+    setEditCategory(sup.category);
+    setEditGovernorate(sup.governorate);
+    setEditAddress(sup.address || '');
+    setEditAbout(sup.about || '');
+    setEditContact(sup.contact || '');
+    setEditCoords(
+      isValidIraqCoords(sup.lat, sup.lng)
+        ? { lat: sup.lat as number, lng: sup.lng as number }
+        : null
+    );
+    setEditErr('');
+  };
+
   // Request user geolocation ONLY on button click (never saved to Firestore)
   const handleLocateNearest = () => {
     if (!navigator.geolocation) {
@@ -182,7 +218,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
           categoryLabel: s.category,
           distanceLabel: distanceLabel || undefined,
           badgeText: postsCount > 0 ? `${postsCount} عروض ومنتجات` : undefined,
-          secondaryMeta: `هاتف: ${s.contact}`,
+          secondaryMeta: s.contact ? `هاتف: ${s.contact}` : undefined,
         };
       }),
     [proximityData.items]
@@ -201,8 +237,12 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
 
   // ================= SUPPLIER DETAIL PAGE =================
   if (selectedSupplier) {
-    const isOwnerOrAdmin =
-      roleMode === 'admin' || (Boolean(currentMember) && selectedSupplier.ownerMemberId === currentMember?.id);
+    const isOwnerOrAdmin = canManagePlace(
+      selectedSupplier,
+      firebaseUser?.uid || currentMember?.id,
+      hasAdminPerm('manage_suppliers')
+    );
+    const isClaimed = getEffectivePlaceOwnership(selectedSupplier) === 'claimed';
     const subInfo = getSupplierSubscriptionInfo(selectedSupplier);
     const posts = selectedSupplier.posts || [];
 
@@ -233,10 +273,12 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
             <div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-bold text-[#8E1B1B]">{selectedSupplier.category}</span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#8E1B1B]/10 text-[#8E1B1B] text-[11px] font-bold">
-                  <BadgeCheck className="w-3.5 h-3.5" />
-                  مجهّز معتمد
-                </span>
+                {isClaimed && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#8E1B1B]/10 text-[#8E1B1B] text-[11px] font-bold">
+                    <BadgeCheck className="w-3.5 h-3.5" />
+                    مجهّز موثّق
+                  </span>
+                )}
               </div>
               <h2 className="font-heading text-xl font-bold text-[#2A1A14] mt-1">{selectedSupplier.name}</h2>
               <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
@@ -250,16 +292,165 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
             </div>
           </div>
 
-          <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{selectedSupplier.about}</p>
+          {selectedSupplier.about && (
+            <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{selectedSupplier.about}</p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6D8C6] text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-[#2A1A14]" dir="ltr">
-              <Phone className="w-4 h-4 text-[#8E1B1B]" />
-              {selectedSupplier.contact}
-            </span>
+            {selectedSupplier.contact ? (
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#2A1A14]" dir="ltr">
+                <Phone className="w-4 h-4 text-[#8E1B1B]" />
+                {selectedSupplier.contact}
+              </span>
+            ) : (
+              <span />
+            )}
             <span className="text-[#7A675C] tabular-nums">{posts.length} عروض ومنتجات وخدمات</span>
           </div>
         </article>
+
+        {/* UNIFIED OWNERSHIP, CLAIM, MANAGERS & REMOVAL BAR */}
+        <PlaceOwnershipBar
+          entityType="supplier"
+          place={selectedSupplier}
+          onOpenEdit={() => openEditSupplierModal(selectedSupplier)}
+          editLabel="تعديل بيانات المجهّز"
+        />
+
+        {/* OWNER / MANAGER / ADMIN EDIT SUPPLIER MODAL */}
+        {editingSupplier && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تعديل بيانات المجهّز"
+            className="fixed inset-0 z-[1050] bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => setEditingSupplier(null)}
+          >
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (editName.trim().length < 2) {
+                  setEditErr('يرجى إدخال اسم المجهّز.');
+                  return;
+                }
+                if (editContact.trim()) {
+                  const phoneCheck = validateIraqiPhone(editContact);
+                  if (!phoneCheck.valid) {
+                    setEditErr(phoneCheck.error || 'رقم الهاتف غير صالح.');
+                    return;
+                  }
+                }
+                setEditSaving(true);
+                setEditErr('');
+                const ok = await updateManagedPlace('supplier', editingSupplier.id, {
+                  name: editName.trim(),
+                  category: editCategory,
+                  governorate: editGovernorate,
+                  address: editAddress.trim(),
+                  about: editAbout.trim(),
+                  contact: editContact.trim(),
+                  ...(editCoords && isValidIraqCoords(editCoords.lat, editCoords.lng)
+                    ? { lat: Number(editCoords.lat), lng: Number(editCoords.lng) }
+                    : {}),
+                });
+                setEditSaving(false);
+                if (ok) setEditingSupplier(null);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3 shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E6D8C6]">
+                <h3 className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1.5">
+                  <Edit3 className="w-4 h-4 text-[#8E1B1B]" />
+                  <span>تعديل بيانات المجهّز</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingSupplier(null)}
+                  className="min-w-[36px] min-h-[36px] rounded-xl text-[#7A675C] hover:bg-[#F6EDE0] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  aria-label="اسم المجهّز"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="اسم المجهّز *"
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                />
+                <select
+                  aria-label="فئة التجهيز"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value as SupplierCategory)}
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                >
+                  {SUPPLIER_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="المحافظة"
+                  value={editGovernorate}
+                  onChange={(e) => setEditGovernorate(e.target.value as IraqiGovernorate)}
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                >
+                  {IRAQI_GOVERNORATES.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+                <input
+                  aria-label="رقم التواصل"
+                  dir="ltr"
+                  value={editContact}
+                  onChange={(e) => setEditContact(e.target.value)}
+                  placeholder="0770XXXXXXX"
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
+                />
+              </div>
+              <input
+                aria-label="العنوان التفصيلي"
+                value={editAddress}
+                onChange={(e) => setEditAddress(e.target.value)}
+                placeholder="العنوان التفصيلي"
+                className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+              />
+              <textarea
+                aria-label="نبذة عن المجهّز"
+                rows={3}
+                value={editAbout}
+                onChange={(e) => setEditAbout(e.target.value)}
+                placeholder="نبذة عن المنتجات والخدمات"
+                className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
+              />
+              <MapLocationPicker
+                entityType="supplier"
+                governorate={editGovernorate}
+                value={editCoords}
+                onChange={setEditCoords}
+                label="تحديث الموقع على الخريطة"
+              />
+              {editErr && <p className="text-xs text-[#8E1B1B]">{editErr}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {editSaving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingSupplier(null)}
+                  className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* SUPPLIER OWNER PORTAL (Subscription Status + Publish Offers/Arrivals/Services) */}
         {isOwnerOrAdmin && (
@@ -294,14 +485,18 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
               </div>
               <span
                 className={`px-2.5 py-1 rounded-lg font-bold text-[11px] ${
-                  subInfo.status === 'trial'
+                  subInfo.status === 'unclaimed'
+                    ? 'bg-[#F6EDE0] text-[#7A675C]'
+                    : subInfo.status === 'trial'
                     ? 'bg-[#C49A3F]/25 text-[#6F4F0F]'
                     : subInfo.status === 'active'
                     ? 'bg-emerald-100 text-emerald-900'
                     : 'bg-red-100 text-[#8E1B1B]'
                 }`}
               >
-                {subInfo.status === 'trial'
+                {subInfo.status === 'unclaimed'
+                  ? 'تبدأ عند الاستلام'
+                  : subInfo.status === 'trial'
                   ? '3 أشهر مجانية'
                   : subInfo.status === 'active'
                   ? 'اشتراك فعّال'
@@ -533,7 +728,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
         <RegisteredPlacesMap
           entityType="supplier"
           title={`موقع ${selectedSupplier.name}`}
-          subtitle="موقع المجهّز المعتمد — اضغط زر «الاتجاهات» للتوجيه المباشر"
+          subtitle="موقع المجهّز على الخريطة — اضغط زر «الاتجاهات» للتوجيه المباشر"
           governorate={selectedSupplier.governorate}
           places={[focusedPlace]}
           focusedPlaceId={selectedSupplier.id}
@@ -552,9 +747,9 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
           <span className="inline-block px-2 py-0.5 rounded-lg bg-[#C49A3F] text-[#2A1A14] text-[11px] font-bold">
             3 أشهر مجاناً عند التسجيل
           </span>
-          <h2 className="font-heading text-base font-bold mt-1">مجهّزون القهوة والمكائن والمستلزمات</h2>
+          <h2 className="font-heading text-base font-bold mt-1">المجهّزون في العراق</h2>
           <p className="text-xs text-[#F6EDE0]/85">
-            سجّل كمجهّز معتمد وموقعك على الخريطة: أول 3 أشهر مجاناً وبعدها باشتراك تحدده الإدارة، وانشر عروضك وجديدك للأعضاء.
+            سجّل كمجهّز وأضف موقعك على الخريطة: أول 3 أشهر مجاناً تبدأ عند استلام الصفحة وبعدها باشتراك تحدده الإدارة.
           </p>
         </div>
         <button
@@ -635,7 +830,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
         >
           <div>
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
-              طلب تسجيل مجهّز معتمد (3 أشهر مجاناً ثم باشتراك تحدده الإدارة)
+              طلب تسجيل مجهّز (3 أشهر مجاناً ثم باشتراك تحدده الإدارة)
             </h3>
             <p className="text-xs text-[#7A675C]">
               بعد التحقق من بياناتك وقبول الطلب، يظهر موقعك على الخريطة وتتمكن من نشر عروضك ومنتجاتك الجديدة.
@@ -912,7 +1107,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
       {viewMode === 'map' && (
         <RegisteredPlacesMap
           entityType="supplier"
-          title="خريطة المجهّزين المعتمدين في العراق"
+          title="خريطة المجهّزين في العراق"
           subtitle="اضغط على أي دبوس ذهبي لعرض الفئة، المسافة، فتح الصفحة، أو الاتجاهات"
           governorate={govFilter}
           places={mapPlaces}
@@ -936,9 +1131,13 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
           />
         ) : (
           <div className="space-y-3">
+            <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
+              المجهّزون في العراق ({proximityData.items.length})
+            </h3>
             {proximityData.items.map(({ item: s, hasValidLocation, distanceLabel }) => {
               const posts = s.posts || [];
               const latestPost = posts[0];
+              const cardClaimed = getEffectivePlaceOwnership(s) === 'claimed';
               return (
                 <div
                   key={s.id}
@@ -969,12 +1168,17 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
                             </span>
                           )}
                         </div>
-                        <h3 className="font-heading text-base font-bold text-[#2A1A14] mt-0.5">{s.name}</h3>
+                        <h3 className="font-heading text-base font-bold text-[#2A1A14] mt-0.5 flex items-center gap-1.5">
+                          <span>{s.name}</span>
+                          {cardClaimed && <BadgeCheck className="w-4 h-4 text-[#8E1B1B] shrink-0" />}
+                        </h3>
                       </div>
                       <ChevronLeft className="w-5 h-5 text-[#7A675C] shrink-0" />
                     </div>
 
-                    <p className="text-xs text-[#2A1A14]/85 leading-relaxed line-clamp-2">{s.about}</p>
+                    {s.about && (
+                      <p className="text-xs text-[#2A1A14]/85 leading-relaxed line-clamp-2">{s.about}</p>
+                    )}
 
                     {latestPost && (
                       <div className="p-2.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/50 flex items-center justify-between gap-2 text-xs">
@@ -997,10 +1201,12 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
                       {s.address ? ` – ${s.address}` : ''}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="inline-flex items-center gap-1" dir="ltr">
-                        <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                        {s.contact}
-                      </span>
+                      {s.contact && (
+                        <span className="inline-flex items-center gap-1" dir="ltr">
+                          <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                          {s.contact}
+                        </span>
+                      )}
                       {hasValidLocation && (
                         <a
                           href={buildGoogleDirectionsUrl({ lat: s.lat as number, lng: s.lng as number })}

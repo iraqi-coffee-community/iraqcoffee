@@ -9,6 +9,7 @@ import {
   Cafe,
   CafeOffer,
   CafeRating,
+  ClaimApplicantRole,
   CommunityPost,
   ConsultationRequest,
   Contest,
@@ -26,9 +27,13 @@ import {
   Member,
   MemberCategory,
   NotificationItem,
+  OwnershipClaim,
   PassportStamp,
   PersonalBean,
   PersonalBeanRecipe,
+  PlaceAuditLog,
+  PlaceEntityType,
+  PlaceStatus,
   PremiumPaymentRequest,
   Recipe,
   ReportItem,
@@ -143,6 +148,18 @@ import {
 } from '../data/firebaseSync';
 import { SEED_CONFIG } from '../data/seed';
 import {
+  adminApproveOwnershipClaimInTransaction,
+  adminRejectOwnershipClaimInCloud,
+  adminRequestInfoOwnershipClaimInCloud,
+  adminRevokePlaceOwnershipInCloud,
+  adminRunOwnershipMigrationInCloud,
+  adminTransferPlaceOwnershipInCloud,
+  appendPlaceAuditLogInCloud,
+  createOwnershipClaimInCloud,
+  replyToOwnershipClaimInCloud,
+  updatePlaceManagersInCloud,
+} from '../data/ownershipSync';
+import {
   ALL_ADMIN_PERMISSIONS,
   calculateSupplierTrialEndDate,
   EMPTY_ADMIN_PROFILE,
@@ -152,6 +169,13 @@ import {
   isCafeOfferExpired,
   isContestClosed,
 } from '../lib/coffeeLogic';
+import {
+  canManagePlace,
+  canManagePlaceManagers,
+  canMemberRateCafe,
+  getPlaceOwnerUid,
+  isPlaceOwnerOrManager,
+} from '../lib/ownershipLogic';
 import { getBaghdadDateIso } from '../lib/dateUtils';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
 import { isValidIraqCoords } from '../config/mapConfig';
@@ -233,6 +257,8 @@ interface AppContextValue {
   notifications: NotificationItem[];
   reports: ReportItem[];
   premiumRequests: PremiumPaymentRequest[];
+  ownershipClaims: OwnershipClaim[];
+  placeAuditLogs: PlaceAuditLog[];
   blockedUserIds: string[];
   config: AppConfig;
   unreadNotificationsCount: number;
@@ -281,7 +307,10 @@ interface AppContextValue {
   addSalaryEntry: (entry: Omit<SalaryEntry, 'id' | 'createdAt'>) => Promise<boolean>;
 
   // Used Market
-  addMarketListing: (listing: Omit<UsedListing, 'id' | 'status' | 'createdAt' | 'updatedAt'>) => Promise<boolean>;
+  addMarketListing: (
+    listing: Omit<UsedListing, 'id' | 'status' | 'createdAt' | 'updatedAt'>,
+    statusOverride?: UsedListing['status']
+  ) => Promise<boolean>;
   updateMarketListing: (id: string, patch: Partial<UsedListing>) => Promise<boolean>;
   markListingSold: (id: string) => Promise<boolean>;
 
@@ -388,6 +417,61 @@ interface AppContextValue {
     permissions: AdminPermission[];
   }) => Promise<boolean>;
   adminRemoveStaff: (targetUid: string) => Promise<boolean>;
+
+  // Phase 2: Unified Place Ownership, Claims, Managers, Audit, Unified Creation & CSV Import
+  submitOwnershipClaim: (input: {
+    entityType: PlaceEntityType;
+    entityId: string;
+    entityName: string;
+    applicantName: string;
+    applicantRole: ClaimApplicantRole;
+    phone: string;
+    instagram?: string;
+    note?: string;
+    proofImage?: string;
+  }) => Promise<boolean>;
+  replyToOwnershipClaim: (claimId: string, replyText: string, proofImage?: string) => Promise<boolean>;
+  adminApproveOwnershipClaim: (claimId: string, adminNote?: string) => Promise<boolean>;
+  adminRejectOwnershipClaim: (claimId: string, reason: string) => Promise<boolean>;
+  adminRequestInfoOwnershipClaim: (claimId: string, message: string) => Promise<boolean>;
+  adminTransferPlaceOwnership: (
+    entityType: PlaceEntityType,
+    entityId: string,
+    newOwnerUid: string
+  ) => Promise<boolean>;
+  adminRevokePlaceOwnership: (entityType: PlaceEntityType, entityId: string) => Promise<boolean>;
+  updatePlaceManagers: (
+    entityType: PlaceEntityType,
+    entityId: string,
+    managers: string[]
+  ) => Promise<boolean>;
+  updateManagedPlace: (
+    entityType: PlaceEntityType,
+    entityId: string,
+    patch: Partial<Cafe & Supplier & Roastery>
+  ) => Promise<boolean>;
+  adminCreatePlace: (
+    entityType: PlaceEntityType,
+    payload: Record<string, unknown>,
+    publishMode: 'draft' | 'approved'
+  ) => Promise<boolean>;
+  adminBulkImportPlacesCsv: (
+    entityType: PlaceEntityType,
+    rows: Record<string, unknown>[],
+    publishMode: 'draft' | 'approved'
+  ) => Promise<{ created: number; failed: number }>;
+  adminRunOwnershipMigration: () => Promise<{
+    updatedCafes: number;
+    updatedSuppliers: number;
+    updatedRoasteries: number;
+    preservedCount: number;
+  } | null>;
+  submitPlaceRemovalRequest: (
+    entityType: PlaceEntityType,
+    entityId: string,
+    entityName: string,
+    reason: string
+  ) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -552,6 +636,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [premiumRequests, setPremiumRequests] = useState<PremiumPaymentRequest[]>([]);
+  const [ownershipClaims, setOwnershipClaims] = useState<OwnershipClaim[]>([]);
+  const [placeAuditLogs, setPlaceAuditLogs] = useState<PlaceAuditLog[]>([]);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [config, setConfig] = useState<AppConfig>(SEED_CONFIG);
 
@@ -666,6 +752,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setNotifications(priv.notifications);
           setReports(priv.reports);
           setPremiumRequests(priv.premiumRequests);
+          setOwnershipClaims(priv.ownershipClaims);
+          setPlaceAuditLogs(priv.placeAuditLogs);
           setAdminStaff(priv.adminStaff);
 
           nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
@@ -706,6 +794,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setNotifications([]);
           setReports([]);
           setPremiumRequests([]);
+          setOwnershipClaims([]);
+          setPlaceAuditLogs([]);
           setAdminStaff([]);
         }
 
@@ -818,6 +908,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onJobs: (items) => setJobs(items),
       onNotifications: (items) => setNotifications(items),
       onExpertRequests: (items) => setExpertRequests(items),
+      onOwnershipClaims: (items) => setOwnershipClaims(items),
+      onPlaceAuditLogs: (items) => setPlaceAuditLogs(items),
     });
     return () => unsub();
   }, [authReady, firebaseUser, adminProfile]);
@@ -1129,18 +1221,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyRoastery: AppContextValue['applyRoastery'] = async (input) => {
     const user = requireSignedIn();
     if (!user) return false;
-    const canApproveDirectly = hasAdminPerm('manage_roasteries');
+    const isAdminAdder = hasAdminPerm('manage_roasteries');
     const item: Roastery = {
       ...input,
       id: uid('r'),
-      status: canApproveDirectly ? 'approved' : 'pending',
+      ownerUid: isAdminAdder ? null : user.uid,
+      addedByAdminUid: isAdminAdder ? user.uid : undefined,
+      ownership: isAdminAdder ? 'unclaimed' : 'claimed',
+      managers: [],
+      status: isAdminAdder ? 'approved' : 'pending',
       createdAt: todayIso(),
     };
     try {
-      await createRoasteryInCloud(user.uid, item, canApproveDirectly);
+      await createRoasteryInCloud(user.uid, item, isAdminAdder);
       setRoasteries((prev) => [item, ...prev]);
+      if (isAdminAdder) {
+        void appendPlaceAuditLogInCloud({
+          id: uid('audit'),
+          entityType: 'roastery',
+          entityId: item.id,
+          entityName: item.name,
+          actorUid: user.uid,
+          actorName: currentMember?.fullName || user.displayName || 'الإدارة',
+          action: 'create',
+          summary: 'إضافة محمصة جديدة من الإدارة (بلا مالك)',
+          changedFields: ['name', 'city', 'status'],
+        });
+      }
       showToast(
-        canApproveDirectly
+        isAdminAdder
           ? 'تمت إضافة المحمصة ونشرها بنجاح'
           : 'تم استلام طلب تسجيل المحمصة وهو بانتظار موافقة الإدارة'
       );
@@ -1561,23 +1670,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Used Market
   // ============================================================================
 
-  const addMarketListing: AppContextValue['addMarketListing'] = async (listing) => {
+  const addMarketListing: AppContextValue['addMarketListing'] = async (listing, statusOverride) => {
     const user = requireSignedIn();
     if (!user) return false;
     const now = todayIso();
     const sellerName = currentMember?.fullName || user.displayName || 'عضو';
+    const isMarketAdmin = hasAdminPerm('manage_market');
+    const targetStatus: UsedListing['status'] =
+      isMarketAdmin && statusOverride ? statusOverride : 'pending';
     const item: UsedListing = {
       ...listing,
       sellerId: user.uid,
       id: uid('u'),
-      status: 'pending',
+      status: targetStatus,
       createdAt: now,
       updatedAt: now,
     };
     try {
       await createMarketListingInCloud(user.uid, sellerName, item);
       setMarketListings((prev) => [item, ...prev]);
-      showToast('تم إرسال إعلانك للمراجعة، وسيظهر فور موافقة الإدارة');
+      showToast(
+        targetStatus === 'draft'
+          ? 'تم حفظ إعلان المستعمل كمسودة'
+          : targetStatus === 'approved'
+          ? 'تم نشر إعلان المستعمل بنجاح'
+          : 'تم إرسال إعلانك للمراجعة، وسيظهر فور موافقة الإدارة'
+      );
       return true;
     } catch (err) {
       console.error('addMarketListing failed:', err);
@@ -1627,21 +1745,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyCafe: AppContextValue['applyCafe'] = async (input) => {
     const user = requireSignedIn();
     if (!user) return false;
-    const canApproveDirectly = hasAdminPerm('manage_cafes');
+    const isAdminAdder = hasAdminPerm('manage_cafes');
     const item: Cafe = {
       ...input,
-      ownerMemberId: user.uid,
+      ownerMemberId: isAdminAdder ? null : user.uid,
+      addedByAdminUid: isAdminAdder ? user.uid : undefined,
+      ownership: isAdminAdder ? 'unclaimed' : 'claimed',
+      managers: [],
       id: uid('cf'),
       ratings: [],
       offers: [],
-      status: canApproveDirectly ? 'approved' : 'pending',
+      status: isAdminAdder ? 'approved' : 'pending',
       createdAt: todayIso(),
     };
     try {
-      await createCafeInCloud(user.uid, item, canApproveDirectly);
+      await createCafeInCloud(user.uid, item, isAdminAdder);
       setCafes((prev) => [item, ...prev]);
+      if (isAdminAdder) {
+        void appendPlaceAuditLogInCloud({
+          id: uid('audit'),
+          entityType: 'cafe',
+          entityId: item.id,
+          entityName: item.name,
+          actorUid: user.uid,
+          actorName: currentMember?.fullName || user.displayName || 'الإدارة',
+          action: 'create',
+          summary: 'إضافة كافيه جديد من الإدارة (بلا مالك)',
+          changedFields: ['name', 'governorate', 'status'],
+        });
+      }
       showToast(
-        canApproveDirectly
+        isAdminAdder
           ? 'تمت إضافة الكافيه ونشره بنجاح'
           : 'تم إرسال طلب تسجيل الكافيه! سنتواصل وياك للتحقق من الملكية وتفعيله'
       );
@@ -1664,8 +1798,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const target = cafes.find((c) => c.id === cafeId);
     if (!target) return false;
-    if (target.ownerMemberId !== user.uid && !hasAdminPerm('manage_cafes')) {
-      showToast('يمكن لصاحب الكافيه أو الإدارة فقط تعديل الموقع.', 'error');
+    if (!canManagePlace(target, user.uid, hasAdminPerm('manage_cafes'))) {
+      showToast('يمكن لصاحب الكافيه أو مديره أو الإدارة فقط تعديل الموقع.', 'error');
       return false;
     }
     try {
@@ -1794,8 +1928,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!user) return false;
     const targetCafe = cafes.find((c) => c.id === cafeId);
     if (!targetCafe) return false;
-    if (targetCafe.ownerMemberId && targetCafe.ownerMemberId === user.uid) {
-      showToast(TRANSLATIONS[lang].cafeRatings.ownerCannotRate, 'error');
+    const rateCheck = canMemberRateCafe(targetCafe, user.uid);
+    if (!rateCheck.allowed) {
+      showToast(rateCheck.reason || TRANSLATIONS[lang].cafeRatings.ownerCannotRate, 'error');
       return false;
     }
     if (
@@ -2106,22 +2241,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applySupplier: AppContextValue['applySupplier'] = async (input) => {
     const user = requireSignedIn();
     if (!user) return false;
-    const canApproveDirectly = hasAdminPerm('manage_suppliers');
+    const isAdminAdder = hasAdminPerm('manage_suppliers');
     const item: Supplier = {
       ...input,
-      ownerMemberId: user.uid,
+      ownerMemberId: isAdminAdder ? null : user.uid,
+      addedByAdminUid: isAdminAdder ? user.uid : undefined,
+      ownership: isAdminAdder ? 'unclaimed' : 'claimed',
+      managers: [],
       id: uid('sup'),
-      status: canApproveDirectly ? 'approved' : 'pending',
-      subscriptionStatus: 'trial',
+      status: isAdminAdder ? 'approved' : 'pending',
+      subscriptionStatus: isAdminAdder ? 'unclaimed' : 'trial',
       posts: [],
       createdAt: todayIso(),
     };
     try {
-      await createSupplierInCloud(user.uid, item, canApproveDirectly);
+      await createSupplierInCloud(user.uid, item, isAdminAdder);
       setSuppliers((prev) => [item, ...prev]);
+      if (isAdminAdder) {
+        void appendPlaceAuditLogInCloud({
+          id: uid('audit'),
+          entityType: 'supplier',
+          entityId: item.id,
+          entityName: item.name,
+          actorUid: user.uid,
+          actorName: currentMember?.fullName || user.displayName || 'الإدارة',
+          action: 'create',
+          summary: 'إضافة مجهّز جديد من الإدارة (بلا مالك — تبدأ الـ 3 أشهر المجانية عند الاستلام)',
+          changedFields: ['name', 'category', 'governorate', 'status'],
+        });
+      }
       showToast(
-        canApproveDirectly
-          ? 'تمت إضافة المجهّز بنجاح'
+        isAdminAdder
+          ? 'تمت إضافة المجهّز بنجاح (تبدأ الفترة المجانية عند استلام المالك للصفحة)'
           : 'تم إرسال طلب تسجيل المجهّز! سنتواصل وياك وتُفعّل لك 3 أشهر مجانية فور القبول'
       );
       return true;
@@ -2143,8 +2294,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const target = suppliers.find((s) => s.id === supplierId);
     if (!target) return false;
-    if (target.ownerMemberId !== user.uid && !hasAdminPerm('manage_suppliers')) {
-      showToast('يمكن لصاحب الحساب أو الإدارة فقط تعديل الموقع.', 'error');
+    if (!canManagePlace(target, user.uid, hasAdminPerm('manage_suppliers'))) {
+      showToast('يمكن لصاحب الحساب أو مديره أو الإدارة فقط تعديل الموقع.', 'error');
       return false;
     }
     try {
@@ -2648,24 +2799,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const adminSetSupplierStatus = async (id: string, status: Supplier['status']): Promise<boolean> => {
     if (!requirePerm('manage_suppliers')) return false;
     const target = suppliers.find((s) => s.id === id);
+    const isClaimedOwner = Boolean(target?.ownerMemberId && target.ownership !== 'unclaimed');
     const trialEnd = calculateSupplierTrialEndDate(todayIso());
     const patch: Partial<Supplier> =
       status === 'approved'
-        ? { status, subscriptionStatus: 'trial', trialEndsAt: target?.trialEndsAt || trialEnd }
+        ? isClaimedOwner
+          ? {
+              status,
+              subscriptionStatus: 'trial',
+              trialEndsAt: target?.trialEndsAt || trialEnd,
+              claimedAt: target?.claimedAt || todayIso(),
+            }
+          : {
+              status,
+              subscriptionStatus: target?.subscriptionStatus === 'active' ? 'active' : 'unclaimed',
+            }
         : { status };
     try {
       await adminUpdateSupplierInCloud(id, patch);
       setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-      if (target?.ownerMemberId && status === 'approved') {
+      if (isClaimedOwner && target?.ownerMemberId && status === 'approved') {
         await pushNotification({
           recipientId: target.ownerMemberId,
           type: 'approval',
           title: 'تم تفعيل حسابك كمجهّز (3 أشهر مجاناً)!',
           body: `تمت إضافة «${target.name}» لفترة مجانية 3 أشهر حتى ${patch.trialEndsAt}.`,
-          targetScreen: { name: 'suppliers' },
+          targetScreen: { name: 'suppliers', supplierId: target.id },
         });
       }
-      showToast(status === 'approved' ? `تم اعتماد المجهّز حتى ${patch.trialEndsAt}` : 'تم تحديث حالة المجهّز');
+      showToast(
+        status === 'approved'
+          ? isClaimedOwner
+            ? `تم اعتماد المجهّز حتى ${patch.trialEndsAt}`
+            : 'تم نشر المجهّز (تبدأ الـ 3 أشهر المجانية عند استلام المالك للصفحة)'
+          : 'تم تحديث حالة المجهّز'
+      );
       return true;
     } catch (err) {
       console.error('adminSetSupplierStatus failed:', err);
@@ -3264,6 +3432,913 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // ============================================================================
+  // Phase 2: Unified Place Ownership, Claims, Managers, Audit, Unified Create & CSV
+  // ============================================================================
+
+  const getPlaceAdminPerm = (entityType: PlaceEntityType): AdminPermission => {
+    if (entityType === 'cafe') return 'manage_cafes';
+    if (entityType === 'supplier') return 'manage_suppliers';
+    return 'manage_roasteries';
+  };
+
+  const getPlaceTargetRoute = (entityType: PlaceEntityType, entityId: string): ScreenRoute => {
+    if (entityType === 'cafe') return { name: 'cafes', cafeId: entityId };
+    if (entityType === 'supplier') return { name: 'suppliers', supplierId: entityId };
+    return { name: 'roasteries', roasteryId: entityId };
+  };
+
+  const notifyAdmins = async (title: string, body: string, targetScreen?: ScreenRoute) => {
+    const adminRecipientIds = new Set<string>();
+    adminStaff.forEach((s) => {
+      if (s.uid) adminRecipientIds.add(s.uid);
+    });
+    members.forEach((m) => {
+      if (m.isAdmin) adminRecipientIds.add(m.id);
+    });
+    if (firebaseUser) {
+      adminRecipientIds.delete(firebaseUser.uid);
+    }
+    await Promise.all(
+      Array.from(adminRecipientIds).map((recipientId) =>
+        pushNotification({
+          recipientId,
+          type: 'system',
+          title,
+          body,
+          targetScreen,
+        })
+      )
+    );
+  };
+
+  const submitOwnershipClaim: AppContextValue['submitOwnershipClaim'] = async (input) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const duplicate = ownershipClaims.find(
+      (c) =>
+        c.entityType === input.entityType &&
+        c.entityId === input.entityId &&
+        c.applicantUid === user.uid &&
+        (c.status === 'pending' || c.status === 'info_requested')
+    );
+    if (duplicate) {
+      showToast('لديك طلب ملكية قيد المراجعة بالفعل لهذا المكان', 'error');
+      return false;
+    }
+    if (input.applicantName.trim().length < 2) {
+      showToast('يرجى إدخال اسمك الكامل', 'error');
+      return false;
+    }
+    if (input.phone.trim().length < 7) {
+      showToast('يرجى إدخال رقم هاتف صحيح للتواصل والتحقق', 'error');
+      return false;
+    }
+    const claimId = uid('claim');
+    const draft: OwnershipClaim = {
+      id: claimId,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      entityName: input.entityName,
+      applicantUid: user.uid,
+      applicantName: input.applicantName.trim(),
+      applicantMemberNumber: currentMember?.memberNumber || '',
+      applicantRole: input.applicantRole,
+      phone: input.phone.trim(),
+      instagram: input.instagram?.trim() || undefined,
+      note: input.note?.trim() || undefined,
+      proofImage: input.proofImage?.trim() || undefined,
+      status: 'pending',
+      createdAt: nowTimestampIso(),
+    };
+    try {
+      await createOwnershipClaimInCloud(user.uid, draft);
+      setOwnershipClaims((prev) => [draft, ...prev]);
+      showToast('تم إرسال طلب استلام الإدارة! ستراجعه الإدارة وتتواصل معك قريباً');
+      return true;
+    } catch (err) {
+      console.error('submitOwnershipClaim failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const replyToOwnershipClaim: AppContextValue['replyToOwnershipClaim'] = async (
+    claimId,
+    replyText,
+    proofImage
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (replyText.trim().length < 2) {
+      showToast('يرجى كتابة رد واضح للإدارة', 'error');
+      return false;
+    }
+    try {
+      await replyToOwnershipClaimInCloud(claimId, replyText, proofImage);
+      setOwnershipClaims((prev) =>
+        prev.map((c) =>
+          c.id === claimId
+            ? {
+                ...c,
+                applicantReply: replyText.trim(),
+                ...(proofImage ? { proofImage } : {}),
+                status: 'pending',
+                updatedAt: nowTimestampIso(),
+              }
+            : c
+        )
+      );
+      showToast('تم إرسال المعلومات الإضافية للإدارة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('replyToOwnershipClaim failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminApproveOwnershipClaim: AppContextValue['adminApproveOwnershipClaim'] = async (
+    claimId,
+    adminNote
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const claim = ownershipClaims.find((c) => c.id === claimId);
+    if (!claim) return false;
+    if (!requirePerm(getPlaceAdminPerm(claim.entityType))) return false;
+    const adminName = currentMember?.fullName || user.displayName || user.email || 'الإدارة';
+    try {
+      const result = await adminApproveOwnershipClaimInTransaction({
+        claimId,
+        entityType: claim.entityType,
+        entityId: claim.entityId,
+        adminUid: user.uid,
+        adminName,
+        adminNote,
+      });
+
+      const nowIso = nowTimestampIso();
+      setOwnershipClaims((prev) =>
+        prev.map((c) => {
+          if (c.id === claimId) {
+            return {
+              ...c,
+              status: 'approved',
+              adminNote: (adminNote || 'تمت الموافقة وتسليم إدارة الصفحة').trim(),
+              reviewedByUid: user.uid,
+              updatedAt: nowIso,
+            };
+          }
+          if (
+            c.entityType === claim.entityType &&
+            c.entityId === claim.entityId &&
+            (c.status === 'pending' || c.status === 'info_requested')
+          ) {
+            return {
+              ...c,
+              status: 'rejected',
+              adminNote: 'تم قبول طلب ملكية آخر لهذا المكان.',
+              reviewedByUid: user.uid,
+              updatedAt: nowIso,
+            };
+          }
+          return c;
+        })
+      );
+
+      if (claim.entityType === 'cafe') {
+        setCafes((prev) =>
+          prev.map((c) =>
+            c.id === claim.entityId
+              ? { ...c, ownerMemberId: result.approvedApplicantUid, ownership: 'claimed', managers: [] }
+              : c
+          )
+        );
+      } else if (claim.entityType === 'supplier') {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === claim.entityId
+              ? {
+                  ...s,
+                  ownerMemberId: result.approvedApplicantUid,
+                  ownership: 'claimed',
+                  managers: [],
+                  claimedAt: todayIso(),
+                  ...(result.trialEndsAt
+                    ? { subscriptionStatus: 'trial' as const, trialEndsAt: result.trialEndsAt }
+                    : {}),
+                }
+              : s
+          )
+        );
+      } else {
+        setRoasteries((prev) =>
+          prev.map((r) =>
+            r.id === claim.entityId
+              ? { ...r, ownerUid: result.approvedApplicantUid, ownership: 'claimed', managers: [] }
+              : r
+          )
+        );
+      }
+
+      // Notify approved owner
+      await pushNotification({
+        recipientId: result.approvedApplicantUid,
+        type: 'approval',
+        title: `تم تسليمك إدارة «${result.entityName}»`,
+        body:
+          claim.entityType === 'supplier' && result.trialEndsAt
+            ? `أصبحت المالك الرسمي للصفحة وبدأت فترتك المجانية (3 أشهر) حتى ${result.trialEndsAt}.`
+            : 'أصبحت الآن المالك الرسمي للصفحة ويمكنك تعديل بياناتها وإضافة حتى 3 مديرين.',
+        targetScreen: getPlaceTargetRoute(claim.entityType, claim.entityId),
+      });
+
+      // Notify every rejected sibling claimant
+      await Promise.all(
+        result.rejectedApplicantUids.map((uidToNotify) =>
+          pushNotification({
+            recipientId: uidToNotify,
+            type: 'system',
+            title: `تحديث بخصوص طلب ملكية «${result.entityName}»`,
+            body: 'تمت الموافقة على طلب ملكية آخر لهذا المكان وإغلاق الطلبات الأخرى.',
+            targetScreen: getPlaceTargetRoute(claim.entityType, claim.entityId),
+          })
+        )
+      );
+
+      showToast('تمت الموافقة وتسليم الملكية وإشعار جميع المتقدمين بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminApproveOwnershipClaim failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminRejectOwnershipClaim: AppContextValue['adminRejectOwnershipClaim'] = async (
+    claimId,
+    reason
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const claim = ownershipClaims.find((c) => c.id === claimId);
+    if (!claim) return false;
+    if (!requirePerm(getPlaceAdminPerm(claim.entityType))) return false;
+    if (reason.trim().length < 3) {
+      showToast('يرجى كتابة سبب الرفض', 'error');
+      return false;
+    }
+    const otherActiveClaims = ownershipClaims.some(
+      (c) =>
+        c.id !== claimId &&
+        c.entityType === claim.entityType &&
+        c.entityId === claim.entityId &&
+        (c.status === 'pending' || c.status === 'info_requested')
+    );
+    const placeObj =
+      claim.entityType === 'cafe'
+        ? cafes.find((c) => c.id === claim.entityId)
+        : claim.entityType === 'supplier'
+        ? suppliers.find((s) => s.id === claim.entityId)
+        : roasteries.find((r) => r.id === claim.entityId);
+    const shouldReset = !otherActiveClaims && placeObj?.ownership === 'claim_pending';
+    try {
+      await adminRejectOwnershipClaimInCloud({
+        claimId,
+        adminUid: user.uid,
+        reason,
+        entityType: claim.entityType,
+        entityId: claim.entityId,
+        resetPlaceToUnclaimed: shouldReset,
+      });
+      setOwnershipClaims((prev) =>
+        prev.map((c) =>
+          c.id === claimId
+            ? { ...c, status: 'rejected', adminNote: reason.trim(), reviewedByUid: user.uid, updatedAt: nowTimestampIso() }
+            : c
+        )
+      );
+      if (shouldReset) {
+        if (claim.entityType === 'cafe') {
+          setCafes((prev) => prev.map((c) => (c.id === claim.entityId ? { ...c, ownership: 'unclaimed' } : c)));
+        } else if (claim.entityType === 'supplier') {
+          setSuppliers((prev) => prev.map((s) => (s.id === claim.entityId ? { ...s, ownership: 'unclaimed' } : s)));
+        } else {
+          setRoasteries((prev) => prev.map((r) => (r.id === claim.entityId ? { ...r, ownership: 'unclaimed' } : r)));
+        }
+      }
+      await pushNotification({
+        recipientId: claim.applicantUid,
+        type: 'system',
+        title: `بخصوص طلب ملكية «${claim.entityName}»`,
+        body: `تعذّر قبول الطلب: ${reason.trim()}`,
+        targetScreen: getPlaceTargetRoute(claim.entityType, claim.entityId),
+      });
+      showToast('تم رفض طلب الملكية وإشعار المتقدم');
+      return true;
+    } catch (err) {
+      console.error('adminRejectOwnershipClaim failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminRequestInfoOwnershipClaim: AppContextValue['adminRequestInfoOwnershipClaim'] = async (
+    claimId,
+    message
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const claim = ownershipClaims.find((c) => c.id === claimId);
+    if (!claim) return false;
+    if (!requirePerm(getPlaceAdminPerm(claim.entityType))) return false;
+    if (message.trim().length < 3) {
+      showToast('يرجى كتابة المعلومات المطلوبة من المتقدم', 'error');
+      return false;
+    }
+    const placeObj =
+      claim.entityType === 'cafe'
+        ? cafes.find((c) => c.id === claim.entityId)
+        : claim.entityType === 'supplier'
+        ? suppliers.find((s) => s.id === claim.entityId)
+        : roasteries.find((r) => r.id === claim.entityId);
+    const shouldMarkPending = !getPlaceOwnerUid(placeObj);
+    try {
+      await adminRequestInfoOwnershipClaimInCloud({
+        claimId,
+        adminUid: user.uid,
+        message,
+        entityType: claim.entityType,
+        entityId: claim.entityId,
+        markClaimPending: shouldMarkPending,
+      });
+      setOwnershipClaims((prev) =>
+        prev.map((c) =>
+          c.id === claimId
+            ? { ...c, status: 'info_requested', adminNote: message.trim(), reviewedByUid: user.uid, updatedAt: nowTimestampIso() }
+            : c
+        )
+      );
+      if (shouldMarkPending) {
+        if (claim.entityType === 'cafe') {
+          setCafes((prev) => prev.map((c) => (c.id === claim.entityId ? { ...c, ownership: 'claim_pending' } : c)));
+        } else if (claim.entityType === 'supplier') {
+          setSuppliers((prev) => prev.map((s) => (s.id === claim.entityId ? { ...s, ownership: 'claim_pending' } : s)));
+        } else {
+          setRoasteries((prev) => prev.map((r) => (r.id === claim.entityId ? { ...r, ownership: 'claim_pending' } : r)));
+        }
+      }
+      await pushNotification({
+        recipientId: claim.applicantUid,
+        type: 'system',
+        title: `مطلوب معلومات إضافية لطلب ملكية «${claim.entityName}»`,
+        body: message.trim(),
+        targetScreen: getPlaceTargetRoute(claim.entityType, claim.entityId),
+      });
+      showToast('تم إرسال طلب المعلومات الإضافية للعضو');
+      return true;
+    } catch (err) {
+      console.error('adminRequestInfoOwnershipClaim failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminTransferPlaceOwnership: AppContextValue['adminTransferPlaceOwnership'] = async (
+    entityType,
+    entityId,
+    newOwnerUid
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (!requirePerm(getPlaceAdminPerm(entityType))) return false;
+    const targetMember = members.find((m) => m.id === newOwnerUid);
+    if (!targetMember) {
+      showToast('العضو المختار غير موجود', 'error');
+      return false;
+    }
+    const adminName = currentMember?.fullName || user.displayName || user.email || 'الإدارة';
+    const placeObj =
+      entityType === 'cafe'
+        ? cafes.find((c) => c.id === entityId)
+        : entityType === 'supplier'
+        ? suppliers.find((s) => s.id === entityId)
+        : roasteries.find((r) => r.id === entityId);
+    if (!placeObj) return false;
+    const prevOwnerUid = getPlaceOwnerUid(placeObj);
+    const startSupplierTrial =
+      entityType === 'supplier' &&
+      (placeObj as Supplier).subscriptionStatus !== 'active' &&
+      !(placeObj as Supplier).claimedAt;
+    try {
+      const { trialEndsAt, claimedAt } = await adminTransferPlaceOwnershipInCloud({
+        entityType,
+        entityId,
+        entityName: placeObj.name,
+        newOwnerUid,
+        newOwnerLabel: `${targetMember.fullName} (${targetMember.memberNumber})`,
+        adminUid: user.uid,
+        adminName,
+        startSupplierTrial,
+      });
+      if (entityType === 'cafe') {
+        setCafes((prev) =>
+          prev.map((c) =>
+            c.id === entityId ? { ...c, ownerMemberId: newOwnerUid, ownership: 'claimed', managers: [] } : c
+          )
+        );
+      } else if (entityType === 'supplier') {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === entityId
+              ? {
+                  ...s,
+                  ownerMemberId: newOwnerUid,
+                  ownership: 'claimed',
+                  managers: [],
+                  ...(trialEndsAt ? { subscriptionStatus: 'trial' as const, trialEndsAt, claimedAt } : {}),
+                }
+              : s
+          )
+        );
+      } else {
+        setRoasteries((prev) =>
+          prev.map((r) =>
+            r.id === entityId ? { ...r, ownerUid: newOwnerUid, ownership: 'claimed', managers: [] } : r
+          )
+        );
+      }
+      await pushNotification({
+        recipientId: newOwnerUid,
+        type: 'approval',
+        title: `تم نقل ملكية «${placeObj.name}» لحسابك`,
+        body: trialEndsAt
+          ? `أصبحت المالك الرسمي للصفحة وبدأت فترتك المجانية (3 أشهر) حتى ${trialEndsAt}.`
+          : 'أصبحت الآن المالك الرسمي للصفحة مع كامل سجل التقييمات والعروض والمحاصيل.',
+        targetScreen: getPlaceTargetRoute(entityType, entityId),
+      });
+      if (prevOwnerUid && prevOwnerUid !== newOwnerUid) {
+        await pushNotification({
+          recipientId: prevOwnerUid,
+          type: 'system',
+          title: `تم نقل ملكية «${placeObj.name}»`,
+          body: 'قامت الإدارة بنقل ملكية الصفحة إلى مالك آخر.',
+          targetScreen: getPlaceTargetRoute(entityType, entityId),
+        });
+      }
+      showToast(`تم نقل ملكية «${placeObj.name}» إلى ${targetMember.fullName} بنجاح`);
+      return true;
+    } catch (err) {
+      console.error('adminTransferPlaceOwnership failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminRevokePlaceOwnership: AppContextValue['adminRevokePlaceOwnership'] = async (
+    entityType,
+    entityId
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (!requirePerm(getPlaceAdminPerm(entityType))) return false;
+    const adminName = currentMember?.fullName || user.displayName || user.email || 'الإدارة';
+    const placeObj =
+      entityType === 'cafe'
+        ? cafes.find((c) => c.id === entityId)
+        : entityType === 'supplier'
+        ? suppliers.find((s) => s.id === entityId)
+        : roasteries.find((r) => r.id === entityId);
+    if (!placeObj) return false;
+    const prevOwnerUid = getPlaceOwnerUid(placeObj);
+    try {
+      await adminRevokePlaceOwnershipInCloud({
+        entityType,
+        entityId,
+        entityName: placeObj.name,
+        adminUid: user.uid,
+        adminName,
+      });
+      if (entityType === 'cafe') {
+        setCafes((prev) =>
+          prev.map((c) =>
+            c.id === entityId ? { ...c, ownerMemberId: null, ownership: 'unclaimed', managers: [] } : c
+          )
+        );
+      } else if (entityType === 'supplier') {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === entityId
+              ? {
+                  ...s,
+                  ownerMemberId: null,
+                  ownership: 'unclaimed',
+                  managers: [],
+                  subscriptionStatus: 'unclaimed',
+                  trialEndsAt: undefined,
+                  claimedAt: undefined,
+                }
+              : s
+          )
+        );
+      } else {
+        setRoasteries((prev) =>
+          prev.map((r) =>
+            r.id === entityId ? { ...r, ownerUid: null, ownership: 'unclaimed', managers: [] } : r
+          )
+        );
+      }
+      if (prevOwnerUid) {
+        await pushNotification({
+          recipientId: prevOwnerUid,
+          type: 'system',
+          title: `تم سحب إدارة «${placeObj.name}»`,
+          body: 'قامت الإدارة بإعادة الصفحة إلى حالة بلا مالك.',
+          targetScreen: getPlaceTargetRoute(entityType, entityId),
+        });
+      }
+      showToast('تم سحب الملكية وإعادة المكان إلى حالة بلا مالك');
+      return true;
+    } catch (err) {
+      console.error('adminRevokePlaceOwnership failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const updatePlaceManagers: AppContextValue['updatePlaceManagers'] = async (
+    entityType,
+    entityId,
+    managers
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const placeObj =
+      entityType === 'cafe'
+        ? cafes.find((c) => c.id === entityId)
+        : entityType === 'supplier'
+        ? suppliers.find((s) => s.id === entityId)
+        : roasteries.find((r) => r.id === entityId);
+    if (!placeObj) return false;
+    const isAdminForPlace = hasAdminPerm(getPlaceAdminPerm(entityType));
+    if (!canManagePlaceManagers(placeObj, user.uid, isAdminForPlace)) {
+      showToast('فقط مالك المكان أو الإدارة يمكنه تعديل قائمة المديرين', 'error');
+      return false;
+    }
+    const ownerUid = getPlaceOwnerUid(placeObj);
+    const clean = Array.from(new Set(managers.filter((id) => id && id !== ownerUid))).slice(0, 3);
+    const actorName = currentMember?.fullName || user.displayName || 'عضو';
+    try {
+      await updatePlaceManagersInCloud({
+        entityType,
+        entityId,
+        entityName: placeObj.name,
+        managers: clean,
+        actorUid: user.uid,
+        actorName,
+      });
+      if (entityType === 'cafe') {
+        setCafes((prev) => prev.map((c) => (c.id === entityId ? { ...c, managers: clean } : c)));
+      } else if (entityType === 'supplier') {
+        setSuppliers((prev) => prev.map((s) => (s.id === entityId ? { ...s, managers: clean } : s)));
+      } else {
+        setRoasteries((prev) => prev.map((r) => (r.id === entityId ? { ...r, managers: clean } : r)));
+      }
+      showToast(`تم تحديث قائمة المديرين بنجاح (${clean.length}/3)`);
+      return true;
+    } catch (err) {
+      console.error('updatePlaceManagers failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const updateManagedPlace: AppContextValue['updateManagedPlace'] = async (
+    entityType,
+    entityId,
+    rawPatch
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const isAdminForPlace = hasAdminPerm(getPlaceAdminPerm(entityType));
+    const placeObj =
+      entityType === 'cafe'
+        ? cafes.find((c) => c.id === entityId)
+        : entityType === 'supplier'
+        ? suppliers.find((s) => s.id === entityId)
+        : roasteries.find((r) => r.id === entityId);
+    if (!placeObj) return false;
+    if (!canManagePlace(placeObj, user.uid, isAdminForPlace)) {
+      showToast('لا تملك صلاحية تعديل بيانات هذا المكان', 'error');
+      return false;
+    }
+
+    // Rule 7.ز & 7.م: Non-admins can NEVER modify status, ownership, ownerUid, managers, or isOfficialSponsor
+    const safePatch: Record<string, unknown> = { ...rawPatch };
+    if (!isAdminForPlace) {
+      delete safePatch.status;
+      delete safePatch.ownership;
+      delete safePatch.ownerUid;
+      delete safePatch.ownerMemberId;
+      delete safePatch.addedByAdminUid;
+      delete safePatch.managers;
+      delete safePatch.isOfficialSponsor;
+      delete safePatch.subscriptionStatus;
+      delete safePatch.trialEndsAt;
+      delete safePatch.subscriptionEndsAt;
+      delete safePatch.claimedAt;
+      delete safePatch.monthlyPlanIQD;
+    } else if (!adminProfile.isSuperAdmin) {
+      delete safePatch.isOfficialSponsor;
+    }
+
+    const actorName = currentMember?.fullName || user.displayName || 'عضو';
+    const changedFields = Object.keys(safePatch).filter((k) => safePatch[k] !== undefined);
+    const prevName = placeObj.name;
+    const nameChanged =
+      typeof safePatch.name === 'string' && safePatch.name.trim() !== prevName.trim();
+    const locationChanged =
+      (safePatch.lat !== undefined && safePatch.lat !== (placeObj as Cafe).lat) ||
+      (safePatch.lng !== undefined && safePatch.lng !== (placeObj as Cafe).lng) ||
+      (safePatch.neighborhood !== undefined &&
+        safePatch.neighborhood !== (placeObj as Cafe).neighborhood) ||
+      (safePatch.address !== undefined && safePatch.address !== (placeObj as Supplier).address) ||
+      (safePatch.governorate !== undefined &&
+        safePatch.governorate !== (placeObj as Cafe).governorate) ||
+      (safePatch.city !== undefined && safePatch.city !== (placeObj as Roastery).city);
+
+    try {
+      if (entityType === 'cafe') {
+        await adminUpdateCafeInCloud(entityId, safePatch as Partial<Cafe>);
+        setCafes((prev) =>
+          prev.map((c) => (c.id === entityId ? { ...c, ...(safePatch as Partial<Cafe>) } : c))
+        );
+      } else if (entityType === 'supplier') {
+        await adminUpdateSupplierInCloud(entityId, safePatch as Partial<Supplier>);
+        setSuppliers((prev) =>
+          prev.map((s) => (s.id === entityId ? { ...s, ...(safePatch as Partial<Supplier>) } : s))
+        );
+      } else {
+        await updateRoasteryInCloud(entityId, safePatch as Partial<Roastery>);
+        setRoasteries((prev) =>
+          prev.map((r) => (r.id === entityId ? { ...r, ...(safePatch as Partial<Roastery>) } : r))
+        );
+      }
+
+      void appendPlaceAuditLogInCloud({
+        id: uid('audit'),
+        entityType,
+        entityId,
+        entityName: String(safePatch.name || prevName),
+        actorUid: user.uid,
+        actorName,
+        action: 'update',
+        summary: `تعديل البيانات (${changedFields.join(', ')})`,
+        changedFields,
+      });
+
+      // Rule 7.ز: Notify admins when Owner/Manager changes place name or location
+      if (!isAdminForPlace && isPlaceOwnerOrManager(placeObj, user.uid) && (nameChanged || locationChanged)) {
+        const whatChanged =
+          nameChanged && locationChanged
+            ? 'الاسم والموقع'
+            : nameChanged
+            ? 'الاسم'
+            : 'الموقع';
+        void notifyAdmins(
+          `تغيير ${whatChanged} لمكان مُدار`,
+          `قام ${actorName} بتحديث ${whatChanged} لـ «${String(safePatch.name || prevName)}».`,
+          getPlaceTargetRoute(entityType, entityId)
+        );
+      }
+
+      showToast('تم حفظ تعديلات المكان بنجاح');
+      return true;
+    } catch (err) {
+      console.error('updateManagedPlace failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminCreatePlace: AppContextValue['adminCreatePlace'] = async (
+    entityType,
+    payload,
+    publishMode
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (!requirePerm(getPlaceAdminPerm(entityType))) return false;
+    const status: PlaceStatus = publishMode === 'draft' ? 'draft' : 'approved';
+    const actorName = currentMember?.fullName || user.displayName || 'الإدارة';
+    try {
+      if (entityType === 'cafe') {
+        const item: Cafe = {
+          id: uid('cf'),
+          name: String(payload.name || '').trim(),
+          governorate: (payload.governorate || 'بغداد') as IraqiGovernorate,
+          neighborhood: String(payload.neighborhood || '').trim(),
+          about: String(payload.about || '').trim(),
+          specialty: String(payload.specialty || '').trim(),
+          cafeType: (payload.cafeType as Cafe['cafeType']) || undefined,
+          publicPhone: String(payload.publicPhone || '').trim() || undefined,
+          ownerPhone: String(payload.ownerPhone || '').trim() || undefined,
+          instagram: String(payload.instagram || '').trim() || undefined,
+          parentCafeId: String(payload.parentCafeId || '').trim() || undefined,
+          photo: String(payload.photo || '').trim() || undefined,
+          lat: typeof payload.lat === 'number' ? payload.lat : undefined,
+          lng: typeof payload.lng === 'number' ? payload.lng : undefined,
+          ownerMemberId: null,
+          addedByAdminUid: user.uid,
+          ownership: 'unclaimed',
+          managers: [],
+          ratings: [],
+          offers: [],
+          status,
+          createdAt: todayIso(),
+        };
+        await createCafeInCloud(user.uid, item, true);
+        setCafes((prev) => [item, ...prev]);
+        void appendPlaceAuditLogInCloud({
+          id: uid('audit'),
+          entityType: 'cafe',
+          entityId: item.id,
+          entityName: item.name,
+          actorUid: user.uid,
+          actorName,
+          action: 'create',
+          summary: status === 'draft' ? 'إضافة كافيه كمسودة من الإدارة' : 'إضافة ونشر كافيه من الإدارة',
+          changedFields: ['name', 'governorate', 'status'],
+        });
+      } else if (entityType === 'supplier') {
+        const item: Supplier = {
+          id: uid('sup'),
+          name: String(payload.name || '').trim(),
+          category: (payload.category || 'بن ومحاصيل') as Supplier['category'],
+          governorate: (payload.governorate || 'بغداد') as IraqiGovernorate,
+          address: String(payload.address || '').trim() || undefined,
+          about: String(payload.about || '').trim(),
+          contact: String(payload.contact || '').trim(),
+          ownerPhone: String(payload.ownerPhone || '').trim() || undefined,
+          lat: typeof payload.lat === 'number' ? payload.lat : undefined,
+          lng: typeof payload.lng === 'number' ? payload.lng : undefined,
+          ownerMemberId: null,
+          addedByAdminUid: user.uid,
+          ownership: 'unclaimed',
+          managers: [],
+          monthlyPlanIQD: Number(payload.monthlyPlanIQD) > 0 ? Number(payload.monthlyPlanIQD) : 50000,
+          subscriptionStatus: 'unclaimed',
+          posts: [],
+          status,
+          createdAt: todayIso(),
+        };
+        await createSupplierInCloud(user.uid, item, true);
+        setSuppliers((prev) => [item, ...prev]);
+        void appendPlaceAuditLogInCloud({
+          id: uid('audit'),
+          entityType: 'supplier',
+          entityId: item.id,
+          entityName: item.name,
+          actorUid: user.uid,
+          actorName,
+          action: 'create',
+          summary: status === 'draft' ? 'إضافة مجهّز كمسودة من الإدارة' : 'إضافة ونشر مجهّز من الإدارة',
+          changedFields: ['name', 'category', 'governorate', 'status'],
+        });
+      } else {
+        const item: Roastery = {
+          id: uid('r'),
+          name: String(payload.name || '').trim(),
+          city: (payload.city || payload.governorate || 'بغداد') as IraqiGovernorate,
+          about: String(payload.about || '').trim(),
+          phone: String(payload.phone || '').trim(),
+          instagram: String(payload.instagram || '').trim(),
+          address: String(payload.address || '').trim(),
+          logoText: String(payload.logoText || payload.name || '').trim().slice(0, 8),
+          logoImage: String(payload.logoImage || '').trim() || undefined,
+          coverImage: String(payload.coverImage || '').trim() || undefined,
+          ownerUid: null,
+          addedByAdminUid: user.uid,
+          ownership: 'unclaimed',
+          managers: [],
+          status,
+          createdAt: todayIso(),
+        };
+        await createRoasteryInCloud(user.uid, item, true);
+        setRoasteries((prev) => [item, ...prev]);
+        void appendPlaceAuditLogInCloud({
+          id: uid('audit'),
+          entityType: 'roastery',
+          entityId: item.id,
+          entityName: item.name,
+          actorUid: user.uid,
+          actorName,
+          action: 'create',
+          summary: status === 'draft' ? 'إضافة محمصة كمسودة من الإدارة' : 'إضافة ونشر محمصة من الإدارة',
+          changedFields: ['name', 'city', 'status'],
+        });
+      }
+      showToast(status === 'draft' ? 'تم حفظ السجل كمسودة بنجاح' : 'تمت إضافة السجل ونشره بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminCreatePlace failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminBulkImportPlacesCsv: AppContextValue['adminBulkImportPlacesCsv'] = async (
+    entityType,
+    rows,
+    publishMode
+  ) => {
+    const user = requireSignedIn();
+    if (!user || !requirePerm(getPlaceAdminPerm(entityType))) {
+      return { created: 0, failed: rows.length };
+    }
+    let created = 0;
+    let failed = 0;
+    for (const row of rows) {
+      const ok = await adminCreatePlace(entityType, row, publishMode);
+      if (ok) created++;
+      else failed++;
+    }
+    showToast(
+      failed === 0
+        ? `تم استيراد ${created} سجل بنجاح (${publishMode === 'draft' ? 'مسودات' : 'منشورة'})`
+        : `تم استيراد ${created} سجل وفشل ${failed}`
+    );
+    return { created, failed };
+  };
+
+  const adminRunOwnershipMigration: AppContextValue['adminRunOwnershipMigration'] = async () => {
+    const user = requireSignedIn();
+    if (!user || !requireSuperAdmin()) return null;
+    const adminUids = new Set<string>([user.uid]);
+    adminStaff.forEach((s) => {
+      if (s.uid) adminUids.add(s.uid);
+    });
+    members.forEach((m) => {
+      if (m.isAdmin) adminUids.add(m.id);
+    });
+    const adminName = currentMember?.fullName || user.displayName || user.email || 'الإدارة';
+    try {
+      const summary = await adminRunOwnershipMigrationInCloud({
+        adminUid: user.uid,
+        adminName,
+        adminUids,
+        cafes,
+        suppliers,
+        roasteries,
+      });
+      await hydrateFromFirestore(user, adminProfile, { silent: true });
+      showToast(
+        `اكتمل الترحيل: ${summary.updatedCafes} كافيه، ${summary.updatedSuppliers} مجهّز، ${summary.updatedRoasteries} محمصة (وحُفظت ملكية طن بن: ${summary.preservedCount})`
+      );
+      return summary;
+    } catch (err) {
+      console.error('adminRunOwnershipMigration failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return null;
+    }
+  };
+
+  const submitPlaceRemovalRequest: AppContextValue['submitPlaceRemovalRequest'] = async (
+    entityType,
+    entityId,
+    entityName,
+    reason
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    if (reason.trim().length < 5) {
+      showToast('يرجى توضيح سبب طلب إزالة المكان', 'error');
+      return false;
+    }
+    const typeLabel = entityType === 'cafe' ? 'كافيه' : entityType === 'supplier' ? 'مجهّز' : 'محمصة';
+    const item: ReportItem = {
+      id: uid('rep'),
+      reporterId: user.uid,
+      targetType: 'place_removal',
+      targetId: `${entityType}:${entityId}`,
+      targetLabel: `طلب إزالة ${typeLabel}: ${entityName}`,
+      reason: reason.trim(),
+      status: 'pending',
+      createdAt: todayIso(),
+    };
+    try {
+      await createReportInCloud(user.uid, item);
+      setReports((prev) => [item, ...prev]);
+      showToast('تم إرسال طلب إزالة المكان للإدارة للمراجعة');
+      return true;
+    } catch (err) {
+      console.error('submitPlaceRemovalRequest failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
   const unreadNotificationsCount = useMemo(() => {
     if (!firebaseUser) return 0;
     return notifications.filter((n) => n.recipientId === firebaseUser.uid && !n.read).length;
@@ -3332,6 +4407,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notifications,
     reports,
     premiumRequests,
+    ownershipClaims,
+    placeAuditLogs,
     blockedUserIds,
     config,
     unreadNotificationsCount,
@@ -3428,6 +4505,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminDeleteJob,
     adminUpsertStaff,
     adminRemoveStaff,
+    submitOwnershipClaim,
+    replyToOwnershipClaim,
+    adminApproveOwnershipClaim,
+    adminRejectOwnershipClaim,
+    adminRequestInfoOwnershipClaim,
+    adminTransferPlaceOwnership,
+    adminRevokePlaceOwnership,
+    updatePlaceManagers,
+    updateManagedPlace,
+    adminCreatePlace,
+    adminBulkImportPlacesCsv,
+    adminRunOwnershipMigration,
+    submitPlaceRemovalRequest,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

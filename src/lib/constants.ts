@@ -98,6 +98,8 @@ export const SUPPLIER_CATEGORIES: SupplierCategory[] = [
   'مكائن ومعدات',
 ];
 
+export const CAFE_TYPES = ['كافيه مختص', 'كافيه وحلويات', 'محمصة وبار'] as const;
+
 export interface GlossaryTerm {
   id: string;
   termAr: string;

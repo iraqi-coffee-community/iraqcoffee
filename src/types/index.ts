@@ -59,6 +59,57 @@ export interface Member {
   createdAt: string;
 }
 
+export type PlaceEntityType = 'cafe' | 'supplier' | 'roastery';
+export type PlaceStatus = 'draft' | 'pending' | 'approved' | 'rejected';
+export type PlaceOwnershipStatus = 'unclaimed' | 'claim_pending' | 'claimed';
+export type CafeType = 'كافيه مختص' | 'كافيه وحلويات' | 'محمصة وبار';
+export type ClaimApplicantRole = 'مالك' | 'مدير';
+export type OwnershipClaimStatus = 'pending' | 'info_requested' | 'approved' | 'rejected';
+
+export interface OwnershipClaim {
+  id: string;
+  entityType: PlaceEntityType;
+  entityId: string;
+  entityName: string;
+  applicantUid: string;
+  applicantName: string;
+  applicantMemberNumber: string;
+  applicantRole: ClaimApplicantRole;
+  phone: string; // PRIVATE: Admin & applicant only
+  instagram?: string;
+  note?: string;
+  proofImage?: string; // PRIVATE: Admin & applicant only
+  status: OwnershipClaimStatus;
+  adminNote?: string;
+  applicantReply?: string;
+  reviewedByUid?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type PlaceAuditAction =
+  | 'create'
+  | 'update'
+  | 'claim_approved'
+  | 'ownership_transferred'
+  | 'ownership_revoked'
+  | 'managers_updated'
+  | 'status_changed'
+  | 'migration_unclaimed';
+
+export interface PlaceAuditLog {
+  id: string;
+  entityType: PlaceEntityType;
+  entityId: string;
+  entityName: string;
+  actorUid: string;
+  actorName: string;
+  action: PlaceAuditAction;
+  summary: string;
+  changedFields: string[];
+  createdAt: string;
+}
+
 export interface Roastery {
   id: string;
   name: string;
@@ -71,7 +122,11 @@ export interface Roastery {
   logoImage?: string;
   coverImage?: string;
   isOfficialSponsor?: boolean;
-  status: 'approved' | 'pending' | 'rejected';
+  ownerUid?: string | null;
+  addedByAdminUid?: string;
+  ownership?: PlaceOwnershipStatus;
+  managers?: string[];
+  status: PlaceStatus;
   createdAt: string;
 }
 
@@ -201,6 +256,7 @@ export interface JobPosting {
   shiftDate?: string;
   description: string;
   contact: string;
+  status?: 'draft' | 'published';
   createdAt: string;
 }
 
@@ -213,7 +269,7 @@ export interface SalaryEntry {
   createdAt: string;
 }
 
-export type ListingStatus = 'pending' | 'approved' | 'rejected' | 'sold';
+export type ListingStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'sold';
 
 export interface UsedListing {
   id: string;
@@ -263,10 +319,16 @@ export interface Cafe {
   neighborhood: string;
   about: string;
   specialty: string;
+  cafeType?: CafeType;
+  publicPhone?: string; // Public phone for customers & delivery
+  parentCafeId?: string; // Links branch cafes to a main cafe
   photo?: string;
   ratings: CafeRating[];
-  status?: 'approved' | 'pending' | 'rejected';
-  ownerMemberId?: string;
+  status?: PlaceStatus;
+  ownerMemberId?: string | null;
+  addedByAdminUid?: string;
+  ownership?: PlaceOwnershipStatus;
+  managers?: string[];
   ownerPhone?: string; // PRIVATE: visible only to owner & admins for ownership verification
   instagram?: string;
   lat?: number;
@@ -291,7 +353,7 @@ export interface SupplierPost {
   createdAt: string;
 }
 
-export type SupplierSubscriptionStatus = 'trial' | 'active' | 'expired';
+export type SupplierSubscriptionStatus = 'unclaimed' | 'trial' | 'active' | 'expired';
 
 export interface Supplier {
   id: string;
@@ -301,7 +363,11 @@ export interface Supplier {
   address?: string;
   about: string;
   contact: string;
-  ownerMemberId?: string;
+  ownerMemberId?: string | null;
+  addedByAdminUid?: string;
+  ownership?: PlaceOwnershipStatus;
+  managers?: string[];
+  claimedAt?: string; // ISO YYYY-MM-DD when owner claimed the page
   ownerPhone?: string; // PRIVATE: visible only to owner & admins for verification
   lat?: number;
   lng?: number;
@@ -310,11 +376,11 @@ export interface Supplier {
   proposedLocationAt?: string;
   monthlyPlanIQD: number;
   subscriptionStatus?: SupplierSubscriptionStatus;
-  trialEndsAt?: string; // ISO YYYY-MM-DD (3 months free after approval)
+  trialEndsAt?: string; // ISO YYYY-MM-DD (3 months free starting from ownership claim)
   subscriptionEndsAt?: string; // ISO YYYY-MM-DD (admin-configured paid plan)
   subscriptionLabel?: string; // e.g. 'شهرياً' / 'ربع سنوي' / 'سنوياً'
   posts?: SupplierPost[];
-  status: 'approved' | 'pending' | 'rejected';
+  status: PlaceStatus;
   createdAt: string;
 }
 
@@ -338,6 +404,7 @@ export interface EventItem {
   governorate: IraqiGovernorate;
   location: string;
   description: string;
+  status?: 'draft' | 'published';
   attendeeIds: string[];
 }
 
@@ -370,6 +437,7 @@ export interface Lesson {
   instructor: string;
   summary: string;
   body: string[];
+  status?: 'draft' | 'published';
 }
 
 export interface PersonalBeanRecipe {
@@ -438,7 +506,16 @@ export interface NotificationItem {
 export interface ReportItem {
   id: string;
   reporterId: string;
-  targetType: 'member' | 'post' | 'comment' | 'listing' | 'cafe_rating';
+  targetType:
+    | 'member'
+    | 'post'
+    | 'comment'
+    | 'listing'
+    | 'cafe_rating'
+    | 'cafe'
+    | 'supplier'
+    | 'roastery'
+    | 'place_removal';
   targetId: string;
   targetLabel: string;
   reason: string;
@@ -495,7 +572,7 @@ export interface AdminAccessProfile {
   permissions: AdminPermission[];
 }
 
-export type AdminPanelTab = 'requests' | 'manage' | 'members' | 'tonbon' | 'staff';
+export type AdminPanelTab = 'requests' | 'claims' | 'manage' | 'members' | 'tonbon' | 'staff';
 
 export type ScreenRoute =
   | { name: 'home' }

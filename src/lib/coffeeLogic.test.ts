@@ -293,6 +293,8 @@ test('supplier 3-month free trial and custom subscription calculations work accu
     about: 'تجربة',
     contact: '07701234567',
     monthlyPlanIQD: 0,
+    ownerMemberId: 'owner-t',
+    ownership: 'claimed',
     status: 'approved',
     subscriptionStatus: 'trial',
     trialEndsAt: '2026-06-01',
@@ -361,7 +363,7 @@ test('granular admin RBAC enforces super-admin bypass, scoped moderators, and ze
   for (const perm of ALL_ADMIN_PERMISSIONS) {
     assert.equal(hasAdminPermission(superAdmin, perm), true);
   }
-  assert.deepEqual(getAllowedAdminTabs(superAdmin), ['requests', 'manage', 'members', 'tonbon', 'staff']);
+  assert.deepEqual(getAllowedAdminTabs(superAdmin), ['requests', 'claims', 'manage', 'members', 'tonbon', 'staff']);
 
   const marketCafeMod: AdminAccessProfile = {
     isSuperAdmin: false,
@@ -375,7 +377,7 @@ test('granular admin RBAC enforces super-admin bypass, scoped moderators, and ze
   assert.equal(hasAdminPermission(marketCafeMod, 'manage_members'), false);
   assert.equal(hasAdminPermission(marketCafeMod, 'manage_suppliers'), false);
   assert.equal(hasAdminPermission(marketCafeMod, 'manage_content'), false);
-  assert.deepEqual(getAllowedAdminTabs(marketCafeMod), ['requests', 'manage']);
+  assert.deepEqual(getAllowedAdminTabs(marketCafeMod), ['requests', 'claims', 'manage']);
 
   const emptyMod: AdminAccessProfile = {
     isSuperAdmin: false,

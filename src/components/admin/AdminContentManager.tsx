@@ -8,6 +8,7 @@ import {
   Coffee,
   Edit3,
   ImagePlus,
+  KeyRound,
   MessageSquare,
   Plus,
   Search,
@@ -19,12 +20,14 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { BREW_METHODS, IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
+import { BREW_METHODS, CAFE_TYPES, IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
 import { formatIQD, sortRoasteriesSponsorFirst } from '../../lib/coffeeLogic';
 import { compressImageFile } from '../../lib/imageUpload';
+import { getEffectivePlaceOwnership, getPlaceOwnershipVisitorLabel } from '../../lib/ownershipLogic';
 import {
   BrewMethod,
   Cafe,
+  CafeType,
   CommunityPost,
   Contest,
   Crop,
@@ -34,6 +37,7 @@ import {
   Lesson,
   ListingStatus,
   MemberLevel,
+  PlaceEntityType,
   Recipe,
   Roastery,
   Supplier,
@@ -43,6 +47,7 @@ import {
 import { isValidIraqCoords } from '../../config/mapConfig';
 import { MapLocationPicker } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
+import { AdminPlaceOwnershipModal } from './AdminPlaceOwnershipModal';
 import { CropForm } from './CropForm';
 
 type SectionKey =
@@ -103,7 +108,9 @@ const InlineDeleteControl: React.FC<{
 const statusBadge = (status?: string) => {
   switch (status) {
     case 'approved':
-      return { text: 'معتمد', cls: 'bg-[#E6F4EA] text-[#1E6B3A] border-[#1E6B3A]/25' };
+      return { text: 'منشور', cls: 'bg-[#E6F4EA] text-[#1E6B3A] border-[#1E6B3A]/25' };
+    case 'draft':
+      return { text: 'مسودة', cls: 'bg-[#F6EDE0] text-[#6F4F0F] border-[#C49A3F]/50' };
     case 'pending':
       return { text: 'قيد المراجعة', cls: 'bg-[#FFF5DC] text-[#8E5B00] border-[#C49A3F]/40' };
     case 'sold':
@@ -111,7 +118,7 @@ const statusBadge = (status?: string) => {
     case 'rejected':
       return { text: 'مرفوض', cls: 'bg-[#FBEAEA] text-[#8E1B1B] border-[#8E1B1B]/25' };
     default:
-      return { text: 'معتمد', cls: 'bg-[#E6F4EA] text-[#1E6B3A] border-[#1E6B3A]/25' };
+      return { text: 'منشور', cls: 'bg-[#E6F4EA] text-[#1E6B3A] border-[#1E6B3A]/25' };
   }
 };
 
@@ -234,6 +241,10 @@ export const AdminContentManager: React.FC = () => {
   const [editingPost, setEditingPost] = useState<CommunityPost | null>(null);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [editingJob, setEditingJob] = useState<JobPosting | null>(null);
+  const [ownershipModalTarget, setOwnershipModalTarget] = useState<{
+    entityType: PlaceEntityType;
+    place: Cafe | Supplier | Roastery;
+  } | null>(null);
 
   useEffect(() => {
     if (availableSections.length > 0 && !availableSections.some((s) => s.key === section)) {
@@ -382,7 +393,8 @@ export const AdminContentManager: React.FC = () => {
               className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold text-[#2A1A14]"
             >
               <option value="all">كل الحالات</option>
-              <option value="approved">المعتمدة</option>
+              <option value="approved">المنشورة</option>
+              <option value="draft">المسودات</option>
               <option value="pending">قيد المراجعة</option>
               {section === 'market' && <option value="sold">المباعة</option>}
               <option value="rejected">المرفوضة</option>
@@ -416,6 +428,9 @@ export const AdminContentManager: React.FC = () => {
                           governorate: editingCafe.governorate,
                           neighborhood: editingCafe.neighborhood.trim(),
                           specialty: editingCafe.specialty.trim(),
+                          cafeType: editingCafe.cafeType,
+                          publicPhone: editingCafe.publicPhone?.trim() || '',
+                          parentCafeId: editingCafe.parentCafeId || '',
                           about: editingCafe.about.trim(),
                           instagram: editingCafe.instagram?.trim() || '',
                           status: editingCafe.status || 'approved',
@@ -458,12 +473,36 @@ export const AdminContentManager: React.FC = () => {
                           placeholder="المنطقة / الحي"
                           className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                         />
+                        <select
+                          aria-label="نوع الكافيه"
+                          value={editingCafe.cafeType || ''}
+                          onChange={(e) =>
+                            setEditingCafe({
+                              ...editingCafe,
+                              cafeType: (e.target.value || undefined) as CafeType | undefined,
+                            })
+                          }
+                          className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
+                        >
+                          <option value="">نوع الكافيه (اختياري)</option>
+                          {CAFE_TYPES.map((ct) => (
+                            <option key={ct} value={ct}>{ct}</option>
+                          ))}
+                        </select>
                         <input
                           aria-label="التخصص"
                           value={editingCafe.specialty}
                           onChange={(e) => setEditingCafe({ ...editingCafe, specialty: e.target.value })}
                           placeholder="تخصص الكافيه (مثال: قهوة مختصة وتقطير)"
                           className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                        />
+                        <input
+                          aria-label="هاتف الكافيه للزبائن والتوصيل"
+                          dir="ltr"
+                          value={editingCafe.publicPhone || ''}
+                          onChange={(e) => setEditingCafe({ ...editingCafe, publicPhone: e.target.value })}
+                          placeholder="هاتف عام للزبائن (0770XXXXXXX)"
+                          className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
                         />
                         <input
                           aria-label="حساب إنستغرام"
@@ -474,6 +513,23 @@ export const AdminContentManager: React.FC = () => {
                           className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
                         />
                         <select
+                          aria-label="ربط بفرع رئيسي"
+                          value={editingCafe.parentCafeId || ''}
+                          onChange={(e) =>
+                            setEditingCafe({ ...editingCafe, parentCafeId: e.target.value || undefined })
+                          }
+                          className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
+                        >
+                          <option value="">فرع مستقل (بدون ربط)</option>
+                          {cafes
+                            .filter((other) => other.id !== editingCafe.id && !other.parentCafeId)
+                            .map((other) => (
+                              <option key={other.id} value={other.id}>
+                                فرع تابع لـ: {other.name} ({other.governorate})
+                              </option>
+                            ))}
+                        </select>
+                        <select
                           aria-label="حالة الكافيه"
                           value={editingCafe.status || 'approved'}
                           onChange={(e) =>
@@ -482,9 +538,10 @@ export const AdminContentManager: React.FC = () => {
                               status: e.target.value as NonNullable<Cafe['status']>,
                             })
                           }
-                          className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
+                          className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs sm:col-span-2"
                         >
-                          <option value="approved">معتمد</option>
+                          <option value="approved">منشور</option>
+                          <option value="draft">مسودة</option>
                           <option value="pending">قيد المراجعة</option>
                           <option value="rejected">مرفوض</option>
                         </select>
@@ -535,6 +592,15 @@ export const AdminContentManager: React.FC = () => {
                           <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${badge.cls}`}>
                             {badge.text}
                           </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                              getEffectivePlaceOwnership(cafe) === 'claimed'
+                                ? 'bg-[#E6F4EA] text-[#1E6B3A]'
+                                : 'bg-[#F6EDE0] text-[#7A675C]'
+                            }`}
+                          >
+                            {getPlaceOwnershipVisitorLabel(cafe).label}
+                          </span>
                           {!isValidIraqCoords(cafe.lat, cafe.lng) && (
                             <span className="px-2 py-0.5 rounded-lg bg-[#F6EDE0] border border-[#E6D8C6] text-[10px] font-semibold text-[#7A675C]">
                               الموقع غير محدد
@@ -542,11 +608,36 @@ export const AdminContentManager: React.FC = () => {
                           )}
                         </div>
                         <div className="text-xs text-[#7A675C]">
-                          {cafe.governorate} · {cafe.neighborhood || 'بدون منطقة'} · {cafe.specialty || 'قهوة مختصة'}
+                          {[cafe.governorate, cafe.neighborhood, cafe.cafeType || cafe.specialty]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </div>
                         {cafe.about && <p className="text-xs text-[#2A1A14]/80 line-clamp-2">{cafe.about}</p>}
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {cafe.status === 'draft' && (
+                          <button
+                            type="button"
+                            disabled={busyId === cafe.id}
+                            onClick={async () => {
+                              setBusyId(cafe.id);
+                              await adminUpdateCafe(cafe.id, { status: 'approved' });
+                              setBusyId(null);
+                            }}
+                            className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>نشر</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setOwnershipModalTarget({ entityType: 'cafe', place: cafe })}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/60 text-[#6F4F0F] text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>الملكية والسجل</span>
+                        </button>
                         <button
                           type="button"
                           aria-label={`تعديل ${cafe.name}`}
@@ -649,7 +740,8 @@ export const AdminContentManager: React.FC = () => {
                           }
                           className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
                         >
-                          <option value="approved">معتمد ومنشور</option>
+                          <option value="approved">منشور</option>
+                          <option value="draft">مسودة</option>
                           <option value="pending">قيد المراجعة</option>
                           <option value="sold">تم البيع</option>
                           <option value="rejected">مرفوض</option>
@@ -706,7 +798,22 @@ export const AdminContentManager: React.FC = () => {
                         </div>
                         <p className="text-xs text-[#2A1A14]/80 line-clamp-2">{item.description}</p>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {item.status === 'draft' && (
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={async () => {
+                              setBusyId(item.id);
+                              await adminUpdateMarketListing(item.id, { status: 'approved' });
+                              setBusyId(null);
+                            }}
+                            className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>نشر</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           aria-label={`تعديل ${item.title}`}
@@ -817,7 +924,8 @@ export const AdminContentManager: React.FC = () => {
                           }
                           className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
                         >
-                          <option value="approved">معتمد</option>
+                          <option value="approved">منشور</option>
+                          <option value="draft">مسودة</option>
                           <option value="pending">قيد المراجعة</option>
                           <option value="rejected">مرفوض</option>
                         </select>
@@ -880,6 +988,15 @@ export const AdminContentManager: React.FC = () => {
                           <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${badge.cls}`}>
                             {badge.text}
                           </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                              getEffectivePlaceOwnership(sup) === 'claimed'
+                                ? 'bg-[#E6F4EA] text-[#1E6B3A]'
+                                : 'bg-[#F6EDE0] text-[#7A675C]'
+                            }`}
+                          >
+                            {getPlaceOwnershipVisitorLabel(sup).label}
+                          </span>
                           <span className="text-xs font-semibold text-[#8E1B1B]">{sup.category}</span>
                           {!isValidIraqCoords(sup.lat, sup.lng) && (
                             <span className="px-2 py-0.5 rounded-lg bg-[#F6EDE0] border border-[#E6D8C6] text-[10px] font-semibold text-[#7A675C]">
@@ -888,11 +1005,34 @@ export const AdminContentManager: React.FC = () => {
                           )}
                         </div>
                         <div className="text-xs text-[#7A675C]">
-                          {sup.governorate} {sup.address ? `· ${sup.address}` : ''} · {sup.contact}
+                          {[sup.governorate, sup.address, sup.contact].filter(Boolean).join(' · ')}
                         </div>
                         {sup.about && <p className="text-xs text-[#2A1A14]/80 line-clamp-2">{sup.about}</p>}
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {sup.status === 'draft' && (
+                          <button
+                            type="button"
+                            disabled={busyId === sup.id}
+                            onClick={async () => {
+                              setBusyId(sup.id);
+                              await adminUpdateSupplier(sup.id, { status: 'approved' });
+                              setBusyId(null);
+                            }}
+                            className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>نشر</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setOwnershipModalTarget({ entityType: 'supplier', place: sup })}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/60 text-[#6F4F0F] text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>الملكية والسجل</span>
+                        </button>
                         <button
                           type="button"
                           aria-label={`تعديل ${sup.name}`}
@@ -997,7 +1137,8 @@ export const AdminContentManager: React.FC = () => {
                             }
                             className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
                           >
-                            <option value="approved">معتمدة</option>
+                            <option value="approved">منشورة</option>
+                            <option value="draft">مسودة</option>
                             <option value="pending">قيد المراجعة</option>
                             <option value="rejected">مرفوضة</option>
                           </select>
@@ -1178,13 +1319,45 @@ export const AdminContentManager: React.FC = () => {
                               <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${badge.cls}`}>
                                 {badge.text}
                               </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                                  getEffectivePlaceOwnership(r) === 'claimed'
+                                    ? 'bg-[#E6F4EA] text-[#1E6B3A]'
+                                    : 'bg-white text-[#7A675C] border border-[#E6D8C6]'
+                                }`}
+                              >
+                                {getPlaceOwnershipVisitorLabel(r).label}
+                              </span>
                             </div>
                             <div className="text-xs text-[#7A675C]">
-                              {r.city} · {r.phone} {r.address ? `· ${r.address}` : ''}
+                              {[r.city, r.phone, r.address].filter(Boolean).join(' · ')}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {r.status === 'draft' && (
+                            <button
+                              type="button"
+                              disabled={busyId === r.id}
+                              onClick={async () => {
+                                setBusyId(r.id);
+                                await updateRoastery(r.id, { status: 'approved' });
+                                setBusyId(null);
+                              }}
+                              className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>نشر</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setOwnershipModalTarget({ entityType: 'roastery', place: r })}
+                            className="min-h-[38px] px-3 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/60 text-[#6F4F0F] text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>الملكية والسجل</span>
+                          </button>
                           <button
                             type="button"
                             aria-label={`تعديل ${r.name}`}
@@ -1437,12 +1610,34 @@ export const AdminContentManager: React.FC = () => {
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-sm font-bold text-[#2A1A14]">{ev.title}</div>
+                            <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                              <span>{ev.title}</span>
+                              {ev.status === 'draft' && (
+                                <span className="px-2 py-0.5 rounded-lg bg-[#FFF5DC] border border-[#C49A3F]/50 text-[#6F4F0F] text-[10px] font-bold">
+                                  مسودة
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-[#7A675C]">
-                              {ev.date} · {ev.time} · {ev.governorate} · {ev.location}
+                              {[ev.date, ev.time, ev.governorate, ev.location].filter(Boolean).join(' · ')}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
+                            {ev.status === 'draft' && (
+                              <button
+                                type="button"
+                                disabled={busyId === ev.id}
+                                onClick={async () => {
+                                  setBusyId(ev.id);
+                                  await adminUpdateEvent(ev.id, { status: 'published' });
+                                  setBusyId(null);
+                                }}
+                                className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>نشر</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`تعديل ${ev.title}`}
@@ -1672,12 +1867,34 @@ export const AdminContentManager: React.FC = () => {
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-sm font-bold text-[#2A1A14]">{les.title}</div>
+                            <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                              <span>{les.title}</span>
+                              {les.status === 'draft' && (
+                                <span className="px-2 py-0.5 rounded-lg bg-[#FFF5DC] border border-[#C49A3F]/50 text-[#6F4F0F] text-[10px] font-bold">
+                                  مسودة
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-[#7A675C]">
                               {les.level} · {les.durationMin} دقيقة · {les.instructor}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
+                            {les.status === 'draft' && (
+                              <button
+                                type="button"
+                                disabled={busyId === les.id}
+                                onClick={async () => {
+                                  setBusyId(les.id);
+                                  await adminUpdateLesson(les.id, { status: 'published' });
+                                  setBusyId(null);
+                                }}
+                                className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>نشر</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`تعديل ${les.title}`}
@@ -1983,14 +2200,36 @@ export const AdminContentManager: React.FC = () => {
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-sm font-bold text-[#2A1A14]">
-                              {job.title} · <span className="text-[#8E1B1B]">{job.type === 'shift' ? 'شفت مؤقت' : 'وظيفة'}</span>
+                            <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                              <span>
+                                {job.title} · <span className="text-[#8E1B1B]">{job.type === 'shift' ? 'شفت مؤقت' : 'وظيفة'}</span>
+                              </span>
+                              {job.status === 'draft' && (
+                                <span className="px-2 py-0.5 rounded-lg bg-[#FFF5DC] border border-[#C49A3F]/50 text-[#6F4F0F] text-[10px] font-bold">
+                                  مسودة
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-[#7A675C]">
-                              {job.placeName} · {job.governorate} · {job.salaryText}
+                              {[job.placeName, job.governorate, job.salaryText].filter(Boolean).join(' · ')}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
+                            {job.status === 'draft' && (
+                              <button
+                                type="button"
+                                disabled={busyId === job.id}
+                                onClick={async () => {
+                                  setBusyId(job.id);
+                                  await adminUpdateJob(job.id, { status: 'published' });
+                                  setBusyId(null);
+                                }}
+                                className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>نشر</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`تعديل ${job.title}`}
@@ -2018,6 +2257,21 @@ export const AdminContentManager: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {/* Place Ownership Transfer, Revoke, Managers & Audit Log Modal */}
+      {ownershipModalTarget && (
+        <AdminPlaceOwnershipModal
+          entityType={ownershipModalTarget.entityType}
+          place={
+            ownershipModalTarget.entityType === 'cafe'
+              ? cafes.find((c) => c.id === ownershipModalTarget.place.id) || ownershipModalTarget.place
+              : ownershipModalTarget.entityType === 'supplier'
+              ? suppliers.find((s) => s.id === ownershipModalTarget.place.id) || ownershipModalTarget.place
+              : roasteries.find((r) => r.id === ownershipModalTarget.place.id) || ownershipModalTarget.place
+          }
+          onClose={() => setOwnershipModalTarget(null)}
+        />
       )}
     </section>
   );

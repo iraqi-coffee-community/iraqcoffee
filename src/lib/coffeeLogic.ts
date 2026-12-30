@@ -472,13 +472,15 @@ export function runGlobalSearch(
       : [],
     cafes: data.cafes.filter(
       (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.governorate.toLowerCase().includes(q) ||
-        c.neighborhood.toLowerCase().includes(q)
+        (!c.status || c.status === 'approved') &&
+        (c.name.toLowerCase().includes(q) ||
+          c.governorate.toLowerCase().includes(q) ||
+          c.neighborhood.toLowerCase().includes(q))
     ),
     jobs: canViewRestricted
       ? data.jobs.filter(
           (j) =>
+            j.status !== 'draft' &&
             !blockedIds.includes(j.authorId) &&
             (j.title.toLowerCase().includes(q) ||
               j.placeName.toLowerCase().includes(q) ||
@@ -685,11 +687,25 @@ export function getSupplierSubscriptionInfo(
   supplier: Supplier,
   todayIso: string = getBaghdadDateIso()
 ): {
-  status: 'trial' | 'active' | 'expired';
+  status: 'unclaimed' | 'trial' | 'active' | 'expired';
   daysRemaining: number;
   expiryDate?: string;
   label: string;
 } {
+  // Rule 7.ل: 3-month free trial starts ONLY when an owner claims the supplier page
+  const isUnclaimed =
+    supplier.ownership === 'unclaimed' ||
+    supplier.ownership === 'claim_pending' ||
+    (!supplier.ownerMemberId && supplier.subscriptionStatus !== 'active');
+
+  if (isUnclaimed && supplier.subscriptionStatus !== 'active') {
+    return {
+      status: 'unclaimed',
+      daysRemaining: 90,
+      label: 'بانتظار استلام المالك — تبدأ فترة الـ 3 أشهر المجانية عند الاستلام',
+    };
+  }
+
   const todayMs = new Date(`${todayIso}T00:00:00Z`).getTime();
   const status = supplier.subscriptionStatus || 'trial';
 
@@ -721,7 +737,8 @@ export function getSupplierSubscriptionInfo(
     };
   }
 
-  const trialEnd = supplier.trialEndsAt || calculateSupplierTrialEndDate(supplier.createdAt);
+  const trialEnd =
+    supplier.trialEndsAt || calculateSupplierTrialEndDate(supplier.claimedAt || supplier.createdAt);
   const days = Math.ceil((new Date(`${trialEnd}T00:00:00Z`).getTime() - todayMs) / 86400000);
   if (days < 0) {
     return {
@@ -782,12 +799,12 @@ export function isEventExpired(
 /**
  * Filters out expired events and sorts upcoming events chronologically.
  */
-export function getUpcomingEvents<T extends { date: string }>(
+export function getUpcomingEvents<T extends { date: string; status?: 'draft' | 'published' }>(
   events: T[],
   todayIso: string = getBaghdadDateIso()
 ): T[] {
   return events
-    .filter((ev) => !isEventExpired(ev.date, todayIso))
+    .filter((ev) => ev.status !== 'draft' && !isEventExpired(ev.date, todayIso))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -905,7 +922,14 @@ export function getAllowedAdminTabs(profile: AdminAccessProfile | null | undefin
     hasAdminPermission(profile, 'manage_roasteries') ||
     hasAdminPermission(profile, 'manage_content');
 
+  const hasClaimsPerm =
+    profile.isSuperAdmin ||
+    hasAdminPermission(profile, 'manage_cafes') ||
+    hasAdminPermission(profile, 'manage_suppliers') ||
+    hasAdminPermission(profile, 'manage_roasteries');
+
   if (hasRequestsPerm) tabs.push('requests');
+  if (hasClaimsPerm) tabs.push('claims');
   if (hasManagePerm) tabs.push('manage');
   if (hasAdminPermission(profile, 'manage_members')) tabs.push('members');
   if (

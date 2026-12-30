@@ -15,6 +15,7 @@ import {
   Sparkles,
   Trash2,
   Truck,
+  Upload,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -47,7 +48,10 @@ import { isValidIraqCoords } from '../../config/mapConfig';
 import { EmptyState } from '../ui/StateViews';
 import { MapLocationPreview } from '../ui/IraqiCafesMap';
 import { AdminContentManager } from '../admin/AdminContentManager';
+import { AdminCsvImportModal } from '../admin/AdminCsvImportModal';
+import { AdminOwnershipClaimsTab } from '../admin/AdminOwnershipClaimsTab';
 import { AdminStaffManager } from '../admin/AdminStaffManager';
+import { AdminUnifiedCreateModal } from '../admin/AdminUnifiedCreateModal';
 import { CropForm } from '../admin/CropForm';
 
 const SupplierSubscriptionRow: React.FC<{
@@ -196,6 +200,7 @@ export const AdminScreen: React.FC = () => {
     consultations,
     premiumRequests,
     expertRequests,
+    ownershipClaims,
     reports,
     config,
     adminSetMarketStatus,
@@ -231,6 +236,8 @@ export const AdminScreen: React.FC = () => {
   const allowedTabs = useMemo(() => getAllowedAdminTabs(adminProfile), [adminProfile]);
   const [tab, setTab] = useState<AdminPanelTab>(() => allowedTabs[0] || 'requests');
   const [signingIn, setSigningIn] = useState(false);
+  const [showUnifiedCreate, setShowUnifiedCreate] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
 
   useEffect(() => {
     if (allowedTabs.length > 0 && !allowedTabs.includes(tab)) {
@@ -326,6 +333,10 @@ export const AdminScreen: React.FC = () => {
   const pendingExpertRequests = expertRequests.filter((r) => r.status === 'pending');
   const pendingConsults = consultations.filter((c) => c.status === 'pending');
   const pendingReports = reports.filter((r) => r.status === 'pending');
+  const pendingClaimsCount = ownershipClaims.filter(
+    (c) => c.status === 'pending' || c.status === 'info_requested'
+  ).length;
+  const canImportPlacesCsv = canCafes || canSuppliers || canRoasteries;
 
   const totalPending =
     (adminProfile.isSuperAdmin ? pendingExpertRequests.length : 0) +
@@ -397,6 +408,7 @@ export const AdminScreen: React.FC = () => {
 
   const tabLabels: Record<AdminPanelTab, string> = {
     requests: `الطلبات (${totalPending})`,
+    claims: `طلبات الملكية (${pendingClaimsCount})`,
     manage: 'تعديل وحذف المحتوى',
     members: `الأعضاء (${members.length})`,
     tonbon: 'طن بن والمحتوى',
@@ -405,7 +417,7 @@ export const AdminScreen: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* Role & Permissions Strip */}
+      {/* Role & Permissions Strip + Unified Create & CSV Import */}
       <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
           {adminProfile.isSuperAdmin ? (
@@ -417,6 +429,11 @@ export const AdminScreen: React.FC = () => {
             <div className="text-xs font-bold text-[#2A1A14]">
               {adminProfile.isSuperAdmin ? 'الإدارة العليا — صلاحيات كاملة' : 'مشرف بصلاحيات محددة'}
             </div>
+            {firebaseUser?.email && (
+              <span className="text-[11px] font-mono text-[#7A675C]" dir="ltr">
+                {firebaseUser.email}
+              </span>
+            )}
             {!adminProfile.isSuperAdmin && (
               <div className="flex flex-wrap gap-1 mt-1">
                 {adminProfile.permissions.map((perm) => (
@@ -431,12 +448,33 @@ export const AdminScreen: React.FC = () => {
             )}
           </div>
         </div>
-        {firebaseUser?.email && (
-          <span className="text-[11px] font-mono text-[#7A675C]" dir="ltr">
-            {firebaseUser.email}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="admin-unified-create-btn"
+            onClick={() => setShowUnifiedCreate(true)}
+            className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] inline-flex items-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            <span>إضافة</span>
+          </button>
+          {canImportPlacesCsv && (
+            <button
+              type="button"
+              data-testid="admin-csv-import-btn"
+              onClick={() => setShowCsvImport(true)}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#efe1cc] inline-flex items-center gap-1.5"
+            >
+              <Upload className="w-4 h-4 text-[#8E1B1B]" />
+              <span>استيراد CSV</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Unified +Add Modal (All 12 sections) & CSV Import Modal */}
+      {showUnifiedCreate && <AdminUnifiedCreateModal onClose={() => setShowUnifiedCreate(false)} />}
+      {showCsvImport && <AdminCsvImportModal onClose={() => setShowCsvImport(false)} />}
 
       {/* Dynamic Permission-Scoped Admin Tabs */}
       <div className="flex flex-wrap gap-1.5 p-1.5 bg-[#E6D8C6]/60 rounded-2xl">
@@ -453,6 +491,9 @@ export const AdminScreen: React.FC = () => {
           </button>
         ))}
       </div>
+
+      {/* TAB: OWNERSHIP CLAIMS (طلبات الملكية) */}
+      {tab === 'claims' && <AdminOwnershipClaimsTab />}
 
       {/* TAB: MANAGE & EDIT/DELETE EXISTING CONTENT */}
       {tab === 'manage' && <AdminContentManager />}
@@ -1278,13 +1319,13 @@ export const AdminScreen: React.FC = () => {
           >
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-[#C49A3F]" />
-              إدارة اشتراكات المجهّزين المعتمدين ({approvedSuppliers.length})
+              إدارة اشتراكات المجهّزين ({approvedSuppliers.length})
             </h3>
             <p className="text-xs text-[#7A675C]">
               تحكم بقيمة الاشتراك وفترته وحالته لكل مجهّز بعد انتهاء الـ 3 أشهر المجانية.
             </p>
             {approvedSuppliers.length === 0 ? (
-              <p className="text-xs text-[#7A675C]">لا يوجد مجهّزون معتمدون حالياً.</p>
+              <p className="text-xs text-[#7A675C]">لا يوجد مجهّزون منشورون حالياً.</p>
             ) : (
               <div className="space-y-3">
                 {approvedSuppliers.map((sup) => (
@@ -1471,6 +1512,11 @@ export const AdminScreen: React.FC = () => {
                   <div key={rep.id} className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="text-xs font-bold">{rep.targetLabel}</div>
+                      {rep.targetType === 'place_removal' && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold">
+                          طلب إزالة مكان
+                        </span>
+                      )}
                       {rep.targetType === 'cafe_rating' && isHiddenRating && (
                         <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold">
                           {t.cafeRatings.hiddenBadge}

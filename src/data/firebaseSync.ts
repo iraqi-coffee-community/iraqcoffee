@@ -52,6 +52,7 @@ import {
   Cafe,
   CafeOffer,
   CafeRating,
+  CafeType,
   CommunityPost,
   ConsultationRequest,
   Contest,
@@ -73,9 +74,12 @@ import {
   MemberCategory,
   MemberLevel,
   NotificationItem,
+  OwnershipClaim,
   PassportStamp,
   PersonalBean,
   PersonalBeanRecipe,
+  PlaceAuditLog,
+  PlaceOwnershipStatus,
   PostComment,
   PremiumPaymentRequest,
   Recipe,
@@ -91,6 +95,7 @@ import {
   TastingJournalEntry,
   UsedListing,
 } from '../types';
+import { mapOwnershipClaimDoc, mapPlaceAuditLogDoc } from './ownershipSync';
 import { SEED_CONFIG } from './seed';
 
 const OWNER_ADMIN_EMAIL = 'coffeano.iq@gmail.com';
@@ -277,6 +282,8 @@ export interface AuthenticatedPayload {
   reports: ReportItem[];
   premiumRequests: PremiumPaymentRequest[];
   expertRequests: ExpertRequest[];
+  ownershipClaims: OwnershipClaim[];
+  placeAuditLogs: PlaceAuditLog[];
   // Additional non-approved or private-enriched records visible to owner/admin
   extraRoasteries: Roastery[];
   extraMarketListings: UsedListing[];
@@ -292,6 +299,13 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
   const isTonBon = id === 'r-tonbon' || name.includes('طن بن') || name.toLowerCase().includes('tonbon');
   const isOfficialSponsor =
     typeof d.isOfficialSponsor === 'boolean' ? d.isOfficialSponsor : isTonBon;
+  const ownerUid = typeof d.ownerUid === 'string' && d.ownerUid.trim() ? d.ownerUid.trim() : null;
+  const ownership =
+    d.ownership === 'unclaimed' || d.ownership === 'claim_pending' || d.ownership === 'claimed'
+      ? (d.ownership as PlaceOwnershipStatus)
+      : ownerUid
+      ? 'claimed'
+      : 'unclaimed';
   return {
     id,
     name,
@@ -304,6 +318,10 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
     logoImage: d.logoImage ? String(d.logoImage) : undefined,
     coverImage: d.coverImage ? String(d.coverImage) : undefined,
     isOfficialSponsor,
+    ownerUid,
+    addedByAdminUid: d.addedByAdminUid ? String(d.addedByAdminUid) : undefined,
+    ownership,
+    managers: Array.isArray(d.managers) ? d.managers.map(String).slice(0, 3) : [],
     status: (d.status || 'approved') as Roastery['status'],
     createdAt: toIsoDate(d.createdAt),
   };
@@ -389,50 +407,84 @@ const mapMarketListing = (id: string, d: Record<string, unknown>): UsedListing =
   updatedAt: toIsoDate(d.updatedAt || d.createdAt),
 });
 
-const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => ({
-  id,
-  name: String(d.name || ''),
-  governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
-  neighborhood: String(d.neighborhood || ''),
-  about: String(d.about || ''),
-  specialty: String(d.specialty || ''),
-  photo: d.photo ? String(d.photo) : undefined,
-  status: (d.status || 'approved') as NonNullable<Cafe['status']>,
-  ownerMemberId: d.ownerUid ? String(d.ownerUid) : undefined,
-  instagram: d.instagram ? String(d.instagram) : undefined,
-  lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
-  lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
-  proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
-  proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
-  proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
-  ratings: [],
-  offers: [],
-  createdAt: toIsoDate(d.createdAt),
-});
+const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => {
+  const ownerUid = typeof d.ownerUid === 'string' && d.ownerUid.trim() ? d.ownerUid.trim() : null;
+  const ownership =
+    d.ownership === 'unclaimed' || d.ownership === 'claim_pending' || d.ownership === 'claimed'
+      ? (d.ownership as PlaceOwnershipStatus)
+      : ownerUid
+      ? 'claimed'
+      : 'unclaimed';
+  const rawCafeType = typeof d.cafeType === 'string' ? d.cafeType.trim() : '';
+  const cafeType: CafeType | undefined =
+    rawCafeType === 'كافيه مختص' || rawCafeType === 'كافيه وحلويات' || rawCafeType === 'محمصة وبار'
+      ? rawCafeType
+      : undefined;
+  return {
+    id,
+    name: String(d.name || ''),
+    governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+    neighborhood: String(d.neighborhood || ''),
+    about: String(d.about || ''),
+    specialty: String(d.specialty || ''),
+    cafeType,
+    publicPhone: d.publicPhone ? String(d.publicPhone) : undefined,
+    parentCafeId: d.parentCafeId ? String(d.parentCafeId) : undefined,
+    photo: d.photo ? String(d.photo) : undefined,
+    status: (d.status || 'approved') as NonNullable<Cafe['status']>,
+    ownerMemberId: ownerUid,
+    addedByAdminUid: d.addedByAdminUid ? String(d.addedByAdminUid) : undefined,
+    ownership,
+    managers: Array.isArray(d.managers) ? d.managers.map(String).slice(0, 3) : [],
+    instagram: d.instagram ? String(d.instagram) : undefined,
+    lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
+    lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
+    proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
+    proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
+    proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
+    ratings: [],
+    offers: [],
+    createdAt: toIsoDate(d.createdAt),
+  };
+};
 
-const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => ({
-  id,
-  name: String(d.name || ''),
-  category: (d.category || 'بن ومحاصيل') as SupplierCategory,
-  governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
-  address: d.address ? String(d.address) : undefined,
-  about: String(d.about || ''),
-  contact: String(d.contact || ''),
-  ownerMemberId: d.ownerUid ? String(d.ownerUid) : undefined,
-  lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
-  lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
-  proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
-  proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
-  proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
-  monthlyPlanIQD: Number(d.monthlyPlanIQD || 0),
-  subscriptionStatus: (d.subscriptionStatus || 'trial') as SupplierSubscriptionStatus,
-  trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
-  subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
-  subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
-  posts: [],
-  status: (d.status || 'approved') as Supplier['status'],
-  createdAt: toIsoDate(d.createdAt),
-});
+const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => {
+  const ownerUid = typeof d.ownerUid === 'string' && d.ownerUid.trim() ? d.ownerUid.trim() : null;
+  const ownership =
+    d.ownership === 'unclaimed' || d.ownership === 'claim_pending' || d.ownership === 'claimed'
+      ? (d.ownership as PlaceOwnershipStatus)
+      : ownerUid
+      ? 'claimed'
+      : 'unclaimed';
+  const defaultSub: SupplierSubscriptionStatus = ownership === 'claimed' ? 'trial' : 'unclaimed';
+  return {
+    id,
+    name: String(d.name || ''),
+    category: (d.category || 'بن ومحاصيل') as SupplierCategory,
+    governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+    address: d.address ? String(d.address) : undefined,
+    about: String(d.about || ''),
+    contact: String(d.contact || ''),
+    ownerMemberId: ownerUid,
+    addedByAdminUid: d.addedByAdminUid ? String(d.addedByAdminUid) : undefined,
+    ownership,
+    managers: Array.isArray(d.managers) ? d.managers.map(String).slice(0, 3) : [],
+    claimedAt: d.claimedAt ? String(d.claimedAt) : undefined,
+    lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
+    lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
+    proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
+    proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
+    proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
+    monthlyPlanIQD: Number(d.monthlyPlanIQD || 0),
+    subscriptionStatus: (d.subscriptionStatus || defaultSub) as SupplierSubscriptionStatus,
+    trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
+    subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
+    subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
+    posts: [],
+    status: (d.status || 'approved') as Supplier['status'],
+    createdAt: toIsoDate(d.createdAt),
+  };
+};
 
 /**
  * Paginates across the entire `cafe_ratings` collection in batches of 500
@@ -608,6 +660,7 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
       governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
       location: String(d.location || ''),
       description: String(d.description || ''),
+      status: d.status === 'draft' ? 'draft' : 'published',
       attendeeIds: rsvpsByEvent.get(docSnap.id) || [],
     };
   });
@@ -666,6 +719,7 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
       instructor: String(d.instructor || ''),
       summary: String(d.summary || ''),
       body: Array.isArray(d.body) ? d.body.map(String) : [],
+      status: d.status === 'draft' ? 'draft' : 'published',
     };
   });
 
@@ -731,6 +785,8 @@ export async function fetchAuthenticatedData(
     suppliersPrivSnap,
     adminsSnap,
     expertRequestsSnap,
+    ownershipClaimsSnap,
+    placeAuditLogsSnap,
   ] = await Promise.all([
     getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
@@ -777,6 +833,12 @@ export async function fetchAuthenticatedData(
     adminProfile.isSuperAdmin
       ? getDocs(query(collection(db, 'expert_requests'), limit(150))).catch(() => null)
       : getDocs(query(collection(db, 'expert_requests'), where('memberUid', '==', uid), limit(20))).catch(() => null),
+    canCafes || canSuppliers || canRoasteries
+      ? getDocs(query(collection(db, 'ownership_claims'), limit(200))).catch(() => null)
+      : getDocs(query(collection(db, 'ownership_claims'), where('applicantUid', '==', uid), limit(50))).catch(() => null),
+    canAnyAdmin
+      ? getDocs(query(collection(db, 'place_audit_logs'), limit(300))).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
@@ -793,10 +855,8 @@ export async function fetchAuthenticatedData(
     const priv = privByUid.get(docSnap.id);
     if (docSnap.id === uid) ownMemberExists = true;
     const memberNumber = String(pub.memberNumber || 'IQC-000000');
-    const isExpert =
-      typeof pub.isExpert === 'boolean'
-        ? pub.isExpert
-        : memberNumber === 'IQC-000001';
+    // Rule 6ب: Expert status strictly depends on explicit `isExpert == true`, never on memberNumber
+    const isExpert = pub.isExpert === true;
     const expertSpecialties = Array.isArray(pub.expertSpecialties)
       ? pub.expertSpecialties.filter((s: unknown): s is ExpertSpecialty =>
           EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
@@ -914,6 +974,7 @@ export async function fetchAuthenticatedData(
       shiftDate: d.shiftDate ? String(d.shiftDate) : undefined,
       description: String(d.description || ''),
       contact: String(d.contact || ''),
+      status: d.status === 'draft' ? 'draft' : 'published',
       createdAt: toIsoDate(d.createdAt),
     };
   });
@@ -1091,6 +1152,14 @@ export async function fetchAuthenticatedData(
     };
   });
 
+  const ownershipClaims: OwnershipClaim[] = (ownershipClaimsSnap?.docs || []).map((docSnap) =>
+    mapOwnershipClaimDoc(docSnap.id, docSnap.data())
+  );
+
+  const placeAuditLogs: PlaceAuditLog[] = (placeAuditLogsSnap?.docs || []).map((docSnap) =>
+    mapPlaceAuditLogDoc(docSnap.id, docSnap.data())
+  );
+
   return {
     members,
     ownMemberExists,
@@ -1107,6 +1176,8 @@ export async function fetchAuthenticatedData(
     reports,
     premiumRequests,
     expertRequests,
+    ownershipClaims,
+    placeAuditLogs,
     extraRoasteries: extraRoasteriesSnap.docs.map((d) => mapRoastery(d.id, d.data())),
     extraMarketListings: extraMarketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
     extraCafes: extraCafesSnap.docs.map((d) => mapCafeBase(d.id, d.data())),
@@ -1340,7 +1411,10 @@ export async function createRoasteryInCloud(uid: string, roastery: Roastery, isA
     await setDoc(
       doc(db, 'roasteries', safeId),
       stripUndefined({
-        ownerUid: uid,
+        ownerUid: isAdmin ? (roastery.ownerUid ?? null) : uid,
+        addedByAdminUid: isAdmin ? uid : undefined,
+        ownership: isAdmin ? (roastery.ownerUid ? 'claimed' : 'unclaimed') : 'claimed',
+        managers: [],
         name: roastery.name.trim().slice(0, 120),
         city: roastery.city.slice(0, 40),
         about: roastery.about.trim().slice(0, 1000),
@@ -1710,7 +1784,8 @@ export async function createJobInCloud(uid: string, job: JobPosting): Promise<vo
         salaryText: job.salaryText.trim().slice(0, 100),
         shiftDate: job.shiftDate ? job.shiftDate.trim().slice(0, 30) : undefined,
         description: (job.description || '').trim().slice(0, 1500),
-        contact: job.contact.trim().slice(0, 140),
+        contact: (job.contact || '').trim().slice(0, 140),
+        status: job.status === 'draft' ? 'draft' : 'published',
         createdAt: serverTimestamp(),
       })
     );
@@ -1745,7 +1820,8 @@ export async function createSalaryInCloud(uid: string, entry: SalaryEntry): Prom
 export async function createMarketListingInCloud(
   uid: string,
   sellerName: string,
-  listing: UsedListing
+  listing: UsedListing,
+  isAdmin = false
 ): Promise<void> {
   const safeId = sanitizeId(listing.id);
   try {
@@ -1758,7 +1834,7 @@ export async function createMarketListingInCloud(
       governorate: listing.governorate.slice(0, 40),
       contact: (listing.contact || '').trim().slice(0, 140),
       photos: (listing.photos || []).slice(0, 4),
-      status: 'pending',
+      status: isAdmin ? listing.status : 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1795,12 +1871,18 @@ export async function createCafeInCloud(uid: string, cafe: Cafe, isAdmin: boolea
     batch.set(
       doc(db, 'cafes', safeId),
       stripUndefined({
-        ownerUid: uid,
+        ownerUid: isAdmin ? (cafe.ownerMemberId ?? null) : uid,
+        addedByAdminUid: isAdmin ? uid : undefined,
+        ownership: isAdmin ? (cafe.ownerMemberId ? 'claimed' : 'unclaimed') : 'claimed',
+        managers: [],
         name: cafe.name.trim().slice(0, 120),
         governorate: cafe.governorate.slice(0, 40),
-        neighborhood: cafe.neighborhood.trim().slice(0, 120),
+        neighborhood: (cafe.neighborhood || '').trim().slice(0, 120),
         about: (cafe.about || '').trim().slice(0, 1000),
         specialty: (cafe.specialty || '').trim().slice(0, 160),
+        cafeType: cafe.cafeType || undefined,
+        publicPhone: cafe.publicPhone?.trim() ? cafe.publicPhone.trim().slice(0, 30) : undefined,
+        parentCafeId: cafe.parentCafeId?.trim() ? sanitizeId(cafe.parentCafeId) : undefined,
         photo: cafe.photo ? cafe.photo.slice(0, 210000) : '',
         instagram: (cafe.instagram || '').trim().slice(0, 120),
         lat: isValidIraqCoords(cafe.lat, cafe.lng) ? Number(cafe.lat) : undefined,
@@ -1810,7 +1892,7 @@ export async function createCafeInCloud(uid: string, cafe: Cafe, isAdmin: boolea
         updatedAt: serverTimestamp(),
       })
     );
-    if (cafe.ownerPhone) {
+    if (cafe.ownerPhone && cafe.ownerPhone.trim()) {
       batch.set(doc(db, 'cafes_private', safeId), {
         cafeId: safeId,
         ownerUid: uid,
@@ -1987,12 +2069,17 @@ export async function deleteCafeOfferInCloud(offerId: string): Promise<void> {
 // Suppliers, Private Phone & Supplier Posts
 export async function createSupplierInCloud(uid: string, supplier: Supplier, isAdmin: boolean): Promise<void> {
   const safeId = sanitizeId(supplier.id);
+  const ownerUid = isAdmin ? (supplier.ownerMemberId ?? null) : uid;
+  const ownership = ownerUid ? 'claimed' : 'unclaimed';
   try {
     const batch = writeBatch(db);
     batch.set(
       doc(db, 'suppliers', safeId),
       stripUndefined({
-        ownerUid: uid,
+        ownerUid,
+        addedByAdminUid: isAdmin ? uid : undefined,
+        ownership,
+        managers: [],
         name: supplier.name.trim().slice(0, 120),
         category: supplier.category.slice(0, 60),
         governorate: supplier.governorate.slice(0, 40),
@@ -2002,16 +2089,17 @@ export async function createSupplierInCloud(uid: string, supplier: Supplier, isA
         lat: isValidIraqCoords(supplier.lat, supplier.lng) ? Number(supplier.lat) : undefined,
         lng: isValidIraqCoords(supplier.lat, supplier.lng) ? Number(supplier.lng) : undefined,
         monthlyPlanIQD: Math.max(0, Math.min(10000000, Number(supplier.monthlyPlanIQD) || 0)),
-        subscriptionStatus: supplier.subscriptionStatus || 'trial',
-        trialEndsAt: (supplier.trialEndsAt || '').slice(0, 30),
-        subscriptionEndsAt: (supplier.subscriptionEndsAt || '').slice(0, 30),
+        subscriptionStatus: ownerUid ? (supplier.subscriptionStatus || 'trial') : 'unclaimed',
+        claimedAt: ownerUid && supplier.claimedAt ? supplier.claimedAt.slice(0, 30) : undefined,
+        trialEndsAt: ownerUid && supplier.trialEndsAt ? supplier.trialEndsAt.slice(0, 30) : undefined,
+        subscriptionEndsAt: supplier.subscriptionEndsAt ? supplier.subscriptionEndsAt.slice(0, 30) : undefined,
         subscriptionLabel: (supplier.subscriptionLabel || '').slice(0, 40),
         status: isAdmin ? supplier.status : 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
     );
-    if (supplier.ownerPhone) {
+    if (supplier.ownerPhone && supplier.ownerPhone.trim()) {
       batch.set(doc(db, 'suppliers_private', safeId), {
         supplierId: safeId,
         ownerUid: uid,
@@ -2273,6 +2361,7 @@ export async function createEventInCloud(event: EventItem): Promise<void> {
       governorate: event.governorate.slice(0, 40),
       location: event.location.trim().slice(0, 200),
       description: (event.description || '').trim().slice(0, 1200),
+      status: event.status === 'draft' ? 'draft' : 'published',
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -2374,6 +2463,7 @@ export async function createLessonInCloud(lesson: Lesson): Promise<void> {
       instructor: lesson.instructor.trim().slice(0, 100),
       summary: lesson.summary.trim().slice(0, 400),
       body: (lesson.body || []).slice(0, 30),
+      status: lesson.status === 'draft' ? 'draft' : 'published',
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -2517,6 +2607,17 @@ export async function adminUpdateCafeInCloud(cafeId: string, patch: Partial<Cafe
     if (patch.neighborhood !== undefined) update.neighborhood = patch.neighborhood.trim().slice(0, 120);
     if (patch.about !== undefined) update.about = patch.about.trim().slice(0, 1000);
     if (patch.specialty !== undefined) update.specialty = patch.specialty.trim().slice(0, 160);
+    if ('cafeType' in patch) {
+      update.cafeType = patch.cafeType ? patch.cafeType : deleteField();
+    }
+    if ('publicPhone' in patch) {
+      const clean = (patch.publicPhone || '').trim().slice(0, 30);
+      update.publicPhone = clean ? clean : deleteField();
+    }
+    if ('parentCafeId' in patch) {
+      const clean = (patch.parentCafeId || '').trim();
+      update.parentCafeId = clean && clean !== safeId ? sanitizeId(clean) : deleteField();
+    }
     if (patch.instagram !== undefined) update.instagram = patch.instagram.trim().slice(0, 120);
     if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
     if (patch.status !== undefined) update.status = patch.status;
@@ -2630,6 +2731,7 @@ export async function updateEventInCloud(eventId: string, patch: Partial<EventIt
     if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
     if (patch.location !== undefined) update.location = patch.location.trim().slice(0, 200);
     if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1200);
+    if (patch.status !== undefined) update.status = patch.status === 'draft' ? 'draft' : 'published';
     await updateDoc(doc(db, 'events', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `events/${safeId}`);
@@ -2683,6 +2785,7 @@ export async function updateLessonInCloud(lessonId: string, patch: Partial<Lesso
     if (patch.instructor !== undefined) update.instructor = patch.instructor.trim().slice(0, 100);
     if (patch.summary !== undefined) update.summary = patch.summary.trim().slice(0, 400);
     if (patch.body !== undefined) update.body = patch.body.slice(0, 30);
+    if (patch.status !== undefined) update.status = patch.status === 'draft' ? 'draft' : 'published';
     await updateDoc(doc(db, 'lessons', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `lessons/${safeId}`);
@@ -2722,6 +2825,7 @@ export async function updateJobInCloud(jobId: string, patch: Partial<JobPosting>
     if (patch.shiftDate !== undefined) update.shiftDate = patch.shiftDate.trim().slice(0, 30);
     if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1500);
     if (patch.contact !== undefined) update.contact = patch.contact.trim().slice(0, 140);
+    if (patch.status !== undefined) update.status = patch.status === 'draft' ? 'draft' : 'published';
     await updateDoc(doc(db, 'jobs', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `jobs/${safeId}`);
@@ -3025,6 +3129,7 @@ export function subscribePublicDirectoryLive(callbacks: PublicLiveCallbacks): Un
             governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
             location: String(d.location || ''),
             description: String(d.description || ''),
+            status: d.status === 'draft' ? 'draft' : 'published',
           };
         });
         emitEvents();
@@ -3122,6 +3227,7 @@ export function subscribePublicDirectoryLive(callbacks: PublicLiveCallbacks): Un
               instructor: String(d.instructor || ''),
               summary: String(d.summary || ''),
               body: Array.isArray(d.body) ? d.body.map(String) : [],
+              status: d.status === 'draft' ? 'draft' : 'published',
             };
           })
         );
@@ -3148,6 +3254,8 @@ export interface AuthenticatedLiveCallbacks {
   onJobs: (jobs: JobPosting[]) => void;
   onNotifications: (items: NotificationItem[]) => void;
   onExpertRequests: (items: ExpertRequest[]) => void;
+  onOwnershipClaims?: (items: OwnershipClaim[]) => void;
+  onPlaceAuditLogs?: (items: PlaceAuditLog[]) => void;
 }
 
 export function subscribeAuthenticatedLive(
@@ -3157,6 +3265,10 @@ export function subscribeAuthenticatedLive(
 ): Unsubscribe {
   const unsubs: Unsubscribe[] = [];
   const canAnyAdmin = canAccessAdminPanel(adminProfile);
+  const canPlaceClaims =
+    hasAdminPermission(adminProfile, 'manage_cafes') ||
+    hasAdminPermission(adminProfile, 'manage_suppliers') ||
+    hasAdminPermission(adminProfile, 'manage_roasteries');
   const onErr = (label: string) => (err: Error) => {
     console.warn(`[live-auth:${label}]`, err.message);
   };
@@ -3200,10 +3312,8 @@ export function subscribeAuthenticatedLive(
           const pub = docSnap.data();
           if (docSnap.id === uid) ownExists = true;
           const memberNumber = String(pub.memberNumber || 'IQC-000000');
-          const isExpert =
-            typeof pub.isExpert === 'boolean'
-              ? pub.isExpert
-              : memberNumber === 'IQC-000001';
+          // Rule 6ب: Expert status strictly depends on explicit `isExpert == true`
+          const isExpert = pub.isExpert === true;
           const expertSpecialties = Array.isArray(pub.expertSpecialties)
             ? pub.expertSpecialties.filter((s: unknown): s is ExpertSpecialty =>
                 EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
@@ -3354,6 +3464,7 @@ export function subscribeAuthenticatedLive(
               shiftDate: d.shiftDate ? String(d.shiftDate) : undefined,
               description: String(d.description || ''),
               contact: String(d.contact || ''),
+              status: d.status === 'draft' ? 'draft' : 'published',
               createdAt: toTimestampIso(d.createdAt),
             };
           })
@@ -3417,6 +3528,32 @@ export function subscribeAuthenticatedLive(
       onErr('expert_requests')
     )
   );
+
+  if (callbacks.onOwnershipClaims) {
+    unsubs.push(
+      onSnapshot(
+        canPlaceClaims
+          ? query(collection(db, 'ownership_claims'), limit(200))
+          : query(collection(db, 'ownership_claims'), where('applicantUid', '==', uid), limit(50)),
+        (snap) => {
+          callbacks.onOwnershipClaims?.(snap.docs.map((d) => mapOwnershipClaimDoc(d.id, d.data())));
+        },
+        onErr('ownership_claims')
+      )
+    );
+  }
+
+  if (canAnyAdmin && callbacks.onPlaceAuditLogs) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'place_audit_logs'), limit(300)),
+        (snap) => {
+          callbacks.onPlaceAuditLogs?.(snap.docs.map((d) => mapPlaceAuditLogDoc(d.id, d.data())));
+        },
+        onErr('place_audit_logs')
+      )
+    );
+  }
 
   return () => {
     unsubs.forEach((u) => {

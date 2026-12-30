@@ -419,9 +419,10 @@ export const ContestsScreen: React.FC = () => {
 /* ================= LESSONS ================= */
 export const LessonsScreen: React.FC = () => {
   const { lessons } = useApp();
-  const [openId, setOpenId] = useState<string | null>(lessons[0]?.id || null);
+  const visibleLessons = useMemo(() => lessons.filter((l) => l.status !== 'draft'), [lessons]);
+  const [openId, setOpenId] = useState<string | null>(visibleLessons[0]?.id || null);
 
-  if (lessons.length === 0) {
+  if (visibleLessons.length === 0) {
     return (
       <EmptyState
         title="لا توجد دروس منشورة حالياً"
@@ -432,7 +433,7 @@ export const LessonsScreen: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      {lessons.map((les) => {
+      {visibleLessons.map((les) => {
         const expanded = openId === les.id;
         return (
           <article key={les.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
@@ -683,7 +684,7 @@ export const PassportScreen: React.FC = () => {
         <div>
           <h2 className="font-heading text-lg font-bold">جواز القهوة العراقي</h2>
           <p className="text-xs text-[#E8CFA0] mt-0.5">
-            وثّق زياراتك للمحامص والكافيهات المختصة المعتمدة في محافظات العراق
+            وثّق زياراتك للمحامص والكافيهات المختصة في محافظات العراق
           </p>
         </div>
         <div className="text-center bg-white/10 rounded-xl px-4 py-2 border border-[#C49A3F]/60">
@@ -701,9 +702,9 @@ export const PassportScreen: React.FC = () => {
       )}
 
       <section className="space-y-2.5">
-        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">المحامص المعتمدة</h3>
+        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">المحامص في العراق</h3>
         {roasteries.filter((r) => r.status === 'approved').length === 0 ? (
-          <EmptyState title="لا توجد محامص معتمدة بعد" />
+          <EmptyState title="لا توجد محامص مسجلة بعد" />
         ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {roasteries
@@ -732,9 +733,9 @@ export const PassportScreen: React.FC = () => {
       </section>
 
       <section className="space-y-2.5">
-        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">الكافيهات الشريكة</h3>
+        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">الكافيهات في العراق</h3>
         {cafes.filter((c) => !c.status || c.status === 'approved').length === 0 ? (
-          <EmptyState title="لا توجد كافيهات معتمدة بعد" />
+          <EmptyState title="لا توجد كافيهات مسجلة بعد" />
         ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {cafes

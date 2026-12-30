@@ -38,7 +38,7 @@ import {
   isValidIraqCoords,
   PROXIMITY_RADIUS_OPTIONS,
 } from '../../config/mapConfig';
-import { ASSETS, BREW_METHODS, IRAQI_GOVERNORATES, IRAQ_TILE_MAP } from '../../lib/constants';
+import { ASSETS, BREW_METHODS, CAFE_TYPES, IRAQI_GOVERNORATES, IRAQ_TILE_MAP } from '../../lib/constants';
 import {
   computeCafeRatingBreakdown,
   computeCafeTriedMembersCount,
@@ -50,12 +50,19 @@ import {
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
 import {
+  canManagePlace,
+  canMemberRateCafe,
+  getEffectivePlaceOwnership,
+  getRelatedCafeBranches,
+  isPlaceOwnerOrManager,
+} from '../../lib/ownershipLogic';
+import {
   formatBaghdadDateTime,
   formatRelativeBaghdadTime,
   getBaghdadDateIso,
 } from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
-import { BrewMethod, IraqiGovernorate } from '../../types';
+import { BrewMethod, Cafe, CafeType, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import {
   MapLocationPicker,
@@ -65,6 +72,13 @@ import {
 import { EmptyState } from '../ui/StateViews';
 import { MemberOffersSection } from '../cafes/MemberOffersSection';
 import { Top10CafesSection } from '../cafes/Top10CafesSection';
+import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
+
+function hasRealCafePhoto(photo?: string): boolean {
+  if (!photo || !photo.trim()) return false;
+  if (photo.trim() === ASSETS.iraqiCafe) return false;
+  return true;
+}
 
 export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeId }) => {
   const {
@@ -73,10 +87,12 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     members,
     journalEntries,
     passportStamps,
+    firebaseUser,
     currentMember,
     roleMode,
     hasAdminPerm,
     applyCafe,
+    updateManagedPlace,
     proposeCafeLocation,
     addCafeOffer,
     renewCafeOffer,
@@ -127,18 +143,54 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
   };
   const openCafe = (id: string) => navigate({ name: 'cafes', cafeId: id });
 
-  // Register Cafe form state
+  // Register Cafe form state (zero fake defaults — 9.ج & 9.د)
   const [showRegisterForm, setShowRegisterForm] = useState(false);
   const [regName, setRegName] = useState('');
   const [regGov, setRegGov] = useState<IraqiGovernorate>(currentMember?.governorate || 'بغداد');
   const [regNeighborhood, setRegNeighborhood] = useState('');
+  const [regCafeType, setRegCafeType] = useState<CafeType | ''>('');
   const [regSpecialty, setRegSpecialty] = useState('');
   const [regAbout, setRegAbout] = useState('');
   const [regOwnerPhone, setRegOwnerPhone] = useState(currentMember?.phone || '');
+  const [regPublicPhone, setRegPublicPhone] = useState('');
   const [regInstagram, setRegInstagram] = useState('');
-  const [regPhoto, setRegPhoto] = useState<string>(ASSETS.iraqiCafe);
+  const [regPhoto, setRegPhoto] = useState<string>('');
   const [regCoords, setRegCoords] = useState<GeoCoords | null>(null);
   const [regErr, setRegErr] = useState('');
+
+  // Owner/Manager/Admin full cafe edit modal state (9.أ–9.هـ)
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editGov, setEditGov] = useState<IraqiGovernorate>('بغداد');
+  const [editNeighborhood, setEditNeighborhood] = useState('');
+  const [editCafeType, setEditCafeType] = useState<CafeType | ''>('');
+  const [editSpecialty, setEditSpecialty] = useState('');
+  const [editAbout, setEditAbout] = useState('');
+  const [editPublicPhone, setEditPublicPhone] = useState('');
+  const [editInstagram, setEditInstagram] = useState('');
+  const [editParentCafeId, setEditParentCafeId] = useState('');
+  const [editPhoto, setEditPhoto] = useState('');
+  const [editCoords, setEditCoords] = useState<GeoCoords | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const openEditCafeModal = (cafe: Cafe) => {
+    setEditName(cafe.name);
+    setEditGov(cafe.governorate);
+    setEditNeighborhood(cafe.neighborhood || '');
+    setEditCafeType(cafe.cafeType || '');
+    setEditSpecialty(cafe.specialty || '');
+    setEditAbout(cafe.about || '');
+    setEditPublicPhone(cafe.publicPhone || '');
+    setEditInstagram(cafe.instagram || '');
+    setEditParentCafeId(cafe.parentCafeId || '');
+    setEditPhoto(hasRealCafePhoto(cafe.photo) ? cafe.photo || '' : '');
+    setEditCoords(
+      isValidIraqCoords(cafe.lat, cafe.lng)
+        ? { lat: cafe.lat as number, lng: cafe.lng as number }
+        : null
+    );
+    setEditModalOpen(true);
+  };
 
   // Rating form (unselected by default — never submit default values without user selection)
   const [coffeeScore, setCoffeeScore] = useState<number | null>(null);
@@ -251,11 +303,12 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
       return {
         id: cafe.id,
         name: cafe.name,
-        subtitle: `${cafe.governorate} · ${cafe.neighborhood}`,
+        subtitle: `${cafe.governorate}${cafe.neighborhood ? ` · ${cafe.neighborhood}` : ''}`,
         governorate: cafe.governorate,
         lat: cafe.lat,
         lng: cafe.lng,
         rating: stats.weightedScore,
+        categoryLabel: cafe.cafeType,
         distanceLabel: distanceLabel || undefined,
         badgeText: offersCount > 0 ? `${offersCount} عرض للأعضاء` : undefined,
         secondaryMeta: `${tried.uniqueMembersCount} عضو جرّب الكافيه`,
@@ -316,9 +369,13 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           (s) => s.ownerId === currentMember.id && s.targetType === 'cafe' && s.targetId === selectedCafe.id
         )
       : false;
-    const isCafeOwner = Boolean(currentMember && selectedCafe.ownerMemberId === currentMember.id);
+    const uid = firebaseUser?.uid || null;
+    const isCafeOwnerOrManager = isPlaceOwnerOrManager(selectedCafe, uid);
     const isCafeAdmin = hasAdminPerm('manage_cafes');
-    const isCafeOwnerOrAdmin = isCafeOwner || isCafeAdmin;
+    const isCafeOwnerOrAdmin = canManagePlace(selectedCafe, uid, isCafeAdmin);
+    const isClaimedCafe = getEffectivePlaceOwnership(selectedCafe) === 'claimed';
+    const rateEligibility = canMemberRateCafe(selectedCafe, uid);
+    const { parentCafe, siblingBranches } = getRelatedCafeBranches(selectedCafe, cafes);
     const canModerateRatings =
       hasAdminPerm('manage_cafes') || hasAdminPerm('manage_consultations_reports');
     const displayedOffers = isCafeOwnerOrAdmin ? allCafeOffers : activeCafeOffers;
@@ -343,11 +400,12 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     const focusedMapPlace: RegisteredMapPlace = {
       id: selectedCafe.id,
       name: selectedCafe.name,
-      subtitle: `${selectedCafe.governorate} – ${selectedCafe.neighborhood}`,
+      subtitle: `${selectedCafe.governorate}${selectedCafe.neighborhood ? ` – ${selectedCafe.neighborhood}` : ''}`,
       governorate: selectedCafe.governorate,
       lat: selectedCafe.lat,
       lng: selectedCafe.lng,
       rating: stats.weightedScore,
+      categoryLabel: selectedCafe.cafeType,
       badgeText: activeCafeOffers.length > 0 ? `${activeCafeOffers.length} عرض للأعضاء` : undefined,
       secondaryMeta: `${triedStats.uniqueMembersCount} عضو جرّب الكافيه`,
     };
@@ -364,23 +422,55 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
         {/* Hero Cafe Profile Card */}
         <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-          <AppImage src={selectedCafe.photo} alt={selectedCafe.name} className="w-full h-48 object-cover" />
+          {hasRealCafePhoto(selectedCafe.photo) ? (
+            <AppImage src={selectedCafe.photo} alt={selectedCafe.name} className="w-full h-48 object-cover" />
+          ) : (
+            <div className="w-full h-44 bg-gradient-to-br from-[#2A1A14] via-[#541818] to-[#8E1B1B] flex flex-col items-center justify-center gap-1.5 text-[#F6EDE0]">
+              <Store className="w-7 h-7 text-[#E8CFA0]/80" aria-hidden="true" />
+              <span className="text-xs font-semibold text-[#F6EDE0]/90">لا توجد صورة بعد</span>
+            </div>
+          )}
           <div className="p-5 space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedCafe.name}</h2>
-                  {selectedCafe.status !== 'pending' && (
+                  {isClaimedCafe && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#8E1B1B]/10 text-[#8E1B1B] text-[11px] font-bold">
                       <BadgeCheck className="w-3.5 h-3.5" />
                       معتمد
                     </span>
                   )}
+                  {selectedCafe.cafeType && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#F6EDE0] border border-[#E6D8C6] text-[#5A463B] text-[11px] font-semibold">
+                      {selectedCafe.cafeType}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
                   <MapPin className="w-3.5 h-3.5 shrink-0" />
-                  {selectedCafe.governorate} – {selectedCafe.neighborhood}
+                  {selectedCafe.governorate}
+                  {selectedCafe.neighborhood ? ` – ${selectedCafe.neighborhood}` : ''}
                 </p>
+                {(selectedCafe.publicPhone || selectedCafe.instagram) && (
+                  <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs">
+                    {selectedCafe.publicPhone && (
+                      <a
+                        href={`tel:${selectedCafe.publicPhone}`}
+                        dir="ltr"
+                        className="inline-flex items-center gap-1 font-semibold text-[#8E1B1B] hover:underline"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>{selectedCafe.publicPhone}</span>
+                      </a>
+                    )}
+                    {selectedCafe.instagram && (
+                      <span dir="ltr" className="text-[#7A675C]">
+                        {selectedCafe.instagram}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="text-end shrink-0">
                 <div className="font-heading text-lg font-bold text-[#8E1B1B] flex items-center justify-end gap-1 tabular-nums">
@@ -446,7 +536,11 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6D8C6]">
-              <span className="text-xs text-[#7A675C]">التخصص: {selectedCafe.specialty}</span>
+              {selectedCafe.specialty ? (
+                <span className="text-xs text-[#7A675C]">التخصص: {selectedCafe.specialty}</span>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -464,6 +558,253 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </div>
           </div>
         </article>
+
+        {/* Unified Ownership, Claim, Managers & Removal Bar (7.ب – 7.ط) */}
+        <PlaceOwnershipBar
+          entityType="cafe"
+          place={selectedCafe}
+          onOpenEdit={() => openEditCafeModal(selectedCafe)}
+          editLabel="تعديل بيانات الكافيه"
+        />
+
+        {/* Linked Branches Section ("الفروع الأخرى" — 9.هـ) */}
+        {(parentCafe || siblingBranches.length > 0) && (
+          <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5">
+            <h3 className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1.5">
+              <Store className="w-4 h-4 text-[#8E1B1B]" />
+              <span>الفروع الأخرى</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {siblingBranches.map((br) => (
+                <button
+                  key={br.id}
+                  type="button"
+                  onClick={() => openCafe(br.id)}
+                  className="text-start p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] hover:border-[#C49A3F] transition-colors flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-heading text-xs font-bold text-[#2A1A14] truncate">{br.name}</div>
+                    <div className="text-[11px] text-[#7A675C]">
+                      {br.governorate}
+                      {br.neighborhood ? ` · ${br.neighborhood}` : ''}
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#8E1B1B] shrink-0">
+                    {br.id === parentCafe?.id ? 'الفرع الرئيسي' : 'فتح الفرع'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Owner / Manager / Admin Full Cafe Edit Modal (9.أ–9.هـ) */}
+        {editModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setEditModalOpen(false);
+            }}
+          >
+            <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-lg p-5 my-auto space-y-3.5 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="font-heading text-base font-bold text-[#2A1A14]">
+                  تعديل بيانات {selectedCafe.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditModalOpen(false)}
+                  aria-label="إغلاق"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#7A675C]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSavingEdit(true);
+                  const ok = await updateManagedPlace('cafe', selectedCafe.id, {
+                    name: editName.trim(),
+                    governorate: editGov,
+                    neighborhood: editNeighborhood.trim(),
+                    cafeType: editCafeType || undefined,
+                    specialty: editSpecialty.trim(),
+                    about: editAbout.trim(),
+                    publicPhone: editPublicPhone.trim() || undefined,
+                    instagram: editInstagram.trim() || undefined,
+                    parentCafeId: editParentCafeId || undefined,
+                    photo: editPhoto || undefined,
+                    ...(editCoords && isValidIraqCoords(editCoords.lat, editCoords.lng)
+                      ? { lat: editCoords.lat, lng: editCoords.lng }
+                      : {}),
+                  });
+                  setSavingEdit(false);
+                  if (ok) setEditModalOpen(false);
+                }}
+                className="space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">اسم الكافيه *</label>
+                    <input
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">المحافظة *</label>
+                    <select
+                      value={editGov}
+                      onChange={(e) => setEditGov(e.target.value as IraqiGovernorate)}
+                      className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                    >
+                      {IRAQI_GOVERNORATES.map((g) => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">المنطقة / الشارع</label>
+                    <input
+                      value={editNeighborhood}
+                      onChange={(e) => setEditNeighborhood(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">نوع المكان</label>
+                    <select
+                      value={editCafeType}
+                      onChange={(e) => setEditCafeType(e.target.value as CafeType | '')}
+                      className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                    >
+                      <option value="">غير محدد</option>
+                      {CAFE_TYPES.map((ct) => (
+                        <option key={ct} value={ct}>{ct}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">هاتف الزبائن / التوصيل (عام)</label>
+                    <input
+                      type="tel"
+                      dir="ltr"
+                      value={editPublicPhone}
+                      onChange={(e) => setEditPublicPhone(e.target.value)}
+                      placeholder="0770xxxxxxx"
+                      className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">إنستغرام</label>
+                    <input
+                      dir="ltr"
+                      value={editInstagram}
+                      onChange={(e) => setEditInstagram(e.target.value)}
+                      placeholder="@cafe"
+                      className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">التخصص</label>
+                  <input
+                    value={editSpecialty}
+                    onChange={(e) => setEditSpecialty(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">ربط بفرع رئيسي (اختياري)</label>
+                  <select
+                    value={editParentCafeId}
+                    onChange={(e) => setEditParentCafeId(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                  >
+                    <option value="">ليس فرعاً لكافيه آخر</option>
+                    {cafes
+                      .filter((c) => c.id !== selectedCafe.id)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.governorate})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">نبذة عن الكافيه</label>
+                  <textarea
+                    rows={3}
+                    value={editAbout}
+                    onChange={(e) => setEditAbout(e.target.value)}
+                    className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  {editPhoto ? (
+                    <img src={editPhoto} alt="صورة الكافيه" className="w-14 h-14 rounded-xl object-cover border border-[#E6D8C6]" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-[#8E1B1B]/10 border border-[#E6D8C6] flex items-center justify-center text-[10px] text-[#8E1B1B] text-center px-1">
+                      بلا صورة
+                    </div>
+                  )}
+                  <label className="min-h-[40px] px-3 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0] text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>تغيير صورة الكافيه</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (ev) => {
+                        const f = ev.target.files?.[0];
+                        if (!f) return;
+                        const c = await compressImageFile(f, { maxWidth: 960, quality: 0.74 });
+                        setEditPhoto(c);
+                      }}
+                    />
+                  </label>
+                  {editPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setEditPhoto('')}
+                      className="text-xs text-[#7A675C] hover:text-[#8E1B1B]"
+                    >
+                      إزالة الصورة
+                    </button>
+                  )}
+                </div>
+                <MapLocationPicker
+                  entityType="cafe"
+                  governorate={editGov}
+                  value={editCoords}
+                  onChange={setEditCoords}
+                  label="موقع الكافيه على الخريطة"
+                />
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="flex-1 min-h-[46px] rounded-xl bg-[#8E1B1B] text-white text-sm font-bold disabled:opacity-60"
+                  >
+                    {savingEdit ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditModalOpen(false)}
+                    className="min-h-[46px] px-4 rounded-xl border border-[#E6D8C6] text-sm text-[#7A675C]"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* VERIFIED CAFE OWNER DASHBOARD (Publish Offers, Jobs & View Member Try Stats) */}
         {isCafeOwnerOrAdmin && (
@@ -995,16 +1336,16 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         <RegisteredPlacesMap
           entityType="cafe"
           title={`موقع ${selectedCafe.name} المسجّل`}
-          subtitle="الموقع المعتمد من إدارة المجتمع — اضغط زر «الاتجاهات» للتوجيه المباشر"
+          subtitle="موقع الكافيه على الخريطة — اضغط زر «الاتجاهات» للتوجيه المباشر"
           governorate={selectedCafe.governorate}
           places={[focusedMapPlace]}
           focusedPlaceId={selectedCafe.id}
         />
 
-        {/* Rate Cafe Form (1 rating per member per cafe; cafe owner cannot rate own cafe) */}
-        {isCafeOwner ? (
+        {/* Rate Cafe Form (1 rating per member per cafe; cafe owner & managers cannot rate own cafe — 7.ز) */}
+        {uid && !rateEligibility.allowed ? (
           <div className="bg-[#FDF6E7] border border-[#C49A3F]/60 rounded-2xl p-4 text-xs text-[#5A463B]">
-            {t.cafeRatings.ownerCannotRate}
+            {rateEligibility.reason || t.cafeRatings.ownerCannotRate}
           </div>
         ) : (
           <form
@@ -1277,8 +1618,8 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                       </div>
                     )}
 
-                    {/* Owner One-Time Reply Composer */}
-                    {isCafeOwner && !rating.ownerReply && !rating.hidden && openReplyForId === rating.id && (
+                    {/* Owner / Manager One-Time Reply Composer */}
+                    {isCafeOwnerOrManager && !rating.ownerReply && !rating.hidden && openReplyForId === rating.id && (
                       <div className="space-y-2 pt-2 border-t border-[#E6D8C6]">
                         <textarea
                           rows={2}
@@ -1326,9 +1667,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                       </div>
                     )}
 
-                    {/* Action Row: Owner Reply (once), Report, Admin Hide/Unhide */}
+                    {/* Action Row: Owner/Manager Reply (once), Report, Admin Hide/Unhide */}
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-1.5 border-t border-[#F0E4D3]">
-                      {isCafeOwner && !rating.ownerReply && !rating.hidden && openReplyForId !== rating.id && (
+                      {isCafeOwnerOrManager && !rating.ownerReply && !rating.hidden && openReplyForId !== rating.id && (
                         <button
                           type="button"
                           onClick={() => setOpenReplyForId(rating.id)}
@@ -1551,20 +1892,25 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               name: regName.trim(),
               governorate: regGov,
               neighborhood: regNeighborhood.trim(),
-              specialty: regSpecialty.trim() || 'قهوة مختصة وتقطير',
+              cafeType: regCafeType || undefined,
+              specialty: regSpecialty.trim(),
               about: regAbout.trim(),
-              photo: regPhoto || ASSETS.iraqiCafe,
+              photo: regPhoto || undefined,
               ownerMemberId: currentMember.id,
               ownerPhone: phoneCheck.normalized,
+              publicPhone: regPublicPhone.trim() || undefined,
               instagram: regInstagram.trim() || undefined,
               lat: Number(regCoords.lat),
               lng: Number(regCoords.lng),
             });
             setRegName('');
             setRegNeighborhood('');
+            setRegCafeType('');
             setRegSpecialty('');
             setRegAbout('');
+            setRegPublicPhone('');
             setRegInstagram('');
+            setRegPhoto('');
             setRegCoords(null);
             setRegErr('');
             setShowRegisterForm(false);
@@ -1621,6 +1967,22 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               />
             </div>
             <div>
+              <label htmlFor="reg-cafe-type" className="block text-xs font-medium mb-1">
+                نوع المكان (اختياري)
+              </label>
+              <select
+                id="reg-cafe-type"
+                value={regCafeType}
+                onChange={(e) => setRegCafeType(e.target.value as CafeType | '')}
+                className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+              >
+                <option value="">اختر نوع المكان</option>
+                {CAFE_TYPES.map((ct) => (
+                  <option key={ct} value={ct}>{ct}</option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label htmlFor="reg-cafe-phone" className="block text-xs font-medium mb-1">
                 رقم هاتف صاحب الكافيه للتحقق (سري للإدارة) *
               </label>
@@ -1629,6 +1991,19 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 dir="ltr"
                 value={regOwnerPhone}
                 onChange={(e) => setRegOwnerPhone(e.target.value)}
+                placeholder="0770XXXXXXX"
+                className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="reg-cafe-public-phone" className="block text-xs font-medium mb-1">
+                هاتف الزبائن / التوصيل (يظهر للزوار — اختياري)
+              </label>
+              <input
+                id="reg-cafe-public-phone"
+                dir="ltr"
+                value={regPublicPhone}
+                onChange={(e) => setRegPublicPhone(e.target.value)}
                 placeholder="0770XXXXXXX"
                 className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left tabular-nums"
               />
@@ -1675,16 +2050,22 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           </div>
 
           <div className="flex items-center gap-3">
-            <img
-              src={regPhoto}
-              alt="معاينة صورة الكافيه"
-              loading="lazy"
-              decoding="async"
-              className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]"
-            />
+            {regPhoto ? (
+              <img
+                src={regPhoto}
+                alt="معاينة صورة الكافيه"
+                loading="lazy"
+                decoding="async"
+                className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#2A1A14] to-[#8E1B1B] text-[#F6EDE0] flex items-center justify-center text-[10px] font-semibold text-center px-1 shrink-0">
+                بلا صورة
+              </div>
+            )}
             <label className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/70 text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#C49A3F]">
               <ImagePlus className="w-4 h-4" />
-              <span>رفع صورة للكافيه</span>
+              <span>رفع صورة للكافيه (اختياري)</span>
               <input type="file" accept="image/*" onChange={handleCafePhotoUpload} className="hidden" />
             </label>
           </div>
@@ -1872,7 +2253,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
       {viewMode === 'map' && (
         <RegisteredPlacesMap
           entityType="cafe"
-          title="خريطة الكافيهات المعتمدة في العراق"
+          title="خريطة الكافيهات في العراق"
           subtitle="اضغط على أي دبوس لعرض التقييم، المسافة، فتح الصفحة، أو الاتجاهات"
           governorate={selectedGov}
           places={mapPlaces}
@@ -1938,8 +2319,8 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             <h3 className="font-heading text-base font-bold text-[#2A1A14] flex items-center gap-1.5">
               <Award className="w-5 h-5 text-[#C49A3F]" />
               {selectedGov === 'الكل'
-                ? `الكافيهات المسجلة والمعتمدة (${proximityData.items.length})`
-                : `كافيهات ${selectedGov} المسجلة (${proximityData.items.length})`}
+                ? `الكافيهات في العراق (${proximityData.items.length})`
+                : `كافيهات ${selectedGov} (${proximityData.items.length})`}
             </h3>
             <span className="text-xs text-[#7A675C]">
               {userCoords ? 'مرتّبة من الأقرب لك' : 'ترتيب موزون عادل'}
@@ -1991,11 +2372,25 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                       <div className="w-9 h-9 rounded-xl bg-[#8E1B1B] text-[#E8CFA0] font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
                         #{idx + 1}
                       </div>
-                      <AppImage src={cafe.photo} alt={cafe.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+                      {hasRealCafePhoto(cafe.photo) ? (
+                        <AppImage src={cafe.photo} alt={cafe.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
+                      ) : (
+                        <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#2A1A14] to-[#8E1B1B] text-[#F6EDE0] flex flex-col items-center justify-center shrink-0 px-1 text-center">
+                          <Store className="w-4 h-4 text-[#E8CFA0]/80" aria-hidden="true" />
+                          <span className="text-[9px] leading-tight mt-0.5 text-[#F6EDE0]/90">لا توجد صورة</span>
+                        </div>
+                      )}
                       <div className="flex-1 min-w-0 space-y-0.5">
-                        <h4 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{cafe.name}</h4>
+                        <div className="flex items-center gap-1.5">
+                          <h4 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{cafe.name}</h4>
+                          {getEffectivePlaceOwnership(cafe) === 'claimed' && (
+                            <BadgeCheck className="w-3.5 h-3.5 text-[#8E1B1B] shrink-0" aria-label="يديرها المالك" />
+                          )}
+                        </div>
                         <p className="text-xs text-[#7A675C]">
-                          {cafe.governorate} · {cafe.neighborhood}
+                          {cafe.governorate}
+                          {cafe.neighborhood ? ` · ${cafe.neighborhood}` : ''}
+                          {cafe.cafeType ? ` · ${cafe.cafeType}` : ''}
                         </p>
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           {distanceLabel && (

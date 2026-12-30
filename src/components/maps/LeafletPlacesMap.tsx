@@ -139,15 +139,22 @@ function buildPopupElement(
   highlight.style.marginBottom = '8px';
   if (entityType === 'cafe') {
     highlight.style.color = '#8E1B1B';
-    highlight.textContent =
-      typeof place.rating === 'number' && place.rating > 0
-        ? `★ التقييم: ${place.rating.toFixed(1)} / 5`
-        : '★ كافيه مختص معتمد';
+    if (typeof place.rating === 'number' && place.rating > 0) {
+      highlight.textContent = `★ التقييم: ${place.rating.toFixed(1)} / 5${
+        place.categoryLabel ? ` · ${place.categoryLabel}` : ''
+      }`;
+      root.appendChild(highlight);
+    } else if (place.categoryLabel) {
+      highlight.textContent = place.categoryLabel;
+      root.appendChild(highlight);
+    }
   } else {
     highlight.style.color = '#6F4F0F';
-    highlight.textContent = `الفئة: ${place.categoryLabel || 'مجهّز قهوة'}`;
+    if (place.categoryLabel) {
+      highlight.textContent = `الفئة: ${place.categoryLabel}`;
+      root.appendChild(highlight);
+    }
   }
-  root.appendChild(highlight);
 
   const actions = document.createElement('div');
   actions.style.display = 'flex';

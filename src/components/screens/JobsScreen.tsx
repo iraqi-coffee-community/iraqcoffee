@@ -59,6 +59,7 @@ export const JobsScreen: React.FC<{ initialSubTab?: JobsTab }> = ({ initialSubTa
     () =>
       jobs.filter(
         (j) =>
+          j.status !== 'draft' &&
           !blockedUserIds.includes(j.authorId) &&
           j.type === (tab === 'shifts' ? 'shift' : 'opening') &&
           (govFilter === 'الكل' || j.governorate === govFilter)
@@ -378,13 +379,19 @@ export const JobsScreen: React.FC<{ initialSubTab?: JobsTab }> = ({ initialSubTa
                   </p>
                 )}
 
-                <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{j.description}</p>
+                {j.description && (
+                  <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{j.description}</p>
+                )}
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#E6D8C6]/70 text-xs">
-                  <span className="text-[#7A675C] inline-flex items-center gap-1" dir="ltr">
-                    <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" aria-hidden="true" />
-                    {j.contact}
-                  </span>
+                  {j.contact ? (
+                    <span className="text-[#7A675C] inline-flex items-center gap-1" dir="ltr">
+                      <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" aria-hidden="true" />
+                      {j.contact}
+                    </span>
+                  ) : (
+                    <span />
+                  )}
                   <span className="text-[#7A675C]">{j.createdAt}</span>
                 </div>
               </article>

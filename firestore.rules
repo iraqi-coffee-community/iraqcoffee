@@ -76,17 +76,40 @@ service cloud.firestore {
       );
     }
 
-    // Certified Expert: explicit `isExpert == true` on members_public/{uid}, or initial seed expert IQC-000001 unless explicitly revoked
+    // Certified Expert (Rule 6ب): strictly relies on uid + explicit `isExpert == true` on members_public/{uid}, NEVER memberNumber
     function isExpertUser() {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/members_public/$(request.auth.uid))
-        && (
-          get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data.get('isExpert', false) == true
-          || (
-            !('isExpert' in get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data)
-            && get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data.memberNumber == 'IQC-000001'
-          )
-        );
+        && get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data.get('isExpert', false) == true;
+    }
+
+    function isValidNullableOwnerId(val) {
+      return val == null || isValidId(val);
+    }
+
+    function isPlaceOwnerData(d) {
+      return isVerifiedUser()
+        && d.get('ownership', 'claimed') == 'claimed'
+        && d.ownerUid is string
+        && d.ownerUid == request.auth.uid;
+    }
+
+    function isPlaceManagerData(d) {
+      return isVerifiedUser()
+        && d.get('ownership', 'claimed') == 'claimed'
+        && 'managers' in d
+        && d.managers is list
+        && request.auth.uid in d.managers;
+    }
+
+    function isPlaceOwnerOrManagerData(d) {
+      return isPlaceOwnerData(d) || isPlaceManagerData(d);
+    }
+
+    function isPlaceAdminForType(entityType) {
+      return (entityType == 'cafe' && hasAdminPerm('manage_cafes'))
+        || (entityType == 'supplier' && hasAdminPerm('manage_suppliers'))
+        || (entityType == 'roastery' && hasAdminPerm('manage_roasteries'));
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -110,6 +133,16 @@ service cloud.firestore {
         data[key] is list
         && data[key].size() <= maxItems
         && (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function isValidManagersList(data) {
+      return !('managers' in data) || (
+        data.managers is list
+        && data.managers.size() <= 3
+        && (data.managers.size() == 0 || isValidId(data.managers[0]))
+        && (data.managers.size() <= 1 || isValidId(data.managers[1]))
+        && (data.managers.size() <= 2 || isValidId(data.managers[2]))
       );
     }
 
@@ -236,15 +269,19 @@ service cloud.firestore {
     }
 
     function isValidRoastery(data) {
-      return data.keys().hasAll(['ownerUid', 'name', 'city', 'about', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerUid', 'name', 'city', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerUid', 'name', 'city', 'about', 'phone', 'instagram', 'address',
+          'ownerUid', 'addedByAdminUid', 'ownership', 'managers',
+          'name', 'city', 'about', 'phone', 'instagram', 'address',
           'logoText', 'logoImage', 'coverImage', 'isOfficialSponsor', 'status', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerUid)
+        && isValidNullableOwnerId(data.ownerUid)
+        && (!('addedByAdminUid' in data) || isValidId(data.addedByAdminUid))
+        && (!('ownership' in data) || data.ownership in ['unclaimed', 'claim_pending', 'claimed'])
+        && isValidManagersList(data)
         && isValidString(data.name, 2, 120)
         && isValidString(data.city, 2, 40)
-        && isValidString(data.about, 4, 1000)
+        && isValidOptionalString(data, 'about', 1000)
         && isValidOptionalString(data, 'phone', 30)
         && isValidOptionalString(data, 'instagram', 120)
         && isValidOptionalString(data, 'address', 200)
@@ -252,7 +289,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'logoImage', 210000)
         && isValidOptionalString(data, 'coverImage', 210000)
         && isValidOptionalBool(data, 'isOfficialSponsor')
-        && data.status in ['pending', 'approved', 'rejected']
+        && data.status in ['draft', 'pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -377,18 +414,19 @@ service cloud.firestore {
     }
 
     function isValidJob(data) {
-      return data.keys().hasAll(['authorUid', 'type', 'title', 'placeName', 'governorate', 'salaryText', 'contact', 'createdAt'])
-        && data.keys().hasOnly(['authorUid', 'cafeId', 'type', 'title', 'placeName', 'governorate', 'salaryText', 'shiftDate', 'description', 'contact', 'createdAt'])
+      return data.keys().hasAll(['authorUid', 'type', 'title', 'placeName', 'governorate', 'createdAt'])
+        && data.keys().hasOnly(['authorUid', 'cafeId', 'type', 'title', 'placeName', 'governorate', 'salaryText', 'shiftDate', 'description', 'contact', 'status', 'createdAt'])
         && isValidId(data.authorUid)
         && isValidOptionalString(data, 'cafeId', 128)
         && data.type in ['opening', 'shift']
         && isValidString(data.title, 3, 140)
         && isValidString(data.placeName, 2, 120)
         && isValidString(data.governorate, 2, 40)
-        && isValidString(data.salaryText, 2, 100)
+        && isValidOptionalString(data, 'salaryText', 100)
         && isValidOptionalString(data, 'shiftDate', 30)
         && isValidOptionalString(data, 'description', 1500)
-        && isValidString(data.contact, 3, 140)
+        && isValidOptionalString(data, 'contact', 140)
+        && (!('status' in data) || data.status in ['draft', 'published'])
         && data.createdAt is timestamp;
     }
 
@@ -429,29 +467,37 @@ service cloud.firestore {
         && isValidId(data.sellerUid)
         && isValidString(data.sellerName, 2, 100)
         && isValidString(data.title, 4, 140)
-        && isValidString(data.description, 8, 1200)
+        && isValidString(data.description, 0, 1200)
         && data.priceIQD is number && data.priceIQD >= 5000 && data.priceIQD <= 100000000
         && isValidString(data.governorate, 2, 40)
         && isValidOptionalString(data, 'contact', 140)
         && isValidStringList(data, 'photos', 4)
-        && data.status in ['pending', 'approved', 'sold', 'rejected']
+        && data.status in ['draft', 'pending', 'approved', 'sold', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidCafe(data) {
-      return data.keys().hasAll(['ownerUid', 'name', 'governorate', 'neighborhood', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerUid', 'name', 'governorate', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerUid', 'name', 'governorate', 'neighborhood', 'about', 'specialty',
+          'ownerUid', 'addedByAdminUid', 'ownership', 'managers',
+          'name', 'governorate', 'neighborhood', 'about', 'specialty',
+          'cafeType', 'publicPhone', 'parentCafeId',
           'photo', 'instagram', 'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
           'status', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerUid)
+        && isValidNullableOwnerId(data.ownerUid)
+        && (!('addedByAdminUid' in data) || isValidId(data.addedByAdminUid))
+        && (!('ownership' in data) || data.ownership in ['unclaimed', 'claim_pending', 'claimed'])
+        && isValidManagersList(data)
         && isValidString(data.name, 2, 120)
         && isValidString(data.governorate, 2, 40)
-        && isValidString(data.neighborhood, 2, 120)
+        && isValidOptionalString(data, 'neighborhood', 120)
         && isValidOptionalString(data, 'about', 1000)
         && isValidOptionalString(data, 'specialty', 160)
+        && (!('cafeType' in data) || data.cafeType in ['كافيه مختص', 'كافيه وحلويات', 'محمصة وبار'])
+        && isValidOptionalString(data, 'publicPhone', 30)
+        && (!('parentCafeId' in data) || isValidId(data.parentCafeId))
         && isValidOptionalString(data, 'photo', 210000)
         && isValidOptionalString(data, 'instagram', 120)
         && isValidOptionalNumber(data, 'lat', 29, 37.5)
@@ -459,7 +505,7 @@ service cloud.firestore {
         && isValidOptionalNumber(data, 'proposedLat', 29, 37.5)
         && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
         && isValidOptionalString(data, 'proposedLocationAt', 40)
-        && data.status in ['pending', 'approved', 'rejected']
+        && data.status in ['draft', 'pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -519,12 +565,17 @@ service cloud.firestore {
     function isValidSupplier(data) {
       return data.keys().hasAll(['ownerUid', 'name', 'category', 'governorate', 'monthlyPlanIQD', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerUid', 'name', 'category', 'governorate', 'address', 'about', 'contact',
+          'ownerUid', 'addedByAdminUid', 'ownership', 'managers', 'claimedAt',
+          'name', 'category', 'governorate', 'address', 'about', 'contact',
           'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
           'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
           'subscriptionEndsAt', 'subscriptionLabel', 'status', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.ownerUid)
+        && isValidNullableOwnerId(data.ownerUid)
+        && (!('addedByAdminUid' in data) || isValidId(data.addedByAdminUid))
+        && (!('ownership' in data) || data.ownership in ['unclaimed', 'claim_pending', 'claimed'])
+        && isValidManagersList(data)
+        && isValidOptionalString(data, 'claimedAt', 30)
         && isValidString(data.name, 2, 120)
         && isValidString(data.category, 2, 60)
         && isValidString(data.governorate, 2, 40)
@@ -537,11 +588,11 @@ service cloud.firestore {
         && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
         && isValidOptionalString(data, 'proposedLocationAt', 40)
         && data.monthlyPlanIQD is number && data.monthlyPlanIQD >= 0 && data.monthlyPlanIQD <= 10000000
-        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'expired'])
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['unclaimed', 'trial', 'active', 'expired'])
         && isValidOptionalString(data, 'trialEndsAt', 30)
         && isValidOptionalString(data, 'subscriptionEndsAt', 30)
         && isValidOptionalString(data, 'subscriptionLabel', 40)
-        && data.status in ['pending', 'approved', 'rejected']
+        && data.status in ['draft', 'pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -586,13 +637,14 @@ service cloud.firestore {
 
     function isValidEvent(data) {
       return data.keys().hasAll(['title', 'date', 'time', 'governorate', 'location', 'createdAt'])
-        && data.keys().hasOnly(['title', 'date', 'time', 'governorate', 'location', 'description', 'createdAt'])
+        && data.keys().hasOnly(['title', 'date', 'time', 'governorate', 'location', 'description', 'status', 'createdAt'])
         && isValidString(data.title, 3, 160)
         && isValidString(data.date, 10, 10) && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isValidString(data.time, 2, 40)
         && isValidString(data.governorate, 2, 40)
         && isValidString(data.location, 2, 200)
         && isValidOptionalString(data, 'description', 1200)
+        && (!('status' in data) || data.status in ['draft', 'published'])
         && data.createdAt is timestamp;
     }
 
@@ -638,14 +690,15 @@ service cloud.firestore {
     }
 
     function isValidLesson(data) {
-      return data.keys().hasAll(['title', 'level', 'durationMin', 'instructor', 'summary', 'body', 'createdAt'])
-        && data.keys().hasOnly(['title', 'level', 'durationMin', 'instructor', 'summary', 'body', 'createdAt'])
+      return data.keys().hasAll(['title', 'level', 'durationMin', 'body', 'createdAt'])
+        && data.keys().hasOnly(['title', 'level', 'durationMin', 'instructor', 'summary', 'body', 'status', 'createdAt'])
         && isValidString(data.title, 3, 160)
         && data.level in ['مبتدئ', 'متمرس', 'محترف', 'خبير']
         && data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 180
-        && isValidString(data.instructor, 2, 100)
-        && isValidString(data.summary, 2, 400)
+        && isValidOptionalString(data, 'instructor', 100)
+        && isValidOptionalString(data, 'summary', 400)
         && isValidStringList(data, 'body', 30)
+        && (!('status' in data) || data.status in ['draft', 'published'])
         && data.createdAt is timestamp;
     }
 
@@ -666,7 +719,7 @@ service cloud.firestore {
       return data.keys().hasAll(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt'])
         && data.keys().hasOnly(['reporterUid', 'targetType', 'targetId', 'targetLabel', 'reason', 'status', 'createdAt'])
         && isValidId(data.reporterUid)
-        && data.targetType in ['post', 'member', 'listing', 'comment', 'job', 'cafe', 'cafe_rating']
+        && data.targetType in ['post', 'member', 'listing', 'comment', 'job', 'cafe', 'supplier', 'roastery', 'cafe_rating', 'place_removal']
         && isValidId(data.targetId)
         && isValidOptionalString(data, 'targetLabel', 160)
         && isValidString(data.reason, 4, 500)
@@ -730,6 +783,59 @@ service cloud.firestore {
         && isValidOptionalString(data, 'adminNote', 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidOwnershipClaim(data) {
+      return data.keys().hasAll([
+          'entityType', 'entityId', 'entityName', 'applicantUid', 'applicantName',
+          'applicantMemberNumber', 'applicantRole', 'phone', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'entityType', 'entityId', 'entityName', 'applicantUid', 'applicantName',
+          'applicantMemberNumber', 'applicantRole', 'phone', 'instagram', 'note',
+          'proofImage', 'status', 'adminNote', 'applicantReply', 'reviewedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.entityType in ['cafe', 'supplier', 'roastery']
+        && isValidId(data.entityId)
+        && isValidString(data.entityName, 1, 140)
+        && isValidId(data.applicantUid)
+        && isValidString(data.applicantName, 2, 100)
+        && isValidString(data.applicantMemberNumber, 4, 24)
+        && data.applicantRole in ['مالك', 'مدير']
+        && isValidString(data.phone, 7, 20)
+        && isValidOptionalString(data, 'instagram', 120)
+        && isValidOptionalString(data, 'note', 800)
+        && isValidOptionalString(data, 'proofImage', 210000)
+        && data.status in ['pending', 'approved', 'rejected', 'info_requested']
+        && isValidOptionalString(data, 'adminNote', 500)
+        && isValidOptionalString(data, 'applicantReply', 800)
+        && (!('reviewedByUid' in data) || isValidId(data.reviewedByUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlaceAuditLog(data) {
+      return data.keys().hasAll([
+          'entityType', 'entityId', 'entityName', 'actorUid', 'actorName',
+          'action', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'entityType', 'entityId', 'entityName', 'actorUid', 'actorName',
+          'action', 'summary', 'changedFields', 'createdAt'
+        ])
+        && data.entityType in ['cafe', 'supplier', 'roastery']
+        && isValidId(data.entityId)
+        && isValidString(data.entityName, 1, 140)
+        && isValidId(data.actorUid)
+        && isValidString(data.actorName, 1, 100)
+        && data.action in [
+          'create', 'update', 'claim_approved', 'ownership_transferred',
+          'ownership_revoked', 'managers_updated', 'migration_unclaimed'
+        ]
+        && isValidString(data.summary, 1, 400)
+        && isValidStringList(data, 'changedFields', 20)
+        && data.createdAt is timestamp;
     }
 
     // === Collection Rules ===
@@ -876,10 +982,11 @@ service cloud.firestore {
       allow delete: if isValidId(notificationId) && (isOwner(existing().recipientUid) || isAnyAdmin());
     }
 
-    // 4. Roasteries & Crops
+    // 4. Roasteries & Crops (Unified Ownership: Admin, Claimed Owner, up to 3 Managers)
     match /roasteries/{roasteryId} {
       allow get: if isValidId(roasteryId) && (
         existing().status == 'approved'
+        || isPlaceOwnerOrManagerData(existing())
         || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
         || hasAdminPerm('manage_roasteries')
       );
@@ -889,19 +996,45 @@ service cloud.firestore {
       allow create: if isValidId(roasteryId)
         && isVerifiedUser()
         && isValidRoastery(incoming())
-        && incoming().ownerUid == request.auth.uid
-        && (hasAdminPerm('manage_roasteries') || (incoming().status == 'pending' && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false)))
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (
+            hasAdminPerm('manage_roasteries')
+            && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false || isSuperAdmin())
+          )
+          || (
+            incoming().ownerUid == request.auth.uid
+            && !('addedByAdminUid' in incoming())
+            && incoming().get('ownership', 'claimed') == 'claimed'
+            && (!('managers' in incoming()) || incoming().managers.size() == 0)
+            && incoming().status == 'pending'
+            && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false)
+          )
+        );
       allow update: if isValidId(roasteryId)
         && isValidRoastery(incoming())
-        && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          hasAdminPerm('manage_roasteries')
+          (
+            hasAdminPerm('manage_roasteries')
+            && (
+              incoming().get('isOfficialSponsor', false) == existing().get('isOfficialSponsor', false)
+              || isSuperAdmin()
+            )
+          )
           || (
-            isOwner(existing().ownerUid)
+            isPlaceOwnerData(existing())
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().get('ownership', 'claimed') == existing().get('ownership', 'claimed')
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['managers', 'updatedAt'])
+          )
+          || (
+            isPlaceOwnerOrManagerData(existing())
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().get('ownership', 'claimed') == existing().get('ownership', 'claimed')
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'city', 'about', 'phone', 'instagram', 'address', 'logoText', 'logoImage', 'coverImage', 'updatedAt'
@@ -918,6 +1051,11 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidCrop(incoming())
         && incoming().authorUid == request.auth.uid
+        && exists(/databases/$(database)/documents/roasteries/$(incoming().roasteryId))
+        && (
+          hasAdminPerm('manage_roasteries')
+          || isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(incoming().roasteryId)).data)
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(cropId)
@@ -929,7 +1067,13 @@ service cloud.firestore {
         && (
           hasAdminPerm('manage_roasteries')
           || (
-            isOwner(existing().authorUid)
+            (
+              isOwner(existing().authorUid)
+              || (
+                exists(/databases/$(database)/documents/roasteries/$(existing().roasteryId))
+                && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(existing().roasteryId)).data)
+              )
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'origin', 'region', 'process', 'variety', 'altitude',
               'roastLevel', 'suitableFor', 'tastingNotes', 'priceIQD',
@@ -937,7 +1081,14 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(cropId) && (hasAdminPerm('manage_roasteries') || isOwner(existing().authorUid));
+      allow delete: if isValidId(cropId) && (
+        hasAdminPerm('manage_roasteries')
+        || isOwner(existing().authorUid)
+        || (
+          exists(/databases/$(database)/documents/roasteries/$(existing().roasteryId))
+          && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(existing().roasteryId)).data)
+        )
+      );
     }
 
     // 5. Grinders & Recipes
@@ -1077,7 +1228,7 @@ service cloud.firestore {
       allow delete: if isValidId(answerId) && (hasAdminPerm('manage_content') || isOwner(existing().expertUid));
     }
 
-    // 8. Jobs, Daily Shifts & Anonymous Salaries (Members only)
+    // 8. Jobs, Daily Shifts & Anonymous Salaries (Members only; Admin supports drafts & optional contact)
     match /jobs/{jobId} {
       allow get: if isValidId(jobId) && isVerifiedUser();
       allow list: if isVerifiedUser() && resource.data.type in ['opening', 'shift'];
@@ -1085,6 +1236,13 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidJob(incoming())
         && incoming().authorUid == request.auth.uid
+        && (
+          hasAdminPerm('manage_content')
+          || (
+            incoming().get('status', 'published') == 'published'
+            && isValidString(incoming().get('contact', ''), 3, 140)
+          )
+        )
         && incoming().createdAt == request.time;
       allow update: if isValidId(jobId)
         && isValidJob(incoming())
@@ -1126,7 +1284,7 @@ service cloud.firestore {
       allow delete: if isValidId(salaryId) && isSuperAdmin();
     }
 
-    // 9. Used Market Listings (Mandatory Admin Approval)
+    // 9. Used Market Listings (Mandatory Admin Approval; Admin may save draft or publish directly)
     match /market_listings/{listingId} {
       allow get: if isValidId(listingId) && (
         existing().status == 'approved'
@@ -1142,7 +1300,10 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidMarketListing(incoming())
         && incoming().sellerUid == request.auth.uid
-        && incoming().status == 'pending'
+        && (
+          (hasAdminPerm('manage_market') && incoming().status in ['draft', 'pending', 'approved'])
+          || (incoming().status == 'pending' && incoming().description.size() >= 8)
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(listingId)
@@ -1170,10 +1331,11 @@ service cloud.firestore {
       allow delete: if isValidId(listingId) && (hasAdminPerm('manage_market') || isOwner(existing().sellerUid));
     }
 
-    // 10. Cafes (Public), Cafes Private PII, Ratings & Offers
+    // 10. Cafes (Public), Cafes Private PII, Ratings & Offers (Unified Ownership + Managers)
     match /cafes/{cafeId} {
       allow get: if isValidId(cafeId) && (
         existing().status == 'approved'
+        || isPlaceOwnerOrManagerData(existing())
         || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
         || hasAdminPerm('manage_cafes')
       );
@@ -1183,23 +1345,40 @@ service cloud.firestore {
       allow create: if isValidId(cafeId)
         && isVerifiedUser()
         && isValidCafe(incoming())
-        && incoming().ownerUid == request.auth.uid
-        && (hasAdminPerm('manage_cafes') || incoming().status == 'pending')
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          hasAdminPerm('manage_cafes')
+          || (
+            incoming().ownerUid == request.auth.uid
+            && !('addedByAdminUid' in incoming())
+            && incoming().get('ownership', 'claimed') == 'claimed'
+            && (!('managers' in incoming()) || incoming().managers.size() == 0)
+            && incoming().status == 'pending'
+          )
+        );
       allow update: if isValidId(cafeId)
         && isValidCafe(incoming())
-        && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           hasAdminPerm('manage_cafes')
           || (
-            isOwner(existing().ownerUid)
+            isPlaceOwnerData(existing())
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().get('ownership', 'claimed') == existing().get('ownership', 'claimed')
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['managers', 'updatedAt'])
+          )
+          || (
+            isPlaceOwnerOrManagerData(existing())
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().get('ownership', 'claimed') == existing().get('ownership', 'claimed')
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'governorate', 'neighborhood', 'about', 'specialty', 'photo', 'instagram',
-              'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
+              'name', 'governorate', 'neighborhood', 'about', 'specialty',
+              'cafeType', 'publicPhone', 'parentCafeId', 'photo', 'instagram',
+              'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
             ])
           )
         );
@@ -1237,7 +1416,7 @@ service cloud.firestore {
         && (!('ownerReplyAt' in incoming()) || incoming().ownerReplyAt == '')
         && exists(/databases/$(database)/documents/cafes/$(incoming().cafeId))
         && get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.status == 'approved'
-        && get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerUid != request.auth.uid
+        && !isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(ratingId)
@@ -1259,7 +1438,10 @@ service cloud.firestore {
             ])
           )
           || (
-            get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data.ownerUid == request.auth.uid
+            (
+              isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data)
+              || hasAdminPerm('manage_cafes')
+            )
             && (!('ownerReply' in existing()) || existing().ownerReply == '')
             && isValidString(incoming().ownerReply, 2, 500)
             && isValidString(incoming().ownerReplyAt, 10, 30)
@@ -1280,7 +1462,7 @@ service cloud.firestore {
         && (
           hasAdminPerm('manage_cafes')
           || (
-            get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerUid == request.auth.uid
+            isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data)
             && get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.status == 'approved'
           )
         )
@@ -1296,7 +1478,7 @@ service cloud.firestore {
         && (
           hasAdminPerm('manage_cafes')
           || (
-            get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data.ownerUid == request.auth.uid
+            isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data)
             && get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data.status == 'approved'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'details', 'discountLabel', 'memberCardRequired', 'validUntil', 'updatedAt'
@@ -1307,16 +1489,17 @@ service cloud.firestore {
         hasAdminPerm('manage_cafes')
         || isOwner(existing().ownerUid)
         || (
-          isVerifiedUser()
-          && get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data.ownerUid == request.auth.uid
+          exists(/databases/$(database)/documents/cafes/$(existing().cafeId))
+          && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(existing().cafeId)).data)
         )
       );
     }
 
-    // 11. Suppliers (Public), Suppliers Private PII & Supplier Posts
+    // 11. Suppliers (Public), Suppliers Private PII & Supplier Posts (Unified Ownership + Managers)
     match /suppliers/{supplierId} {
       allow get: if isValidId(supplierId) && (
         existing().status == 'approved'
+        || isPlaceOwnerOrManagerData(existing())
         || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
         || hasAdminPerm('manage_suppliers')
       );
@@ -1326,23 +1509,39 @@ service cloud.firestore {
       allow create: if isValidId(supplierId)
         && isVerifiedUser()
         && isValidSupplier(incoming())
-        && incoming().ownerUid == request.auth.uid
-        && (hasAdminPerm('manage_suppliers') || incoming().status == 'pending')
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          hasAdminPerm('manage_suppliers')
+          || (
+            incoming().ownerUid == request.auth.uid
+            && !('addedByAdminUid' in incoming())
+            && incoming().get('ownership', 'claimed') == 'claimed'
+            && (!('managers' in incoming()) || incoming().managers.size() == 0)
+            && incoming().status == 'pending'
+          )
+        );
       allow update: if isValidId(supplierId)
         && isValidSupplier(incoming())
-        && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           hasAdminPerm('manage_suppliers')
           || (
-            isOwner(existing().ownerUid)
+            isPlaceOwnerData(existing())
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().get('ownership', 'claimed') == existing().get('ownership', 'claimed')
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['managers', 'updatedAt'])
+          )
+          || (
+            isPlaceOwnerOrManagerData(existing())
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().get('ownership', 'claimed') == existing().get('ownership', 'claimed')
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'category', 'governorate', 'address', 'about', 'contact',
-              'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
+              'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
             ])
           )
         );
@@ -1373,9 +1572,23 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidSupplierPost(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (hasAdminPerm('manage_suppliers') || get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.ownerUid == request.auth.uid)
+        && exists(/databases/$(database)/documents/suppliers/$(incoming().supplierId))
+        && (
+          hasAdminPerm('manage_suppliers')
+          || (
+            isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data)
+            && get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.status == 'approved'
+          )
+        )
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(postId) && (hasAdminPerm('manage_suppliers') || isOwner(existing().ownerUid));
+      allow delete: if isValidId(postId) && (
+        hasAdminPerm('manage_suppliers')
+        || isOwner(existing().ownerUid)
+        || (
+          exists(/databases/$(database)/documents/suppliers/$(existing().supplierId))
+          && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/suppliers/$(existing().supplierId)).data)
+        )
+      );
     }
 
     // 12. Private Cafe Consultations (Contains phone PII: strictly applicant or authorized moderator)
@@ -1614,6 +1827,82 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isValidId(requestId) && isSuperAdmin();
+    }
+
+    // 22. Unified Place Ownership Claims (Phone & Proof Image strictly visible to Applicant + Authorized Place Admins ONLY)
+    match /ownership_claims/{claimId} {
+      allow get: if isValidId(claimId) && (
+        isOwner(existing().applicantUid)
+        || isPlaceAdminForType(existing().entityType)
+        || hasAdminPerm('manage_cafes')
+        || hasAdminPerm('manage_suppliers')
+        || hasAdminPerm('manage_roasteries')
+      );
+      allow list: if (isVerifiedUser() && resource.data.applicantUid == request.auth.uid)
+        || hasAdminPerm('manage_cafes')
+        || hasAdminPerm('manage_suppliers')
+        || hasAdminPerm('manage_roasteries');
+      allow create: if isValidId(claimId)
+        && isVerifiedUser()
+        && isValidOwnershipClaim(incoming())
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('adminNote' in incoming())
+        && !('reviewedByUid' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(claimId)
+        && isVerifiedUser()
+        && isValidOwnershipClaim(incoming())
+        && incoming().entityType == existing().entityType
+        && incoming().entityId == existing().entityId
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isPlaceAdminForType(existing().entityType)
+            && incoming().reviewedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedByUid', 'updatedAt'])
+          )
+          || (
+            isOwner(existing().applicantUid)
+            && existing().status == 'info_requested'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['applicantReply', 'proofImage', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(claimId) && isSuperAdmin();
+    }
+
+    // 23. Immutable Place Audit Logs (Admin-Only Read; Append-Only by Admins or Authorized Place Owners/Managers)
+    match /place_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidPlaceAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAnyAdmin()
+          || (
+            incoming().entityType == 'cafe'
+            && exists(/databases/$(database)/documents/cafes/$(incoming().entityId))
+            && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(incoming().entityId)).data)
+          )
+          || (
+            incoming().entityType == 'supplier'
+            && exists(/databases/$(database)/documents/suppliers/$(incoming().entityId))
+            && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/suppliers/$(incoming().entityId)).data)
+          )
+          || (
+            incoming().entityType == 'roastery'
+            && exists(/databases/$(database)/documents/roasteries/$(incoming().entityId))
+            && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(incoming().entityId)).data)
+          )
+        );
+      allow update, delete: if false;
     }
   }
 }

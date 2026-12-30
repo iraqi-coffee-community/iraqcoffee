@@ -1,20 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import {
   Award,
+  BadgeCheck,
   CheckCircle2,
   Coffee,
+  Edit3,
+  ImagePlus,
   Instagram,
   MapPin,
   Phone,
   Plus,
   Settings2,
   Stamp,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ASSETS, IRAQI_GOVERNORATES } from '../../lib/constants';
+import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import { formatIQD, sortRoasteriesSponsorFirst, validateIraqiPhone } from '../../lib/coffeeLogic';
+import { compressImageFile } from '../../lib/imageUpload';
+import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
+import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { Crop, IraqiGovernorate, Roastery } from '../../types';
+import { CropForm } from '../admin/CropForm';
+import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState } from '../ui/StateViews';
 
@@ -29,9 +38,13 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     grinders,
     members,
     currentMember,
+    firebaseUser,
+    hasAdminPerm,
     passportStamps,
     togglePassportStamp,
     applyRoastery,
+    updateManagedPlace,
+    addCrop,
     navigate,
     goBack,
     t,
@@ -40,6 +53,36 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const selectedRoasteryId = initialRoasteryId || null;
   const selectedCropId = initialCropId || null;
   const [showApplyForm, setShowApplyForm] = useState(false);
+
+  // Owner / Manager Edit Roastery modal & Add Crop panel
+  const [editingRoastery, setEditingRoastery] = useState<Roastery | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCity, setEditCity] = useState<IraqiGovernorate>('بغداد');
+  const [editAddress, setEditAddress] = useState('');
+  const [editAbout, setEditAbout] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editInsta, setEditInsta] = useState('');
+  const [editLogoImage, setEditLogoImage] = useState('');
+  const [editCoverImage, setEditCoverImage] = useState('');
+  const [editUploading, setEditUploading] = useState<'logo' | 'cover' | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editErr, setEditErr] = useState('');
+  const [showAddCropForm, setShowAddCropForm] = useState(false);
+
+  useModalBackHandler(Boolean(editingRoastery), () => setEditingRoastery(null), 'edit-roastery-modal');
+
+  const openEditRoasteryModal = (r: Roastery) => {
+    setEditingRoastery(r);
+    setEditName(r.name);
+    setEditCity(r.city);
+    setEditAddress(r.address || '');
+    setEditAbout(r.about || '');
+    setEditPhone(r.phone || '');
+    setEditInsta(r.instagram || '');
+    setEditLogoImage(r.logoImage || '');
+    setEditCoverImage(r.coverImage || '');
+    setEditErr('');
+  };
 
   // Apply form state
   const [rName, setRName] = useState('');
@@ -81,10 +124,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
       city: rCity,
       about: rAbout.trim(),
       phone: phoneCheck.normalized,
-      instagram: rInsta.trim() || '@roastery.iq',
-      address: rAddress.trim() || rCity,
+      instagram: rInsta.trim(),
+      address: rAddress.trim(),
       logoText: rName.trim().slice(0, 8),
-      coverImage: ASSETS.cropBag,
     });
     setRName('');
     setRAbout('');
@@ -270,6 +312,13 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
           (s) => s.ownerId === currentMember.id && s.targetType === 'roastery' && s.targetId === selectedRoastery.id
         )
       : false;
+    const canManageRoastery = canManagePlace(
+      selectedRoastery,
+      firebaseUser?.uid || currentMember?.id,
+      hasAdminPerm('manage_roasteries')
+    );
+    const isClaimed = getEffectivePlaceOwnership(selectedRoastery) === 'claimed';
+    const locationText = [selectedRoastery.city, selectedRoastery.address].filter(Boolean).join(' – ');
 
     return (
       <div className="space-y-4">
@@ -306,11 +355,16 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                       الراعي الرسمي لمجتمع القهوة العراقي
                     </p>
                   )}
-                  <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedRoastery.name}</h2>
-                  <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
-                    <MapPin className="w-3.5 h-3.5" />
-                    {selectedRoastery.address}
-                  </p>
+                  <h2 className="font-heading text-xl font-bold text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                    <span>{selectedRoastery.name}</span>
+                    {isClaimed && <BadgeCheck className="w-5 h-5 text-[#8E1B1B]" aria-label="موثّقة" />}
+                  </h2>
+                  {locationText && (
+                    <p className="text-xs text-[#7A675C] flex items-center gap-1 mt-0.5">
+                      <MapPin className="w-3.5 h-3.5" />
+                      {locationText}
+                    </p>
+                  )}
                 </div>
               </div>
               <button
@@ -329,25 +383,252 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
               </button>
             </div>
 
-            <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{selectedRoastery.about}</p>
+            {selectedRoastery.about && (
+              <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{selectedRoastery.about}</p>
+            )}
 
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[#7A675C] pt-1 border-t border-[#E6D8C6]">
-              <span className="inline-flex items-center gap-1" dir="ltr">
-                <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                {selectedRoastery.phone}
-              </span>
-              <span className="inline-flex items-center gap-1" dir="ltr">
-                <Instagram className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                {selectedRoastery.instagram}
-              </span>
-            </div>
+            {(selectedRoastery.phone || selectedRoastery.instagram) && (
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#7A675C] pt-1 border-t border-[#E6D8C6]">
+                {selectedRoastery.phone && (
+                  <span className="inline-flex items-center gap-1" dir="ltr">
+                    <Phone className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                    {selectedRoastery.phone}
+                  </span>
+                )}
+                {selectedRoastery.instagram && (
+                  <span className="inline-flex items-center gap-1" dir="ltr">
+                    <Instagram className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                    {selectedRoastery.instagram}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </article>
 
+        {/* UNIFIED OWNERSHIP, CLAIM, MANAGERS & REMOVAL BAR */}
+        <PlaceOwnershipBar
+          entityType="roastery"
+          place={selectedRoastery}
+          onOpenEdit={() => openEditRoasteryModal(selectedRoastery)}
+          editLabel="تعديل بيانات المحمصة"
+        />
+
+        {/* OWNER / MANAGER / ADMIN EDIT ROASTERY MODAL (never exposes isOfficialSponsor) */}
+        {editingRoastery && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تعديل بيانات المحمصة"
+            className="fixed inset-0 z-[1050] bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => setEditingRoastery(null)}
+          >
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (editName.trim().length < 2) {
+                  setEditErr('يرجى إدخال اسم المحمصة.');
+                  return;
+                }
+                setEditSaving(true);
+                setEditErr('');
+                const ok = await updateManagedPlace('roastery', editingRoastery.id, {
+                  name: editName.trim(),
+                  city: editCity,
+                  address: editAddress.trim(),
+                  about: editAbout.trim(),
+                  phone: editPhone.trim(),
+                  instagram: editInsta.trim(),
+                  logoImage: editLogoImage,
+                  coverImage: editCoverImage,
+                });
+                setEditSaving(false);
+                if (ok) setEditingRoastery(null);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3 shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E6D8C6]">
+                <h3 className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1.5">
+                  <Edit3 className="w-4 h-4 text-[#8E1B1B]" />
+                  <span>تعديل بيانات المحمصة</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingRoastery(null)}
+                  className="min-w-[36px] min-h-[36px] rounded-xl text-[#7A675C] hover:bg-[#F6EDE0] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  aria-label="اسم المحمصة"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="اسم المحمصة *"
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                />
+                <select
+                  aria-label="المحافظة"
+                  value={editCity}
+                  onChange={(e) => setEditCity(e.target.value as IraqiGovernorate)}
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+                >
+                  {IRAQI_GOVERNORATES.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+                <input
+                  aria-label="هاتف التواصل"
+                  dir="ltr"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  placeholder="0770XXXXXXX"
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
+                />
+                <input
+                  aria-label="حساب إنستغرام"
+                  dir="ltr"
+                  value={editInsta}
+                  onChange={(e) => setEditInsta(e.target.value)}
+                  placeholder="@your.roastery"
+                  className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
+                />
+              </div>
+              <input
+                aria-label="العنوان"
+                value={editAddress}
+                onChange={(e) => setEditAddress(e.target.value)}
+                placeholder="العنوان التفصيلي"
+                className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+              />
+              <textarea
+                aria-label="نبذة عن المحمصة"
+                rows={3}
+                value={editAbout}
+                onChange={(e) => setEditAbout(e.target.value)}
+                placeholder="نبذة عن المحمصة"
+                className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="p-2.5 rounded-xl bg-[#F6EDE0]/50 border border-[#E6D8C6] space-y-2">
+                  <span className="block text-[11px] font-bold text-[#2A1A14]">الشعار</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="min-h-[36px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                      <ImagePlus className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                      <span>{editUploading === 'logo' ? 'جاري الرفع...' : editLogoImage ? 'تغيير' : 'رفع شعار'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          setEditUploading('logo');
+                          try {
+                            const img = await compressImageFile(f, { maxWidth: 256, maxHeight: 256, quality: 0.8 });
+                            setEditLogoImage(img);
+                          } finally {
+                            setEditUploading(null);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                    {editLogoImage && (
+                      <>
+                        <img src={editLogoImage} alt="معاينة الشعار" className="w-9 h-9 rounded-lg object-cover border border-[#E6D8C6]" />
+                        <button type="button" onClick={() => setEditLogoImage('')} className="text-xs text-[#8E1B1B] font-semibold">إزالة</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[#F6EDE0]/50 border border-[#E6D8C6] space-y-2">
+                  <span className="block text-[11px] font-bold text-[#2A1A14]">صورة الغلاف</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="min-h-[36px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer">
+                      <ImagePlus className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                      <span>{editUploading === 'cover' ? 'جاري الرفع...' : editCoverImage ? 'تغيير' : 'رفع غلاف'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          setEditUploading('cover');
+                          try {
+                            const img = await compressImageFile(f, { maxWidth: 1080, quality: 0.76 });
+                            setEditCoverImage(img);
+                          } finally {
+                            setEditUploading(null);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                    {editCoverImage && (
+                      <>
+                        <img src={editCoverImage} alt="معاينة الغلاف" className="w-14 h-9 rounded-lg object-cover border border-[#E6D8C6]" />
+                        <button type="button" onClick={() => setEditCoverImage('')} className="text-xs text-[#8E1B1B] font-semibold">إزالة</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {editErr && <p className="text-xs text-[#8E1B1B]">{editErr}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={editSaving || editUploading !== null}
+                  className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {editSaving ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingRoastery(null)}
+                  className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs text-[#7A675C]"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         <section className="space-y-3">
-          <h3 className="font-heading text-base font-bold text-[#2A1A14]">
-            محاصيل {selectedRoastery.name} ({roasteryCrops.length})
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-heading text-base font-bold text-[#2A1A14]">
+              محاصيل {selectedRoastery.name} ({roasteryCrops.length})
+            </h3>
+            {canManageRoastery && (
+              <button
+                type="button"
+                onClick={() => setShowAddCropForm((v) => !v)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{showAddCropForm ? 'إغلاق النموذج' : 'إضافة محصول'}</span>
+              </button>
+            )}
+          </div>
+
+          {canManageRoastery && showAddCropForm && (
+            <div className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4">
+              <CropForm
+                mode="add"
+                roasteryId={selectedRoastery.id}
+                onSubmit={async (payload) => {
+                  const ok = await addCrop(payload);
+                  if (ok) setShowAddCropForm(false);
+                  return ok;
+                }}
+                onCancel={() => setShowAddCropForm(false)}
+              />
+            </div>
+          )}
 
           {roasteryCrops.length === 0 ? (
             <EmptyState title="لا توجد محاصيل مضافة بعد" />
@@ -533,7 +814,12 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                         className="w-9 h-9 rounded-lg object-cover border border-[#E6D8C6] shrink-0"
                       />
                     )}
-                    <h3 className="font-heading text-lg font-bold text-[#2A1A14] truncate">{r.name}</h3>
+                    <h3 className="font-heading text-lg font-bold text-[#2A1A14] truncate flex items-center gap-1.5">
+                      <span className="truncate">{r.name}</span>
+                      {getEffectivePlaceOwnership(r) === 'claimed' && (
+                        <BadgeCheck className="w-4 h-4 text-[#8E1B1B] shrink-0" />
+                      )}
+                    </h3>
                   </div>
                   <span className="text-xs font-semibold text-[#8E1B1B] flex items-center gap-1 shrink-0">
                     <Coffee className="w-3.5 h-3.5" />
@@ -541,9 +827,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   </span>
                 </div>
                 <p className="text-xs text-[#7A675C]">
-                  {r.city} · {r.address}
+                  {[r.city, r.address].filter(Boolean).join(' · ')}
                 </p>
-                <p className="text-xs text-[#2A1A14]/85 line-clamp-2 leading-relaxed">{r.about}</p>
+                {r.about && <p className="text-xs text-[#2A1A14]/85 line-clamp-2 leading-relaxed">{r.about}</p>}
               </div>
             </button>
           );

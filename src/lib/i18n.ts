@@ -434,7 +434,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     cafeOffers: {
       sectionTitle: 'عروض الأعضاء',
-      sectionSubtitle: 'خصومات ومزايا حصرية من الكافيهات المعتمدة لحاملي بطاقة مجتمع القهوة العراقي',
+      sectionSubtitle: 'خصومات ومزايا حصرية من الكافيهات في العراق لحاملي بطاقة مجتمع القهوة العراقي',
       allGovernorates: 'كل المحافظات',
       noOffersYet: 'لا توجد عروض فعّالة للأعضاء حالياً في هذه المحافظة.',
       validUntilLabel: 'ينتهي في',
