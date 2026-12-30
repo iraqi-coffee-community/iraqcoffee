@@ -819,9 +819,17 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                   <span>لوحة صاحب الكافيه الموثّق</span>
                 </h3>
                 <p className="text-xs text-[#7A675C]">
-                  تفاعل مع زبائنك: انشر عروض حصرية لأعضاء المجتمع، أعلن عن فرص عمل، وتابع كم عضو جرّب كافيهك
+                  تفاعل مع زبائنك مجاناً: انشر حتى 5 عروض فعّالة لأعضاء المجتمع، أعلن عن فرص العمل، وتابع كم عضو جرّب كافيهك
                 </p>
               </div>
+              {isCafeOwnerOrManager && (
+                <div
+                  data-testid="cafe-optional-premium-soon"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6D8C6] text-[11px] text-[#7A675C] font-medium shrink-0"
+                >
+                  باقة مميزة اختيارية – قريباً
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-center bg-white/80 rounded-xl p-2.5 border border-[#E6D8C6] text-xs tabular-nums">
@@ -972,7 +980,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-bold text-[#8E1B1B]">تفاصيل العرض للأعضاء</div>
                   <span className="text-[11px] font-semibold text-[#7A675C] tabular-nums">
-                    {activeCafeOffers.length} / 5
+                    {activeCafeOffers.length} / 5 عروض فعّالة مجاناً
                   </span>
                 </div>
                 {!isApprovedCafe && (
@@ -1836,6 +1844,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           <p className="text-xs text-[#F6EDE0]/90">
             سجّل كافيهك ليظهر على خريطة التطبيق، وبعد التحقق من الملكية انشر عروضك للأعضاء وفرص العمل وتابع الزوار.
           </p>
+          <p className="text-xs font-bold text-[#E8CFA0] pt-0.5">
+            تسجيل الكافيه مجاني، وبدون اشتراك شهري
+          </p>
         </div>
         <button
           type="button"
@@ -1917,8 +1928,11 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           }}
           className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4 space-y-3.5"
         >
-          <div>
+          <div className="space-y-1">
             <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">تقديم طلب تسجيل كافيه جديد</h3>
+            <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 inline-block">
+              تسجيل الكافيه مجاني، وبدون اشتراك شهري
+            </p>
             <p className="text-xs text-[#7A675C]">
               سنتواصل وياك على رقمك الخاص للتأكد من أنك صاحب الكافيه ثم نفعّل صفحتك بالكامل.
             </p>

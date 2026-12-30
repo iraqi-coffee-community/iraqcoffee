@@ -112,6 +112,21 @@ service cloud.firestore {
         || (entityType == 'roastery' && hasAdminPerm('manage_roasteries'));
     }
 
+    // Rule 10ج.ي & 10ج.ل: Official sponsor / TonBon is always exempt; expired subscriptions block creating new crops/posts only
+    function isPlaceSubscriptionActiveForCreate(d) {
+      return d.get('isOfficialSponsor', false) == true
+        || d.get('subscriptionStatus', 'trial') == 'exempt'
+        || d.get('name', '').matches('^محمصة طن بن.*')
+        || (
+          d.get('subscriptionStatus', 'trial') != 'expired'
+          && (
+            !('subscriptionExpiresAt' in d)
+            || !(d.subscriptionExpiresAt is timestamp)
+            || d.subscriptionExpiresAt >= request.time
+          )
+        );
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -273,7 +288,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'addedByAdminUid', 'ownership', 'managers',
           'name', 'city', 'about', 'phone', 'instagram', 'address',
-          'logoText', 'logoImage', 'coverImage', 'isOfficialSponsor', 'status', 'createdAt', 'updatedAt'
+          'logoText', 'logoImage', 'coverImage', 'isOfficialSponsor',
+          'claimedAt', 'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
+          'subscriptionEndsAt', 'subscriptionLabel', 'subscriptionExpiresAt',
+          'reminder14SentFor', 'reminder3SentFor',
+          'status', 'createdAt', 'updatedAt'
         ])
         && isValidNullableOwnerId(data.ownerUid)
         && (!('addedByAdminUid' in data) || isValidId(data.addedByAdminUid))
@@ -289,6 +308,15 @@ service cloud.firestore {
         && isValidOptionalString(data, 'logoImage', 210000)
         && isValidOptionalString(data, 'coverImage', 210000)
         && isValidOptionalBool(data, 'isOfficialSponsor')
+        && isValidOptionalString(data, 'claimedAt', 30)
+        && isValidOptionalNumber(data, 'monthlyPlanIQD', 0, 10000000)
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['unclaimed', 'trial', 'active', 'expired', 'exempt'])
+        && isValidOptionalString(data, 'trialEndsAt', 30)
+        && isValidOptionalString(data, 'subscriptionEndsAt', 30)
+        && isValidOptionalString(data, 'subscriptionLabel', 40)
+        && (!('subscriptionExpiresAt' in data) || data.subscriptionExpiresAt is timestamp)
+        && isValidOptionalString(data, 'reminder14SentFor', 30)
+        && isValidOptionalString(data, 'reminder3SentFor', 30)
         && data.status in ['draft', 'pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -484,7 +512,7 @@ service cloud.firestore {
           'name', 'governorate', 'neighborhood', 'about', 'specialty',
           'cafeType', 'publicPhone', 'parentCafeId',
           'photo', 'instagram', 'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
-          'status', 'createdAt', 'updatedAt'
+          'plan', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidNullableOwnerId(data.ownerUid)
         && (!('addedByAdminUid' in data) || isValidId(data.addedByAdminUid))
@@ -505,6 +533,7 @@ service cloud.firestore {
         && isValidOptionalNumber(data, 'proposedLat', 29, 37.5)
         && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
         && isValidOptionalString(data, 'proposedLocationAt', 40)
+        && (!('plan' in data) || data.plan in ['free', 'premium'])
         && data.status in ['draft', 'pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -569,7 +598,9 @@ service cloud.firestore {
           'name', 'category', 'governorate', 'address', 'about', 'contact',
           'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
           'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
-          'subscriptionEndsAt', 'subscriptionLabel', 'status', 'createdAt', 'updatedAt'
+          'subscriptionEndsAt', 'subscriptionLabel', 'subscriptionExpiresAt',
+          'reminder14SentFor', 'reminder3SentFor',
+          'status', 'createdAt', 'updatedAt'
         ])
         && isValidNullableOwnerId(data.ownerUid)
         && (!('addedByAdminUid' in data) || isValidId(data.addedByAdminUid))
@@ -588,10 +619,13 @@ service cloud.firestore {
         && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
         && isValidOptionalString(data, 'proposedLocationAt', 40)
         && data.monthlyPlanIQD is number && data.monthlyPlanIQD >= 0 && data.monthlyPlanIQD <= 10000000
-        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['unclaimed', 'trial', 'active', 'expired'])
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['unclaimed', 'trial', 'active', 'expired', 'exempt'])
         && isValidOptionalString(data, 'trialEndsAt', 30)
         && isValidOptionalString(data, 'subscriptionEndsAt', 30)
         && isValidOptionalString(data, 'subscriptionLabel', 40)
+        && (!('subscriptionExpiresAt' in data) || data.subscriptionExpiresAt is timestamp)
+        && isValidOptionalString(data, 'reminder14SentFor', 30)
+        && isValidOptionalString(data, 'reminder3SentFor', 30)
         && data.status in ['draft', 'pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1010,6 +1044,10 @@ service cloud.firestore {
             && (!('managers' in incoming()) || incoming().managers.size() == 0)
             && incoming().status == 'pending'
             && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false)
+            && !('subscriptionStatus' in incoming())
+            && !('trialEndsAt' in incoming())
+            && !('subscriptionEndsAt' in incoming())
+            && !('subscriptionExpiresAt' in incoming())
           )
         );
       allow update: if isValidId(roasteryId)
@@ -1054,7 +1092,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/roasteries/$(incoming().roasteryId))
         && (
           hasAdminPerm('manage_roasteries')
-          || isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(incoming().roasteryId)).data)
+          || (
+            isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(incoming().roasteryId)).data)
+            && get(/databases/$(database)/documents/roasteries/$(incoming().roasteryId)).data.status == 'approved'
+            && isPlaceSubscriptionActiveForCreate(get(/databases/$(database)/documents/roasteries/$(incoming().roasteryId)).data)
+          )
         )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -1348,12 +1390,16 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          hasAdminPerm('manage_cafes')
+          (
+            hasAdminPerm('manage_cafes')
+            && (!('plan' in incoming()) || incoming().plan == 'free' || isSuperAdmin())
+          )
           || (
             incoming().ownerUid == request.auth.uid
             && !('addedByAdminUid' in incoming())
             && incoming().get('ownership', 'claimed') == 'claimed'
             && (!('managers' in incoming()) || incoming().managers.size() == 0)
+            && (!('plan' in incoming()) || incoming().plan == 'free')
             && incoming().status == 'pending'
           )
         );
@@ -1362,7 +1408,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          hasAdminPerm('manage_cafes')
+          (
+            hasAdminPerm('manage_cafes')
+            && (incoming().get('plan', 'free') == existing().get('plan', 'free') || isSuperAdmin())
+          )
           || (
             isPlaceOwnerData(existing())
             && incoming().ownerUid == existing().ownerUid
@@ -1518,6 +1567,10 @@ service cloud.firestore {
             && !('addedByAdminUid' in incoming())
             && incoming().get('ownership', 'claimed') == 'claimed'
             && (!('managers' in incoming()) || incoming().managers.size() == 0)
+            && !('subscriptionStatus' in incoming())
+            && !('trialEndsAt' in incoming())
+            && !('subscriptionEndsAt' in incoming())
+            && !('subscriptionExpiresAt' in incoming())
             && incoming().status == 'pending'
           )
         );
@@ -1578,6 +1631,7 @@ service cloud.firestore {
           || (
             isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data)
             && get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data.status == 'approved'
+            && isPlaceSubscriptionActiveForCreate(get(/databases/$(database)/documents/suppliers/$(incoming().supplierId)).data)
           )
         )
         && incoming().createdAt == request.time;

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bell,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { isRtlLanguage } from '../../lib/i18n';
+import { triggerForceAppUpdate } from '../../lib/pwaUpdateLogic';
 import { MainTab } from '../../types';
 import { BrandLogo } from './BrandLogo';
 import { OfflineIndicator, PWAInstallButton, PWAUpdateBanner } from './PWAInstallUI';
@@ -40,6 +42,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
     setAuthModalOpen,
     isRefreshing,
     refreshData,
+    dataError,
+    hasLoadedData,
+    reloadData,
   } = useApp();
 
   const rtl = isRtlLanguage(lang);
@@ -47,6 +52,16 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
 
   const pullStartYRef = useRef<number | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
+  const [forcingAppUpdate, setForcingAppUpdate] = useState(false);
+
+  const handleForceAppUpdate = async () => {
+    setForcingAppUpdate(true);
+    try {
+      await triggerForceAppUpdate();
+    } catch {
+      window.location.reload();
+    }
+  };
 
   const tabs: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: t.tabs.home, icon: Home },
@@ -200,7 +215,73 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
             </span>
           </div>
         )}
-        {children}
+
+        {/* Rule 10ب.ج: Never render "0" or empty lists when Firestore read fails; show update prompt */}
+        {dataError && !hasLoadedData ? (
+          <div
+            role="alert"
+            data-testid="firestore-read-error-view"
+            className="my-8 bg-[#FFFDF9] border border-[#8E1B1B]/30 rounded-2xl p-6 text-center space-y-4 shadow-xs"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-[#8E1B1B]/10 text-[#8E1B1B] flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="font-heading text-base font-bold text-[#2A1A14]">
+                تعذّر تحميل البيانات، حدّث التطبيق
+              </h2>
+              <p className="text-xs text-[#7A675C] leading-relaxed">
+                قد تكون هناك نسخة أحدث من التطبيق أو تعذّر الاتصال بقاعدة البيانات حالياً.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleForceAppUpdate()}
+                disabled={forcingAppUpdate}
+                data-testid="firestore-error-update-btn"
+                className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60 inline-flex items-center gap-2"
+              >
+                <RefreshCw className={`w-4 h-4 ${forcingAppUpdate ? 'animate-spin' : ''}`} />
+                <span>{forcingAppUpdate ? 'جاري التحديث...' : 'حدّث التطبيق'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void reloadData()}
+                className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-[#2A1A14] text-sm font-medium hover:bg-[#F6EDE0]"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {dataError && (
+              <div
+                role="alert"
+                data-testid="firestore-read-error-banner"
+                className="mb-3 bg-[#FFFDF9] border border-[#8E1B1B]/40 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-[#8E1B1B] shrink-0" aria-hidden="true" />
+                  <span className="text-xs sm:text-sm font-semibold text-[#2A1A14]">
+                    تعذّر تحميل البيانات، حدّث التطبيق
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleForceAppUpdate()}
+                  disabled={forcingAppUpdate}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${forcingAppUpdate ? 'animate-spin' : ''}`} />
+                  <span>{forcingAppUpdate ? 'جاري التحديث...' : 'حدّث التطبيق'}</span>
+                </button>
+              </div>
+            )}
+            {children}
+          </>
+        )}
       </main>
 
       {/* Fixed Bottom Tab Bar (62px height, 5 evenly distributed tabs) */}

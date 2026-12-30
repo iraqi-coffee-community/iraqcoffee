@@ -26,6 +26,7 @@ import {
   serverTimestamp,
   setDoc,
   startAfter,
+  Timestamp,
   Unsubscribe,
   updateDoc,
   where,
@@ -51,6 +52,7 @@ import {
   BrewMethod,
   Cafe,
   CafeOffer,
+  CafePlan,
   CafeRating,
   CafeType,
   CommunityPost,
@@ -80,6 +82,7 @@ import {
   PersonalBeanRecipe,
   PlaceAuditLog,
   PlaceOwnershipStatus,
+  PlaceSubscriptionStatus,
   PostComment,
   PremiumPaymentRequest,
   Recipe,
@@ -91,7 +94,6 @@ import {
   SupplierCategory,
   SupplierPost,
   SupplierPostType,
-  SupplierSubscriptionStatus,
   TastingJournalEntry,
   UsedListing,
 } from '../types';
@@ -133,6 +135,14 @@ const normalizePhoneForRule = (raw: string): string => {
   if (digits.startsWith('9647') && digits.length === 13) return `0${digits.slice(3)}`;
   if (digits.startsWith('07') && digits.length === 11) return digits;
   return digits.slice(0, 15);
+};
+
+// Converts an ISO date YYYY-MM-DD into a Firestore Timestamp at end-of-day Asia/Baghdad (+03:00)
+const isoDateToBaghdadExpiryTimestamp = (iso?: string): Timestamp | undefined => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return undefined;
+  const parsed = new Date(`${iso.trim()}T23:59:59+03:00`);
+  if (Number.isNaN(parsed.getTime())) return undefined;
+  return Timestamp.fromDate(parsed);
 };
 
 // ============================================================================
@@ -306,6 +316,8 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
       : ownerUid
       ? 'claimed'
       : 'unclaimed';
+  const defaultSub: PlaceSubscriptionStatus =
+    isOfficialSponsor || isTonBon ? 'exempt' : ownership === 'claimed' ? 'trial' : 'unclaimed';
   return {
     id,
     name,
@@ -322,6 +334,14 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
     addedByAdminUid: d.addedByAdminUid ? String(d.addedByAdminUid) : undefined,
     ownership,
     managers: Array.isArray(d.managers) ? d.managers.map(String).slice(0, 3) : [],
+    claimedAt: d.claimedAt ? String(d.claimedAt) : undefined,
+    monthlyPlanIQD: typeof d.monthlyPlanIQD === 'number' ? d.monthlyPlanIQD : 0,
+    subscriptionStatus: (d.subscriptionStatus || defaultSub) as PlaceSubscriptionStatus,
+    trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
+    subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
+    subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
+    reminder14SentFor: d.reminder14SentFor ? String(d.reminder14SentFor) : undefined,
+    reminder3SentFor: d.reminder3SentFor ? String(d.reminder3SentFor) : undefined,
     status: (d.status || 'approved') as Roastery['status'],
     createdAt: toIsoDate(d.createdAt),
   };
@@ -420,6 +440,7 @@ const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => {
     rawCafeType === 'كافيه مختص' || rawCafeType === 'كافيه وحلويات' || rawCafeType === 'محمصة وبار'
       ? rawCafeType
       : undefined;
+  const plan: CafePlan = d.plan === 'premium' ? 'premium' : 'free';
   return {
     id,
     name: String(d.name || ''),
@@ -428,6 +449,7 @@ const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => {
     about: String(d.about || ''),
     specialty: String(d.specialty || ''),
     cafeType,
+    plan,
     publicPhone: d.publicPhone ? String(d.publicPhone) : undefined,
     parentCafeId: d.parentCafeId ? String(d.parentCafeId) : undefined,
     photo: d.photo ? String(d.photo) : undefined,
@@ -449,6 +471,10 @@ const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => {
 };
 
 const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => {
+  const name = String(d.name || '');
+  const isTonBonWholesale =
+    name.includes('محمصة طن بن') &&
+    (name.includes('الجملة') || name.includes('توريد') || name.includes('جملة'));
   const ownerUid = typeof d.ownerUid === 'string' && d.ownerUid.trim() ? d.ownerUid.trim() : null;
   const ownership =
     d.ownership === 'unclaimed' || d.ownership === 'claim_pending' || d.ownership === 'claimed'
@@ -456,10 +482,14 @@ const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => {
       : ownerUid
       ? 'claimed'
       : 'unclaimed';
-  const defaultSub: SupplierSubscriptionStatus = ownership === 'claimed' ? 'trial' : 'unclaimed';
+  const defaultSub: PlaceSubscriptionStatus = isTonBonWholesale
+    ? 'exempt'
+    : ownership === 'claimed'
+    ? 'trial'
+    : 'unclaimed';
   return {
     id,
-    name: String(d.name || ''),
+    name,
     category: (d.category || 'بن ومحاصيل') as SupplierCategory,
     governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
     address: d.address ? String(d.address) : undefined,
@@ -476,10 +506,12 @@ const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => {
     proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
     proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
     monthlyPlanIQD: Number(d.monthlyPlanIQD || 0),
-    subscriptionStatus: (d.subscriptionStatus || defaultSub) as SupplierSubscriptionStatus,
+    subscriptionStatus: (d.subscriptionStatus || defaultSub) as PlaceSubscriptionStatus,
     trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
     subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
     subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
+    reminder14SentFor: d.reminder14SentFor ? String(d.reminder14SentFor) : undefined,
+    reminder3SentFor: d.reminder3SentFor ? String(d.reminder3SentFor) : undefined,
     posts: [],
     status: (d.status || 'approved') as Supplier['status'],
     createdAt: toIsoDate(d.createdAt),
@@ -1458,6 +1490,29 @@ export async function updateRoasteryInCloud(id: string, patch: Partial<Roastery>
       update.isOfficialSponsor = Boolean(patch.isOfficialSponsor);
     }
     if (patch.status !== undefined) update.status = patch.status;
+    if (patch.claimedAt !== undefined) update.claimedAt = patch.claimedAt.slice(0, 30);
+    if (patch.monthlyPlanIQD !== undefined) {
+      update.monthlyPlanIQD = Math.max(0, Math.min(10000000, Number(patch.monthlyPlanIQD) || 0));
+    }
+    if (patch.subscriptionStatus !== undefined) update.subscriptionStatus = patch.subscriptionStatus;
+    if (patch.trialEndsAt !== undefined) update.trialEndsAt = patch.trialEndsAt.slice(0, 30);
+    if (patch.subscriptionEndsAt !== undefined) update.subscriptionEndsAt = patch.subscriptionEndsAt.slice(0, 30);
+    if (patch.subscriptionLabel !== undefined) update.subscriptionLabel = patch.subscriptionLabel.slice(0, 40);
+    if (patch.reminder14SentFor !== undefined) update.reminder14SentFor = patch.reminder14SentFor.slice(0, 30);
+    if (patch.reminder3SentFor !== undefined) update.reminder3SentFor = patch.reminder3SentFor.slice(0, 30);
+    if (patch.subscriptionStatus === 'exempt' || patch.subscriptionStatus === 'unclaimed') {
+      update.subscriptionExpiresAt = deleteField();
+    } else if (patch.subscriptionStatus === 'trial' && patch.trialEndsAt) {
+      const ts = isoDateToBaghdadExpiryTimestamp(patch.trialEndsAt);
+      if (ts) update.subscriptionExpiresAt = ts;
+    } else if (patch.subscriptionStatus === 'active' && patch.subscriptionEndsAt) {
+      const ts = isoDateToBaghdadExpiryTimestamp(patch.subscriptionEndsAt);
+      if (ts) update.subscriptionExpiresAt = ts;
+    } else if (patch.subscriptionStatus === 'expired') {
+      const refIso = patch.subscriptionEndsAt || patch.trialEndsAt;
+      const ts = isoDateToBaghdadExpiryTimestamp(refIso);
+      if (ts) update.subscriptionExpiresAt = ts;
+    }
     await updateDoc(doc(db, 'roasteries', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `roasteries/${safeId}`);
@@ -2131,6 +2186,7 @@ export async function adminUpdateSupplierInCloud(
       update.lng = Number(patch.lng);
     }
     if (patch.status !== undefined) update.status = patch.status;
+    if (patch.claimedAt !== undefined) update.claimedAt = patch.claimedAt.slice(0, 30);
     if (patch.subscriptionStatus !== undefined) update.subscriptionStatus = patch.subscriptionStatus;
     if (patch.monthlyPlanIQD !== undefined) {
       update.monthlyPlanIQD = Math.max(0, Math.min(10000000, Number(patch.monthlyPlanIQD) || 0));
@@ -2138,6 +2194,21 @@ export async function adminUpdateSupplierInCloud(
     if (patch.trialEndsAt !== undefined) update.trialEndsAt = patch.trialEndsAt.slice(0, 30);
     if (patch.subscriptionEndsAt !== undefined) update.subscriptionEndsAt = patch.subscriptionEndsAt.slice(0, 30);
     if (patch.subscriptionLabel !== undefined) update.subscriptionLabel = patch.subscriptionLabel.slice(0, 40);
+    if (patch.reminder14SentFor !== undefined) update.reminder14SentFor = patch.reminder14SentFor.slice(0, 30);
+    if (patch.reminder3SentFor !== undefined) update.reminder3SentFor = patch.reminder3SentFor.slice(0, 30);
+    if (patch.subscriptionStatus === 'exempt' || patch.subscriptionStatus === 'unclaimed') {
+      update.subscriptionExpiresAt = deleteField();
+    } else if (patch.subscriptionStatus === 'trial' && patch.trialEndsAt) {
+      const ts = isoDateToBaghdadExpiryTimestamp(patch.trialEndsAt);
+      if (ts) update.subscriptionExpiresAt = ts;
+    } else if (patch.subscriptionStatus === 'active' && patch.subscriptionEndsAt) {
+      const ts = isoDateToBaghdadExpiryTimestamp(patch.subscriptionEndsAt);
+      if (ts) update.subscriptionExpiresAt = ts;
+    } else if (patch.subscriptionStatus === 'expired') {
+      const refIso = patch.subscriptionEndsAt || patch.trialEndsAt;
+      const ts = isoDateToBaghdadExpiryTimestamp(refIso);
+      if (ts) update.subscriptionExpiresAt = ts;
+    }
     await updateDoc(doc(db, 'suppliers', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `suppliers/${safeId}`);
@@ -2621,6 +2692,9 @@ export async function adminUpdateCafeInCloud(cafeId: string, patch: Partial<Cafe
     if (patch.instagram !== undefined) update.instagram = patch.instagram.trim().slice(0, 120);
     if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
     if (patch.status !== undefined) update.status = patch.status;
+    if (patch.plan === 'free' || patch.plan === 'premium') {
+      update.plan = patch.plan;
+    }
     if (isValidIraqCoords(patch.lat, patch.lng)) {
       update.lat = Number(patch.lat);
       update.lng = Number(patch.lng);
@@ -2910,12 +2984,14 @@ export interface PublicLiveCallbacks {
   onEvents: (items: EventItem[]) => void;
   onContests: (items: Contest[]) => void;
   onLessons: (items: Lesson[]) => void;
+  onError?: (err: Error, label: string) => void;
 }
 
 export function subscribePublicDirectoryLive(callbacks: PublicLiveCallbacks): Unsubscribe {
   const unsubs: Unsubscribe[] = [];
   const onErr = (label: string) => (err: Error) => {
     console.warn(`[live:${label}]`, err.message);
+    callbacks.onError?.(err, label);
   };
 
   let cafesReady = false;
@@ -3256,6 +3332,7 @@ export interface AuthenticatedLiveCallbacks {
   onExpertRequests: (items: ExpertRequest[]) => void;
   onOwnershipClaims?: (items: OwnershipClaim[]) => void;
   onPlaceAuditLogs?: (items: PlaceAuditLog[]) => void;
+  onError?: (err: Error, label: string) => void;
 }
 
 export function subscribeAuthenticatedLive(
@@ -3271,6 +3348,7 @@ export function subscribeAuthenticatedLive(
     hasAdminPermission(adminProfile, 'manage_roasteries');
   const onErr = (label: string) => (err: Error) => {
     console.warn(`[live-auth:${label}]`, err.message);
+    callbacks.onError?.(err, label);
   };
 
   let postsReady = false;

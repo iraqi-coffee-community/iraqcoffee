@@ -359,6 +359,15 @@ export const PlaceOwnershipBar: React.FC<PlaceOwnershipBarProps> = ({
                 <p className="text-xs text-[#7A675C]">
                   رقم الهاتف وصورة الإثبات تظهر لإدارة المجتمع فقط للتحقق من الملكية.
                 </p>
+                {entityType === 'cafe' ? (
+                  <p className="mt-1.5 inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-bold">
+                    تسجيل الكافيه مجاني، وبدون اشتراك شهري
+                  </p>
+                ) : (
+                  <p className="mt-1.5 inline-flex items-center px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/50 text-[#6F4F0F] text-[11px] font-semibold">
+                    استلام الصفحة مجاني، وتبدأ بعدها فترة 3 أشهر مجانية.
+                  </p>
+                )}
               </div>
               <button
                 type="button"

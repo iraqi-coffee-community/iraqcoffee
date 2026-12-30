@@ -278,6 +278,11 @@ export function isCafeOfferExpired(
 }
 
 /**
+ * Rule 10ج.ب: Cafes can publish up to 5 active offers for free (never gated behind a subscription).
+ */
+export const CAFE_FREE_MAX_ACTIVE_OFFERS = 5;
+
+/**
  * Returns only active (non-expired) offers for a cafe.
  */
 export function getActiveCafeOffers<T extends { validUntil?: string }>(
@@ -680,37 +685,125 @@ export function calculateSupplierTrialEndDate(fromIso?: string): string {
   return end.toISOString().slice(0, 10);
 }
 
-/**
- * Evaluates a supplier's trial/subscription status and remaining days.
- */
-export function getSupplierSubscriptionInfo(
-  supplier: Supplier,
-  todayIso: string = getBaghdadDateIso()
-): {
-  status: 'unclaimed' | 'trial' | 'active' | 'expired';
+export interface SubscribablePlaceLike {
+  id: string;
+  name: string;
+  ownerUid?: string | null;
+  ownerMemberId?: string | null;
+  ownership?: 'unclaimed' | 'claim_pending' | 'claimed';
+  isOfficialSponsor?: boolean;
+  claimedAt?: string;
+  monthlyPlanIQD?: number;
+  subscriptionStatus?: 'unclaimed' | 'trial' | 'active' | 'expired' | 'exempt';
+  trialEndsAt?: string;
+  subscriptionEndsAt?: string;
+  subscriptionLabel?: string;
+  reminder14SentFor?: string;
+  reminder3SentFor?: string;
+  createdAt?: string;
+}
+
+export interface PlaceSubscriptionInfo {
+  status: 'unclaimed' | 'trial' | 'active' | 'expired' | 'exempt';
   daysRemaining: number;
   expiryDate?: string;
   label: string;
-} {
-  // Rule 7.ل: 3-month free trial starts ONLY when an owner claims the supplier page
-  const isUnclaimed =
-    supplier.ownership === 'unclaimed' ||
-    supplier.ownership === 'claim_pending' ||
-    (!supplier.ownerMemberId && supplier.subscriptionStatus !== 'active');
+  isExempt: boolean;
+  canAddContent: boolean;
+  reminderMilestone: '14d' | '3d' | null;
+}
 
-  if (isUnclaimed && supplier.subscriptionStatus !== 'active') {
+/**
+ * Rule 10ج.ل: "محمصة طن بن" and "محمصة طن بن – توريد الجملة" are permanently exempt
+ * from subscription requirements as the official sponsor.
+ */
+export function isSubscriptionExemptPlace(
+  entityType: 'supplier' | 'roastery',
+  place: Pick<SubscribablePlaceLike, 'id' | 'name' | 'isOfficialSponsor' | 'subscriptionStatus'>
+): boolean {
+  if (place.subscriptionStatus === 'exempt') return true;
+  const normalized = (place.name || '').trim().toLowerCase();
+  if (entityType === 'roastery') {
+    return (
+      place.isOfficialSponsor === true ||
+      place.id === 'r-tonbon' ||
+      normalized === 'محمصة طن بن' ||
+      normalized.includes('محمصة طن بن') ||
+      normalized.includes('tonbon')
+    );
+  }
+  return (
+    normalized.includes('محمصة طن بن') &&
+    (normalized.includes('الجملة') || normalized.includes('توريد') || normalized.includes('جملة'))
+  );
+}
+
+/**
+ * Computes which reminder milestone (14 days or 3 days before expiry) should fire
+ * for an active or trial subscription (Rule 10ج.ط).
+ */
+export function computeSubscriptionReminderMilestone(
+  status: PlaceSubscriptionInfo['status'],
+  daysRemaining: number,
+  expiryDate: string | undefined,
+  reminder14SentFor?: string,
+  reminder3SentFor?: string
+): '14d' | '3d' | null {
+  if ((status !== 'trial' && status !== 'active') || !expiryDate) return null;
+  if (daysRemaining >= 0 && daysRemaining <= 3) {
+    return reminder3SentFor === expiryDate ? null : '3d';
+  }
+  if (daysRemaining > 3 && daysRemaining <= 14) {
+    return reminder14SentFor === expiryDate ? null : '14d';
+  }
+  return null;
+}
+
+/**
+ * Unified subscription evaluator for BOTH Suppliers and Roasteries (Rules 10ج.و–10ج.ل):
+ * - Official sponsor ("محمصة طن بن" & "محمصة طن بن – توريد الجملة") -> permanently exempt
+ * - Unclaimed admin-added places -> visible without subscription; 3-month trial starts only on claim
+ * - Trial / Active -> tracks remaining days and 14d/3d expiry reminders
+ * - Expired -> page & existing data remain visible; adding NEW crops/posts is paused until renewal
+ */
+export function getPlaceSubscriptionInfo(
+  entityType: 'supplier' | 'roastery',
+  place: SubscribablePlaceLike,
+  todayIso: string = getBaghdadDateIso()
+): PlaceSubscriptionInfo {
+  if (isSubscriptionExemptPlace(entityType, place)) {
+    return {
+      status: 'exempt',
+      daysRemaining: 9999,
+      label: 'معفى من الاشتراك (الراعي الرسمي)',
+      isExempt: true,
+      canAddContent: true,
+      reminderMilestone: null,
+    };
+  }
+
+  const ownerId = place.ownerUid !== undefined ? place.ownerUid : place.ownerMemberId;
+  const isUnclaimed =
+    place.ownership === 'unclaimed' ||
+    place.ownership === 'claim_pending' ||
+    (!ownerId && place.subscriptionStatus !== 'active' && place.subscriptionStatus !== 'expired');
+
+  if (isUnclaimed && place.subscriptionStatus !== 'active') {
     return {
       status: 'unclaimed',
       daysRemaining: 90,
-      label: 'بانتظار استلام المالك — تبدأ فترة الـ 3 أشهر المجانية عند الاستلام',
+      label: 'بلا اشتراك حالياً — تبدأ فترة الـ 3 أشهر المجانية عند استلام المالك',
+      isExempt: false,
+      canAddContent: true,
+      reminderMilestone: null,
     };
   }
 
   const todayMs = new Date(`${todayIso}T00:00:00Z`).getTime();
-  const status = supplier.subscriptionStatus || 'trial';
+  const status = place.subscriptionStatus || 'trial';
 
   if (status === 'active') {
-    const expiry = supplier.subscriptionEndsAt;
+    const expiry = place.subscriptionEndsAt;
     const days = expiry ? Math.ceil((new Date(`${expiry}T00:00:00Z`).getTime() - todayMs) / 86400000) : 30;
     if (expiry && days < 0) {
       return {
@@ -718,13 +811,30 @@ export function getSupplierSubscriptionInfo(
         daysRemaining: 0,
         expiryDate: expiry,
         label: 'انتهى الاشتراك — بانتظار التجديد',
+        isExempt: false,
+        canAddContent: false,
+        reminderMilestone: null,
       };
     }
+    const safeDays = Math.max(0, days);
+    const feeText =
+      place.monthlyPlanIQD && place.monthlyPlanIQD > 0
+        ? `${formatIQD(place.monthlyPlanIQD)} ${place.subscriptionLabel || 'شهرياً'}`
+        : place.subscriptionLabel || 'مفعّل';
     return {
       status: 'active',
-      daysRemaining: Math.max(0, days),
+      daysRemaining: safeDays,
       expiryDate: expiry,
-      label: `اشتراك مفعل (${formatIQD(supplier.monthlyPlanIQD)} ${supplier.subscriptionLabel || 'شهرياً'})`,
+      label: `اشتراك مفعّل (${feeText})`,
+      isExempt: false,
+      canAddContent: true,
+      reminderMilestone: computeSubscriptionReminderMilestone(
+        'active',
+        safeDays,
+        expiry,
+        place.reminder14SentFor,
+        place.reminder3SentFor
+      ),
     };
   }
 
@@ -732,13 +842,17 @@ export function getSupplierSubscriptionInfo(
     return {
       status: 'expired',
       daysRemaining: 0,
-      expiryDate: supplier.subscriptionEndsAt || supplier.trialEndsAt,
-      label: 'انتهت الفترة المجانية — يتطلب تفعيل اشتراك من الإدارة',
+      expiryDate: place.subscriptionEndsAt || place.trialEndsAt,
+      label: 'انتهت فترة الاشتراك — تتوقف إضافة المحتوى الجديد فقط حتى التفعيل',
+      isExempt: false,
+      canAddContent: false,
+      reminderMilestone: null,
     };
   }
 
+  // If self-registered and still pending admin approval without a trialEndsAt yet, countdown has not started (10ج.ز)
   const trialEnd =
-    supplier.trialEndsAt || calculateSupplierTrialEndDate(supplier.claimedAt || supplier.createdAt);
+    place.trialEndsAt || calculateSupplierTrialEndDate(place.claimedAt || place.createdAt);
   const days = Math.ceil((new Date(`${trialEnd}T00:00:00Z`).getTime() - todayMs) / 86400000);
   if (days < 0) {
     return {
@@ -746,6 +860,9 @@ export function getSupplierSubscriptionInfo(
       daysRemaining: 0,
       expiryDate: trialEnd,
       label: 'انتهت فترة الـ 3 أشهر المجانية — بانتظار تحديد الاشتراك',
+      isExempt: false,
+      canAddContent: false,
+      reminderMilestone: null,
     };
   }
   return {
@@ -753,7 +870,36 @@ export function getSupplierSubscriptionInfo(
     daysRemaining: days,
     expiryDate: trialEnd,
     label: `فترة مجانية (3 أشهر) — متبقي ${days} يوم`,
+    isExempt: false,
+    canAddContent: true,
+    reminderMilestone: computeSubscriptionReminderMilestone(
+      'trial',
+      days,
+      trialEnd,
+      place.reminder14SentFor,
+      place.reminder3SentFor
+    ),
   };
+}
+
+/**
+ * Evaluates a supplier's trial/subscription status and remaining days (thin wrapper over unified evaluator).
+ */
+export function getSupplierSubscriptionInfo(
+  supplier: Supplier,
+  todayIso: string = getBaghdadDateIso()
+): PlaceSubscriptionInfo {
+  return getPlaceSubscriptionInfo('supplier', supplier, todayIso);
+}
+
+/**
+ * Evaluates a roastery's trial/subscription status and remaining days.
+ */
+export function getRoasterySubscriptionInfo(
+  roastery: Roastery,
+  todayIso: string = getBaghdadDateIso()
+): PlaceSubscriptionInfo {
+  return getPlaceSubscriptionInfo('roastery', roastery, todayIso);
 }
 
 /**

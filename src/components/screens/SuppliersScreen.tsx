@@ -485,7 +485,9 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
               </div>
               <span
                 className={`px-2.5 py-1 rounded-lg font-bold text-[11px] ${
-                  subInfo.status === 'unclaimed'
+                  subInfo.status === 'exempt'
+                    ? 'bg-[#FDF6E7] text-[#8E5B00] border border-[#C49A3F]/60'
+                    : subInfo.status === 'unclaimed'
                     ? 'bg-[#F6EDE0] text-[#7A675C]'
                     : subInfo.status === 'trial'
                     ? 'bg-[#C49A3F]/25 text-[#6F4F0F]'
@@ -494,7 +496,9 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
                     : 'bg-red-100 text-[#8E1B1B]'
                 }`}
               >
-                {subInfo.status === 'unclaimed'
+                {subInfo.status === 'exempt'
+                  ? 'معفى من الاشتراك'
+                  : subInfo.status === 'unclaimed'
                   ? 'تبدأ عند الاستلام'
                   : subInfo.status === 'trial'
                   ? '3 أشهر مجانية'
@@ -504,17 +508,31 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
               </span>
             </div>
 
+            {!subInfo.canAddContent && !hasAdminPerm('manage_suppliers') && (
+              <p className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 border border-[#8E1B1B]/20 rounded-xl px-3 py-2 leading-relaxed">
+                انتهت فترة الاشتراك الحالية. تبقى صفحتك ومنشوراتك الحالية ظاهرة بالكامل للزوار، وتتوقف إضافة منتجات وعروض جديدة فقط حتى تجديد الاشتراك مع الإدارة.
+              </p>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={!subInfo.canAddContent && !hasAdminPerm('manage_suppliers')}
                 onClick={() => {
+                  if (!subInfo.canAddContent && !hasAdminPerm('manage_suppliers')) return;
                   setShowPostForm((v) => !v);
                   setShowLocationProposal(false);
                 }}
-                className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] flex items-center justify-center gap-1.5"
+                className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4" />
-                <span>{showPostForm ? 'إغلاق نموذج النشر' : 'نشر عرض خاص / وصل حديثاً / خدمة'}</span>
+                <span>
+                  {!subInfo.canAddContent && !hasAdminPerm('manage_suppliers')
+                    ? 'النشر متوقف حتى التجديد'
+                    : showPostForm
+                    ? 'إغلاق نموذج النشر'
+                    : 'نشر عرض خاص / وصل حديثاً / خدمة'}
+                </span>
               </button>
               <button
                 type="button"
@@ -588,7 +606,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
               </form>
             )}
 
-            {showPostForm && (
+            {showPostForm && (subInfo.canAddContent || hasAdminPerm('manage_suppliers')) && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();

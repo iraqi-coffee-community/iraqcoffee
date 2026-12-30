@@ -110,6 +110,8 @@ export interface PlaceAuditLog {
   createdAt: string;
 }
 
+export type PlaceSubscriptionStatus = 'unclaimed' | 'trial' | 'active' | 'expired' | 'exempt';
+
 export interface Roastery {
   id: string;
   name: string;
@@ -126,6 +128,14 @@ export interface Roastery {
   addedByAdminUid?: string;
   ownership?: PlaceOwnershipStatus;
   managers?: string[];
+  claimedAt?: string;
+  monthlyPlanIQD?: number;
+  subscriptionStatus?: PlaceSubscriptionStatus;
+  trialEndsAt?: string;
+  subscriptionEndsAt?: string;
+  subscriptionLabel?: string;
+  reminder14SentFor?: string;
+  reminder3SentFor?: string;
   status: PlaceStatus;
   createdAt: string;
 }
@@ -312,6 +322,8 @@ export interface CafeOffer {
   createdAt: string;
 }
 
+export type CafePlan = 'free' | 'premium';
+
 export interface Cafe {
   id: string;
   name: string;
@@ -320,6 +332,7 @@ export interface Cafe {
   about: string;
   specialty: string;
   cafeType?: CafeType;
+  plan?: CafePlan; // free by default; changeable ONLY by Super Admin (10ج.د)
   publicPhone?: string; // Public phone for customers & delivery
   parentCafeId?: string; // Links branch cafes to a main cafe
   photo?: string;
@@ -353,7 +366,7 @@ export interface SupplierPost {
   createdAt: string;
 }
 
-export type SupplierSubscriptionStatus = 'unclaimed' | 'trial' | 'active' | 'expired';
+export type SupplierSubscriptionStatus = PlaceSubscriptionStatus;
 
 export interface Supplier {
   id: string;
@@ -375,10 +388,12 @@ export interface Supplier {
   proposedLng?: number;
   proposedLocationAt?: string;
   monthlyPlanIQD: number;
-  subscriptionStatus?: SupplierSubscriptionStatus;
-  trialEndsAt?: string; // ISO YYYY-MM-DD (3 months free starting from ownership claim)
+  subscriptionStatus?: PlaceSubscriptionStatus;
+  trialEndsAt?: string; // ISO YYYY-MM-DD (3 months free starting from ownership claim or approval)
   subscriptionEndsAt?: string; // ISO YYYY-MM-DD (admin-configured paid plan)
   subscriptionLabel?: string; // e.g. 'شهرياً' / 'ربع سنوي' / 'سنوياً'
+  reminder14SentFor?: string;
+  reminder3SentFor?: string;
   posts?: SupplierPost[];
   status: PlaceStatus;
   createdAt: string;

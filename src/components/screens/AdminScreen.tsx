@@ -26,7 +26,8 @@ import {
   generateMembersCsv,
   generateMembersExcelTsv,
   getAllowedAdminTabs,
-  getSupplierSubscriptionInfo,
+  getPlaceSubscriptionInfo,
+  isSubscriptionExemptPlace,
   isTonBonRoastery,
 } from '../../lib/coffeeLogic';
 import {
@@ -41,8 +42,9 @@ import {
   ExpertSpecialty,
   IraqiGovernorate,
   MemberLevel,
+  PlaceSubscriptionStatus,
+  Roastery,
   Supplier,
-  SupplierSubscriptionStatus,
 } from '../../types';
 import { isValidIraqCoords } from '../../config/mapConfig';
 import { EmptyState } from '../ui/StateViews';
@@ -54,50 +56,81 @@ import { AdminStaffManager } from '../admin/AdminStaffManager';
 import { AdminUnifiedCreateModal } from '../admin/AdminUnifiedCreateModal';
 import { CropForm } from '../admin/CropForm';
 
-const SupplierSubscriptionRow: React.FC<{
-  supplier: Supplier;
+function addMonthsToDateIso(baseIso: string, months: number): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(baseIso)
+    ? new Date(`${baseIso}T12:00:00+03:00`)
+    : new Date();
+  const next = new Date(base);
+  next.setMonth(next.getMonth() + months);
+  return getBaghdadDateIso(next);
+}
+
+const PlaceSubscriptionRow: React.FC<{
+  entityType: 'supplier' | 'roastery';
+  place: Supplier | Roastery;
   onSave: (
+    entityType: 'supplier' | 'roastery',
     id: string,
     patch: {
-      subscriptionStatus: SupplierSubscriptionStatus;
+      subscriptionStatus: PlaceSubscriptionStatus;
       monthlyPlanIQD: number;
       subscriptionLabel?: string;
       subscriptionEndsAt?: string;
       trialEndsAt?: string;
     }
   ) => void;
-}> = ({ supplier, onSave }) => {
-  const info = getSupplierSubscriptionInfo(supplier);
-  const [status, setStatus] = useState<SupplierSubscriptionStatus>(supplier.subscriptionStatus || 'trial');
-  const [priceIQD, setPriceIQD] = useState<string>(String(supplier.monthlyPlanIQD || 50000));
-  const [label, setLabel] = useState<string>(supplier.subscriptionLabel || 'شهرياً');
+}> = ({ entityType, place, onSave }) => {
+  const info = getPlaceSubscriptionInfo(entityType, place);
+  const isExempt = isSubscriptionExemptPlace(entityType, place);
+  const [status, setStatus] = useState<PlaceSubscriptionStatus>(
+    isExempt ? 'exempt' : place.subscriptionStatus || info.status
+  );
+  const [priceIQD, setPriceIQD] = useState<string>(String(place.monthlyPlanIQD ?? 0));
+  const [label, setLabel] = useState<string>(place.subscriptionLabel || 'شهرياً');
   const [endDate, setEndDate] = useState<string>(
-    (status === 'trial' ? supplier.trialEndsAt : supplier.subscriptionEndsAt) ||
-      supplier.subscriptionEndsAt ||
-      supplier.trialEndsAt ||
+    (status === 'trial' ? place.trialEndsAt : place.subscriptionEndsAt) ||
+      place.subscriptionEndsAt ||
+      place.trialEndsAt ||
       ''
   );
 
   const badgeClass =
-    info.status === 'trial'
+    info.status === 'exempt'
+      ? 'bg-[#FDF6E7] text-[#8E5B00] border-[#C49A3F]'
+      : info.status === 'unclaimed'
+      ? 'bg-[#F6EDE0] text-[#7A675C] border-[#E6D8C6]'
+      : info.status === 'trial'
       ? 'bg-[#FFF5DC] text-[#8E5B00] border-[#C49A3F]/50'
       : info.status === 'active'
       ? 'bg-[#E6F4EA] text-[#1E6B3A] border-[#1E6B3A]/30'
       : 'bg-[#FBEAEA] text-[#8E1B1B] border-[#8E1B1B]/30';
 
+  const subtitle =
+    entityType === 'supplier'
+      ? `${(place as Supplier).governorate} · ${(place as Supplier).category}`
+      : `${(place as Roastery).city} · محمصة`;
+
+  const applyQuickExtend = (months: number, nextStatus: PlaceSubscriptionStatus) => {
+    const today = getBaghdadDateIso();
+    const anchor = endDate && endDate > today ? endDate : today;
+    setEndDate(addMonthsToDateIso(anchor, months));
+    setStatus(nextStatus);
+  };
+
   return (
     <div
-      data-testid={`admin-supplier-sub-${supplier.id}`}
+      data-testid={`admin-place-sub-${entityType}-${place.id}`}
       className="p-3.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2.5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="text-sm font-bold text-[#2A1A14]">
-            {supplier.name} · <span className="text-[#8E1B1B]">{supplier.category}</span>
+          <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-[#2A1A14]">
+            <span className="px-2 py-0.5 rounded-md bg-white border border-[#E6D8C6] text-[10px] font-bold text-[#8E1B1B]">
+              {entityType === 'roastery' ? 'محمصة' : 'مجهّز'}
+            </span>
+            <span>{place.name}</span>
           </div>
-          <div className="text-xs text-[#7A675C]">
-            {supplier.governorate} {supplier.address ? `· ${supplier.address}` : ''}
-          </div>
+          <div className="text-xs text-[#7A675C] mt-0.5">{subtitle}</div>
         </div>
         <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${badgeClass}`}>
           {info.label}
@@ -105,79 +138,112 @@ const SupplierSubscriptionRow: React.FC<{
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-        <div>
-          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">حالة الاشتراك</label>
-          <select
-            aria-label={`حالة اشتراك ${supplier.name}`}
-            value={status}
-            onChange={(e) => setStatus(e.target.value as SupplierSubscriptionStatus)}
-            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
-          >
-            <option value="trial">تجربة مجانية (3 أشهر)</option>
-            <option value="active">اشتراك مفعل</option>
-            <option value="expired">منتهي / متوقف</option>
-          </select>
+      {isExempt ? (
+        <div className="p-2.5 rounded-lg bg-[#FFFDF9] border border-[#C49A3F]/50 text-xs text-[#6F4F0F] font-semibold">
+          الراعي الرسمي للمجتمع — معفى دائماً من نظام الاشتراك والانتهاء.
         </div>
-        <div>
-          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">السعر (د.ع)</label>
-          <input
-            type="number"
-            min={0}
-            step={5000}
-            aria-label={`سعر اشتراك ${supplier.name}`}
-            value={priceIQD}
-            onChange={(e) => setPriceIQD(e.target.value)}
-            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs tabular-nums"
-          />
-        </div>
-        <div>
-          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">فترة الاشتراك</label>
-          <select
-            aria-label={`فترة اشتراك ${supplier.name}`}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
-          >
-            <option value="شهرياً">شهرياً</option>
-            <option value="كل 3 أشهر">كل 3 أشهر</option>
-            <option value="نصف سنوي">نصف سنوي</option>
-            <option value="سنوياً">سنوياً</option>
-          </select>
-        </div>
-        <div>
-          <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">تاريخ الانتهاء</label>
-          <input
-            type="date"
-            aria-label={`تاريخ انتهاء اشتراك ${supplier.name}`}
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs tabular-nums"
-          />
-        </div>
-      </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">حالة الاشتراك</label>
+              <select
+                aria-label={`حالة اشتراك ${place.name}`}
+                value={status}
+                onChange={(e) => setStatus(e.target.value as PlaceSubscriptionStatus)}
+                className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
+              >
+                <option value="unclaimed">بلا مالك (تبدأ عند الاستلام)</option>
+                <option value="trial">تجربة مجانية (3 أشهر)</option>
+                <option value="active">اشتراك مفعّل</option>
+                <option value="expired">منتهي (إيقاف الإضافة فقط)</option>
+                <option value="exempt">معفى من الاشتراك</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">السعر (د.ع)</label>
+              <input
+                type="number"
+                min={0}
+                step={5000}
+                aria-label={`سعر اشتراك ${place.name}`}
+                value={priceIQD}
+                onChange={(e) => setPriceIQD(e.target.value)}
+                className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">فترة الاشتراك</label>
+              <select
+                aria-label={`فترة اشتراك ${place.name}`}
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
+              >
+                <option value="شهرياً">شهرياً</option>
+                <option value="كل 3 أشهر">كل 3 أشهر</option>
+                <option value="نصف سنوي">نصف سنوي</option>
+                <option value="سنوياً">سنوياً</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#7A675C] mb-1">تاريخ الانتهاء</label>
+              <input
+                type="date"
+                aria-label={`تاريخ انتهاء اشتراك ${place.name}`}
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs tabular-nums"
+              />
+            </div>
+          </div>
 
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <span className="text-[11px] text-[#7A675C]">
-          القيمة المحددة: <strong className="text-[#2A1A14] tabular-nums">{formatIQD(Number(priceIQD) || 0)}</strong> / {label}
-        </span>
-        <button
-          type="button"
-          onClick={() =>
-            onSave(supplier.id, {
-              subscriptionStatus: status,
-              monthlyPlanIQD: Math.max(0, Number(priceIQD) || 0),
-              subscriptionLabel: label,
-              ...(status === 'trial'
-                ? { trialEndsAt: endDate || supplier.trialEndsAt }
-                : { subscriptionEndsAt: endDate || supplier.subscriptionEndsAt }),
-            })
-          }
-          className="min-h-[40px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold hover:bg-[#3d281f]"
-        >
-          حفظ الاشتراك
-        </button>
-      </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyQuickExtend(1, 'active')}
+                className="min-h-[32px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-[11px] font-semibold text-[#2A1A14] hover:border-[#C49A3F]"
+              >
+                + شهر
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickExtend(3, 'active')}
+                className="min-h-[32px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-[11px] font-semibold text-[#2A1A14] hover:border-[#C49A3F]"
+              >
+                + 3 أشهر
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickExtend(12, 'active')}
+                className="min-h-[32px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-[11px] font-semibold text-[#2A1A14] hover:border-[#C49A3F]"
+              >
+                + سنة
+              </button>
+              <span className="text-[11px] text-[#7A675C] ms-1">
+                القيمة: <strong className="text-[#2A1A14] tabular-nums">{formatIQD(Number(priceIQD) || 0)}</strong> / {label}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onSave(entityType, place.id, {
+                  subscriptionStatus: status,
+                  monthlyPlanIQD: Math.max(0, Number(priceIQD) || 0),
+                  subscriptionLabel: label,
+                  ...(status === 'trial'
+                    ? { trialEndsAt: endDate || place.trialEndsAt }
+                    : { subscriptionEndsAt: endDate || place.subscriptionEndsAt }),
+                })
+              }
+              className="min-h-[40px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold hover:bg-[#3d281f]"
+            >
+              حفظ الاشتراك
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 };
@@ -209,7 +275,7 @@ export const AdminScreen: React.FC = () => {
     adminResolveCafeLocationProposal,
     adminSetSupplierStatus,
     adminResolveSupplierLocationProposal,
-    adminUpdateSupplierSubscription,
+    adminUpdatePlaceSubscription,
     adminSetConsultationStatus,
     adminApprovePremiumRequest,
     adminResolveReport,
@@ -249,6 +315,8 @@ export const AdminScreen: React.FC = () => {
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('الكل');
   const [govFilter, setGovFilter] = useState('الكل');
+  const [subTypeFilter, setSubTypeFilter] = useState<'all' | 'roastery' | 'supplier'>('all');
+  const [subStatusFilter, setSubStatusFilter] = useState<'all' | PlaceSubscriptionStatus>('all');
   const [pointsDraft, setPointsDraft] = useState<Record<string, string>>({});
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
   const [editingExpertMemberId, setEditingExpertMemberId] = useState<string | null>(null);
@@ -329,6 +397,23 @@ export const AdminScreen: React.FC = () => {
   const cafeLocationProposals = cafes.filter((c) => isValidIraqCoords(c.proposedLat, c.proposedLng));
   const supplierLocationProposals = suppliers.filter((s) => isValidIraqCoords(s.proposedLat, s.proposedLng));
   const approvedSuppliers = suppliers.filter((s) => s.status === 'approved');
+  const approvedRoasteries = roasteries.filter((r) => r.status === 'approved');
+  const unifiedSubItems = useMemo(() => {
+    const list: Array<{ entityType: 'supplier' | 'roastery'; place: Supplier | Roastery }> = [];
+    if (canRoasteries) {
+      approvedRoasteries.forEach((r) => list.push({ entityType: 'roastery', place: r }));
+    }
+    if (canSuppliers) {
+      approvedSuppliers.forEach((s) => list.push({ entityType: 'supplier', place: s }));
+    }
+    return list.filter(({ entityType, place }) => {
+      if (subTypeFilter !== 'all' && entityType !== subTypeFilter) return false;
+      if (subStatusFilter !== 'all' && getPlaceSubscriptionInfo(entityType, place).status !== subStatusFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [canRoasteries, canSuppliers, approvedRoasteries, approvedSuppliers, subTypeFilter, subStatusFilter]);
   const pendingPremium = premiumRequests.filter((p) => p.status === 'pending');
   const pendingExpertRequests = expertRequests.filter((r) => r.status === 'pending');
   const pendingConsults = consultations.filter((c) => c.status === 'pending');
@@ -1311,28 +1396,75 @@ export const AdminScreen: React.FC = () => {
               </div>
             )}
 
-          {/* Manage Approved Suppliers Subscriptions */}
-          {canSuppliers && (
+          {/* Unified Roasteries & Suppliers Subscriptions Panel (10ج.و, 10ج.ل) */}
+          {(canSuppliers || canRoasteries) && (
           <div
             data-testid="admin-supplier-subscriptions"
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
           >
-            <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#C49A3F]" />
-              إدارة اشتراكات المجهّزين ({approvedSuppliers.length})
-            </h3>
-            <p className="text-xs text-[#7A675C]">
-              تحكم بقيمة الاشتراك وفترته وحالته لكل مجهّز بعد انتهاء الـ 3 أشهر المجانية.
-            </p>
-            {approvedSuppliers.length === 0 ? (
-              <p className="text-xs text-[#7A675C]">لا يوجد مجهّزون منشورون حالياً.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-heading text-sm font-bold text-[#8E1B1B] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-[#C49A3F]" />
+                  لوحة اشتراكات المجهّزين والمحامص ({unifiedSubItems.length})
+                </h3>
+                <p className="text-xs text-[#7A675C]">
+                  نظام موحّد للمحامص والمجهّزين: أول 3 أشهر مجاناً بعد الموافقة أو استلام الصفحة، ثم تحدّد الإدارة قيمة وفترة الاشتراك. عند الانتهاء تبقى الصفحة والمحتوى الحالي ظاهراً وتتوقف إضافة محتوى جديد فقط.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {canRoasteries && canSuppliers && (
+                <div className="inline-flex rounded-xl bg-[#F6EDE0] p-1 border border-[#E6D8C6] text-xs font-semibold">
+                  {(
+                    [
+                      ['all', 'الكل'],
+                      ['roastery', `المحامص (${approvedRoasteries.length})`],
+                      ['supplier', `المجهّزون (${approvedSuppliers.length})`],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setSubTypeFilter(key)}
+                      className={`px-3 min-h-[34px] rounded-lg transition-colors ${
+                        subTypeFilter === key
+                          ? 'bg-[#8E1B1B] text-white'
+                          : 'text-[#2A1A14] hover:text-[#8E1B1B]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <select
+                aria-label="تصفية الاشتراكات حسب الحالة"
+                value={subStatusFilter}
+                onChange={(e) => setSubStatusFilter(e.target.value as 'all' | PlaceSubscriptionStatus)}
+                className="min-h-[38px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold text-[#2A1A14]"
+              >
+                <option value="all">كل حالات الاشتراك</option>
+                <option value="trial">مجاني (3 أشهر)</option>
+                <option value="active">اشتراك مفعّل</option>
+                <option value="expired">منتهي</option>
+                <option value="unclaimed">بلا مالك</option>
+                <option value="exempt">معفى (الراعي الرسمي)</option>
+              </select>
+            </div>
+
+            {unifiedSubItems.length === 0 ? (
+              <p className="text-xs text-[#7A675C]">لا توجد محامص أو مجهّزون مطابقون للتصفية الحالية.</p>
             ) : (
               <div className="space-y-3">
-                {approvedSuppliers.map((sup) => (
-                  <SupplierSubscriptionRow
-                    key={sup.id}
-                    supplier={sup}
-                    onSave={adminUpdateSupplierSubscription}
+                {unifiedSubItems.map(({ entityType, place }) => (
+                  <PlaceSubscriptionRow
+                    key={`${entityType}_${place.id}`}
+                    entityType={entityType}
+                    place={place}
+                    onSave={adminUpdatePlaceSubscription}
                   />
                 ))}
               </div>

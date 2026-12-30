@@ -393,6 +393,8 @@ export function parsePlacesCsv(
           ownerUid: null,
           ownership: 'unclaimed',
           managers: [],
+          monthlyPlanIQD: 0,
+          subscriptionStatus: 'unclaimed',
           status: 'draft',
         },
       });

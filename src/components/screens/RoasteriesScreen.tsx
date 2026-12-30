@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Award,
   BadgeCheck,
+  CalendarClock,
   CheckCircle2,
   Coffee,
   Edit3,
@@ -17,7 +18,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
-import { formatIQD, sortRoasteriesSponsorFirst, validateIraqiPhone } from '../../lib/coffeeLogic';
+import {
+  formatIQD,
+  getRoasterySubscriptionInfo,
+  sortRoasteriesSponsorFirst,
+  validateIraqiPhone,
+} from '../../lib/coffeeLogic';
 import { compressImageFile } from '../../lib/imageUpload';
 import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
@@ -414,6 +420,60 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
           editLabel="تعديل بيانات المحمصة"
         />
 
+        {/* ROASTERY SUBSCRIPTION STATUS CARD (Owners / Managers / Admins — 10ج.و, 10ج.ي, 10ج.ل) */}
+        {canManageRoastery && (() => {
+          const roasterySubInfo = getRoasterySubscriptionInfo(selectedRoastery);
+          const isRoasteryAdmin = hasAdminPerm('manage_roasteries');
+          const badgeClass =
+            roasterySubInfo.status === 'exempt'
+              ? 'bg-[#FDF6E7] text-[#8E5B00] border border-[#C49A3F]/60'
+              : roasterySubInfo.status === 'unclaimed'
+              ? 'bg-[#F6EDE0] text-[#7A675C]'
+              : roasterySubInfo.status === 'trial'
+              ? 'bg-[#C49A3F]/25 text-[#6F4F0F]'
+              : roasterySubInfo.status === 'active'
+              ? 'bg-emerald-100 text-emerald-900'
+              : 'bg-red-100 text-[#8E1B1B]';
+          const badgeText =
+            roasterySubInfo.status === 'exempt'
+              ? 'معفى من الاشتراك'
+              : roasterySubInfo.status === 'unclaimed'
+              ? 'تبدأ عند الاستلام'
+              : roasterySubInfo.status === 'trial'
+              ? '3 أشهر مجانية'
+              : roasterySubInfo.status === 'active'
+              ? 'اشتراك فعّال'
+              : 'منتهي';
+          return (
+            <div
+              data-testid="roastery-subscription-card"
+              className="p-3.5 rounded-2xl bg-[#FFFDF9] border border-[#E6D8C6] space-y-2 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#8E1B1B] shrink-0" />
+                  <div>
+                    <span className="font-bold text-[#2A1A14] block">{roasterySubInfo.label}</span>
+                    {roasterySubInfo.expiryDate && (
+                      <span className="text-[11px] text-[#7A675C] tabular-nums">
+                        تاريخ الانتهاء: {roasterySubInfo.expiryDate}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className={`px-2.5 py-1 rounded-lg font-bold text-[11px] ${badgeClass}`}>
+                  {badgeText}
+                </span>
+              </div>
+              {!roasterySubInfo.canAddContent && !isRoasteryAdmin && (
+                <p className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 border border-[#8E1B1B]/20 rounded-xl px-3 py-2 leading-relaxed">
+                  انتهت فترة الاشتراك الحالية. تبقى صفحتك ومحاصيلك الحالية ظاهرة بالكامل للزوار، وتتوقف إضافة محاصيل جديدة فقط حتى تجديد الاشتراك مع الإدارة.
+                </p>
+              )}
+            </div>
+          );
+        })()}
+
         {/* OWNER / MANAGER / ADMIN EDIT ROASTERY MODAL (never exposes isOfficialSponsor) */}
         {editingRoastery && (
           <div
@@ -599,36 +659,54 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
         )}
 
         <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-heading text-base font-bold text-[#2A1A14]">
-              محاصيل {selectedRoastery.name} ({roasteryCrops.length})
-            </h3>
-            {canManageRoastery && (
-              <button
-                type="button"
-                onClick={() => setShowAddCropForm((v) => !v)}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{showAddCropForm ? 'إغلاق النموذج' : 'إضافة محصول'}</span>
-              </button>
-            )}
-          </div>
+          {(() => {
+            const roasterySubInfo = getRoasterySubscriptionInfo(selectedRoastery);
+            const canAddCropNow = hasAdminPerm('manage_roasteries') || roasterySubInfo.canAddContent;
+            return (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-heading text-base font-bold text-[#2A1A14]">
+                    محاصيل {selectedRoastery.name} ({roasteryCrops.length})
+                  </h3>
+                  {canManageRoastery && (
+                    <button
+                      type="button"
+                      disabled={!canAddCropNow}
+                      onClick={() => {
+                        if (!canAddCropNow) return;
+                        setShowAddCropForm((v) => !v);
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>
+                        {!canAddCropNow
+                          ? 'إضافة محصول متوقفة (يتطلب تجديد)'
+                          : showAddCropForm
+                          ? 'إغلاق النموذج'
+                          : 'إضافة محصول'}
+                      </span>
+                    </button>
+                  )}
+                </div>
 
-          {canManageRoastery && showAddCropForm && (
-            <div className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4">
-              <CropForm
-                mode="add"
-                roasteryId={selectedRoastery.id}
-                onSubmit={async (payload) => {
-                  const ok = await addCrop(payload);
-                  if (ok) setShowAddCropForm(false);
-                  return ok;
-                }}
-                onCancel={() => setShowAddCropForm(false)}
-              />
-            </div>
-          )}
+                {canManageRoastery && canAddCropNow && showAddCropForm && (
+                  <div className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4">
+                    <CropForm
+                      mode="add"
+                      roasteryId={selectedRoastery.id}
+                      onSubmit={async (payload) => {
+                        const ok = await addCrop(payload);
+                        if (ok) setShowAddCropForm(false);
+                        return ok;
+                      }}
+                      onCancel={() => setShowAddCropForm(false)}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           {roasteryCrops.length === 0 ? (
             <EmptyState title="لا توجد محاصيل مضافة بعد" />
@@ -706,9 +784,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
 
       {showApplyForm && (
         <form onSubmit={handleApplyRoastery} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
-          <h3 className="font-heading text-sm font-bold text-[#2A1A14]">طلب إدراج محمصة عراقية (اشتراك مدفوع)</h3>
+          <h3 className="font-heading text-sm font-bold text-[#2A1A14]">سجّل محمصتك (3 أشهر مجاناً)</h3>
           <p className="text-xs text-[#7A675C]">
-            تُدرج المحامص الشريكة بعد مراجعة الإدارة وتفعيل الاشتراك الشهري.
+            أول 3 أشهر مجاناً بعد موافقة الإدارة، وبعدها اشتراك تحدده الإدارة
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

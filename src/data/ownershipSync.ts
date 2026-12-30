@@ -7,12 +7,13 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { calculateSupplierTrialEndDate } from '../lib/coffeeLogic';
+import { calculateSupplierTrialEndDate, isSubscriptionExemptPlace } from '../lib/coffeeLogic';
 import { getBaghdadDateIso, toBaghdadTimestampIso } from '../lib/dateUtils';
 import { isTonBonPreservedOwnership } from '../lib/ownershipLogic';
 import {
@@ -38,6 +39,13 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
     if (v !== undefined) out[k] = v;
   }
   return out;
+}
+
+function isoDateToBaghdadExpiryTimestamp(iso?: string): Timestamp | undefined {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return undefined;
+  const parsed = new Date(`${iso.trim()}T23:59:59+03:00`);
+  if (Number.isNaN(parsed.getTime())) return undefined;
+  return Timestamp.fromDate(parsed);
 }
 
 export function getPlaceCollectionName(entityType: PlaceEntityType): 'cafes' | 'suppliers' | 'roasteries' {
@@ -236,12 +244,22 @@ export async function adminApproveOwnershipClaimInTransaction(params: {
       };
 
       let trialEndsAt: string | undefined;
-      if (params.entityType === 'supplier') {
+      if (params.entityType === 'supplier' || params.entityType === 'roastery') {
+        const isExempt = isSubscriptionExemptPlace(params.entityType, {
+          id: safeEntityId,
+          name: entityName,
+          isOfficialSponsor: Boolean(placeData.isOfficialSponsor),
+          subscriptionStatus: placeData.subscriptionStatus as 'unclaimed' | 'trial' | 'active' | 'expired' | 'exempt' | undefined,
+        });
         placeUpdate.claimedAt = todayIso;
-        if (placeData.subscriptionStatus !== 'active') {
+        if (isExempt) {
+          placeUpdate.subscriptionStatus = 'exempt';
+        } else if (placeData.subscriptionStatus !== 'active') {
           trialEndsAt = calculateSupplierTrialEndDate(todayIso);
           placeUpdate.subscriptionStatus = 'trial';
           placeUpdate.trialEndsAt = trialEndsAt;
+          const expTs = isoDateToBaghdadExpiryTimestamp(trialEndsAt);
+          if (expTs) placeUpdate.subscriptionExpiresAt = expTs;
         }
       }
 
@@ -278,7 +296,10 @@ export async function adminApproveOwnershipClaimInTransaction(params: {
         actorName: params.adminName.trim().slice(0, 100),
         action: 'claim_approved',
         summary: `الموافقة على طلب ملكية ${String(claimData.applicantName || '')} (${String(claimData.applicantMemberNumber || '')})`,
-        changedFields: params.entityType === 'supplier' ? ['ownerUid', 'ownership', 'managers', 'claimedAt', 'trialEndsAt'] : ['ownerUid', 'ownership', 'managers'],
+        changedFields:
+          params.entityType === 'supplier' || params.entityType === 'roastery'
+            ? ['ownerUid', 'ownership', 'managers', 'claimedAt', 'subscriptionStatus', 'trialEndsAt']
+            : ['ownerUid', 'ownership', 'managers'],
         createdAt: serverTimestamp(),
       });
 
@@ -375,12 +396,22 @@ export async function adminTransferPlaceOwnershipInCloud(params: {
   };
   let trialEndsAt: string | undefined;
   let claimedAt: string | undefined;
-  if (params.entityType === 'supplier' && params.startSupplierTrial) {
-    claimedAt = todayIso;
-    trialEndsAt = calculateSupplierTrialEndDate(todayIso);
-    update.claimedAt = claimedAt;
-    update.subscriptionStatus = 'trial';
-    update.trialEndsAt = trialEndsAt;
+  if ((params.entityType === 'supplier' || params.entityType === 'roastery') && params.startSupplierTrial) {
+    const isExempt = isSubscriptionExemptPlace(params.entityType, {
+      id: safeId,
+      name: params.entityName,
+    });
+    if (isExempt) {
+      update.subscriptionStatus = 'exempt';
+    } else {
+      claimedAt = todayIso;
+      trialEndsAt = calculateSupplierTrialEndDate(todayIso);
+      update.claimedAt = claimedAt;
+      update.subscriptionStatus = 'trial';
+      update.trialEndsAt = trialEndsAt;
+      const expTs = isoDateToBaghdadExpiryTimestamp(trialEndsAt);
+      if (expTs) update.subscriptionExpiresAt = expTs;
+    }
   }
   try {
     await updateDoc(doc(db, colName, safeId), update);
@@ -416,10 +447,17 @@ export async function adminRevokePlaceOwnershipInCloud(params: {
     managers: [],
     updatedAt: serverTimestamp(),
   };
-  if (params.entityType === 'supplier') {
-    update.subscriptionStatus = 'unclaimed';
-    update.trialEndsAt = deleteField();
-    update.claimedAt = deleteField();
+  if (params.entityType === 'supplier' || params.entityType === 'roastery') {
+    const isExempt = isSubscriptionExemptPlace(params.entityType, {
+      id: safeId,
+      name: params.entityName,
+    });
+    if (!isExempt) {
+      update.subscriptionStatus = 'unclaimed';
+      update.trialEndsAt = deleteField();
+      update.claimedAt = deleteField();
+      update.subscriptionExpiresAt = deleteField();
+    }
   }
   try {
     await updateDoc(doc(db, colName, safeId), update);
@@ -517,11 +555,12 @@ export async function adminRunOwnershipMigrationInCloud(params: {
   for (const sup of params.suppliers) {
     if (isTonBonPreservedOwnership('supplier', sup)) {
       preservedCount++;
-      if (sup.ownership !== 'claimed') {
+      if (sup.ownership !== 'claimed' || sup.subscriptionStatus !== 'exempt') {
         ops.push({
           refPath: ['suppliers', sanitizeId(sup.id)],
           data: {
             ownership: 'claimed',
+            subscriptionStatus: 'exempt',
             updatedAt: serverTimestamp(),
           },
         });
@@ -546,6 +585,7 @@ export async function adminRunOwnershipMigrationInCloud(params: {
                 subscriptionStatus: 'unclaimed',
                 trialEndsAt: deleteField(),
                 claimedAt: deleteField(),
+                subscriptionExpiresAt: deleteField(),
               }
             : {}),
           updatedAt: serverTimestamp(),
@@ -564,11 +604,12 @@ export async function adminRunOwnershipMigrationInCloud(params: {
   for (const roastery of params.roasteries) {
     if (isTonBonPreservedOwnership('roastery', roastery)) {
       preservedCount++;
-      if (roastery.ownership !== 'claimed') {
+      if (roastery.ownership !== 'claimed' || roastery.subscriptionStatus !== 'exempt') {
         ops.push({
           refPath: ['roasteries', sanitizeId(roastery.id)],
           data: {
             ownership: 'claimed',
+            subscriptionStatus: 'exempt',
             updatedAt: serverTimestamp(),
           },
         });
@@ -583,6 +624,14 @@ export async function adminRunOwnershipMigrationInCloud(params: {
           addedByAdminUid: roastery.addedByAdminUid || roastery.ownerUid || params.adminUid,
           ownership: 'unclaimed',
           managers: [],
+          ...(roastery.subscriptionStatus !== 'active'
+            ? {
+                subscriptionStatus: 'unclaimed',
+                trialEndsAt: deleteField(),
+                claimedAt: deleteField(),
+                subscriptionExpiresAt: deleteField(),
+              }
+            : {}),
           updatedAt: serverTimestamp(),
         },
         log: { type: 'roastery', id: roastery.id, name: roastery.name, summary: 'ترحيل المحمصة الإدارية إلى حالة بلا مالك (7.ك)' },

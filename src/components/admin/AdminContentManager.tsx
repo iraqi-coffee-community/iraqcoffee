@@ -124,6 +124,7 @@ const statusBadge = (status?: string) => {
 
 export const AdminContentManager: React.FC = () => {
   const {
+    adminProfile,
     hasAdminPerm,
     members,
     cafes,
@@ -434,6 +435,9 @@ export const AdminContentManager: React.FC = () => {
                           about: editingCafe.about.trim(),
                           instagram: editingCafe.instagram?.trim() || '',
                           status: editingCafe.status || 'approved',
+                          ...(adminProfile.isSuperAdmin
+                            ? { plan: editingCafe.plan || 'free' }
+                            : {}),
                           ...(isValidIraqCoords(editingCafe.lat, editingCafe.lng)
                             ? { lat: Number(editingCafe.lat), lng: Number(editingCafe.lng) }
                             : {}),
@@ -545,6 +549,30 @@ export const AdminContentManager: React.FC = () => {
                           <option value="pending">قيد المراجعة</option>
                           <option value="rejected">مرفوض</option>
                         </select>
+                        {adminProfile.isSuperAdmin && (
+                          <div className="sm:col-span-2 p-2.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/50 space-y-1">
+                            <label className="block text-[11px] font-bold text-[#6F4F0F]">
+                              باقة الكافيه (للسوبر أدمن فقط)
+                            </label>
+                            <select
+                              aria-label="باقة الكافيه"
+                              value={editingCafe.plan || 'free'}
+                              onChange={(e) =>
+                                setEditingCafe({
+                                  ...editingCafe,
+                                  plan: e.target.value as 'free' | 'premium',
+                                })
+                              }
+                              className="w-full min-h-[40px] rounded-xl border border-[#E6D8C6] bg-white px-2.5 text-xs"
+                            >
+                              <option value="free">مجاني (free)</option>
+                              <option value="premium">مميز (premium)</option>
+                            </select>
+                            <p className="text-[10px] text-[#7A675C]">
+                              حقل تحضيري للمستقبل فقط — لا يؤثر حالياً على أي ميزة أو على ترتيب أفضل 10 كافيهات.
+                            </p>
+                          </div>
+                        )}
                       </div>
                       <textarea
                         aria-label="نبذة عن الكافيه"

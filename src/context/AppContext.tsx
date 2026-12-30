@@ -34,6 +34,7 @@ import {
   PlaceAuditLog,
   PlaceEntityType,
   PlaceStatus,
+  PlaceSubscriptionStatus,
   PremiumPaymentRequest,
   Recipe,
   ReportItem,
@@ -161,13 +162,18 @@ import {
 } from '../data/ownershipSync';
 import {
   ALL_ADMIN_PERMISSIONS,
+  CAFE_FREE_MAX_ACTIVE_OFFERS,
   calculateSupplierTrialEndDate,
   EMPTY_ADMIN_PROFILE,
   getActiveCafeOffers,
   getBeanRecipes,
+  getPlaceSubscriptionInfo,
+  getRoasterySubscriptionInfo,
+  getSupplierSubscriptionInfo,
   hasAdminPermission,
   isCafeOfferExpired,
   isContestClosed,
+  isSubscriptionExemptPlace,
 } from '../lib/coffeeLogic';
 import {
   canManagePlace,
@@ -176,6 +182,7 @@ import {
   getPlaceOwnerUid,
   isPlaceOwnerOrManager,
 } from '../lib/ownershipLogic';
+import { isFirestoreReadRejectionError } from '../lib/pwaUpdateLogic';
 import { getBaghdadDateIso } from '../lib/dateUtils';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
 import { isValidIraqCoords } from '../config/mapConfig';
@@ -220,6 +227,7 @@ interface AppContextValue {
   firebaseUser: User | null;
   authReady: boolean;
   dataLoading: boolean;
+  hasLoadedData: boolean;
   isRefreshing: boolean;
   dataError: string | null;
   reloadData: () => Promise<void>;
@@ -368,6 +376,17 @@ interface AppContextValue {
   adminUpdateSupplier: (id: string, patch: Partial<Supplier>) => Promise<boolean>;
   adminResolveSupplierLocationProposal: (id: string, approve: boolean) => Promise<boolean>;
   adminDeleteSupplier: (id: string) => Promise<boolean>;
+  adminUpdatePlaceSubscription: (
+    entityType: 'supplier' | 'roastery',
+    id: string,
+    patch: {
+      subscriptionStatus: PlaceSubscriptionStatus;
+      monthlyPlanIQD: number;
+      subscriptionLabel?: string;
+      subscriptionEndsAt?: string;
+      trialEndsAt?: string;
+    }
+  ) => Promise<boolean>;
   adminUpdateSupplierSubscription: (
     id: string,
     patch: {
@@ -586,6 +605,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isAdminUser = adminProfile.isAdmin;
 
   const [dataLoading, setDataLoading] = useState(true);
+  const [hasLoadedData, setHasLoadedData] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -596,6 +616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hasLoadedOnceRef = useRef(false);
   const lastFetchedAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef(false);
+  const sentSubRemindersRef = useRef<Set<string>>(new Set());
   const firebaseUserRef = useRef<User | null>(null);
   const adminProfileRef = useRef<AdminAccessProfile>(EMPTY_ADMIN_PROFILE);
   firebaseUserRef.current = firebaseUser;
@@ -812,12 +833,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setConfig(pub.config);
 
         hasLoadedOnceRef.current = true;
+        setHasLoadedData(true);
         lastFetchedAtRef.current = Date.now();
         setDataError(null);
       } catch (err) {
         console.error('Firestore hydration failed:', err);
-        if (!silent) {
-          setDataError('تعذّر تحميل البيانات من قاعدة البيانات. يرجى المحاولة مرة أخرى.');
+        if (!silent || isFirestoreReadRejectionError(err)) {
+          setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
         }
       } finally {
         refreshInFlightRef.current = false;
@@ -879,6 +901,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onEvents: (items) => setEvents(items),
       onContests: (items) => setContests(items),
       onLessons: (items) => setLessons(items),
+      onError: (err) => {
+        if (isFirestoreReadRejectionError(err)) {
+          setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
+        }
+      },
     });
     return () => unsub();
   }, []);
@@ -910,6 +937,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onExpertRequests: (items) => setExpertRequests(items),
       onOwnershipClaims: (items) => setOwnershipClaims(items),
       onPlaceAuditLogs: (items) => setPlaceAuditLogs(items),
+      onError: (err) => {
+        if (isFirestoreReadRejectionError(err)) {
+          setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
+        }
+      },
     });
     return () => unsub();
   }, [authReady, firebaseUser, adminProfile]);
@@ -1230,6 +1262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ownership: isAdminAdder ? 'unclaimed' : 'claimed',
       managers: [],
       status: isAdminAdder ? 'approved' : 'pending',
+      ...(isAdminAdder ? { subscriptionStatus: 'unclaimed' as const } : {}),
       createdAt: todayIso(),
     };
     try {
@@ -1244,14 +1277,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           actorUid: user.uid,
           actorName: currentMember?.fullName || user.displayName || 'الإدارة',
           action: 'create',
-          summary: 'إضافة محمصة جديدة من الإدارة (بلا مالك)',
+          summary: 'إضافة محمصة جديدة من الإدارة (بلا مالك — تبدأ الـ 3 أشهر المجانية عند الاستلام)',
           changedFields: ['name', 'city', 'status'],
         });
       }
       showToast(
         isAdminAdder
-          ? 'تمت إضافة المحمصة ونشرها بنجاح'
-          : 'تم استلام طلب تسجيل المحمصة وهو بانتظار موافقة الإدارة'
+          ? 'تمت إضافة المحمصة ونشرها بنجاح (تبدأ الـ 3 أشهر المجانية عند استلام المالك للصفحة)'
+          : 'تم استلام طلب تسجيل المحمصة — تبدأ الـ 3 أشهر المجانية فور موافقة الإدارة'
       );
       return true;
     } catch (err) {
@@ -1279,6 +1312,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCrop: AppContextValue['addCrop'] = async (crop) => {
     const user = requireSignedIn();
     if (!user) return false;
+    const parentRoastery = roasteries.find((r) => r.id === crop.roasteryId);
+    if (
+      parentRoastery &&
+      !hasAdminPerm('manage_roasteries') &&
+      !getRoasterySubscriptionInfo(parentRoastery).canAddContent
+    ) {
+      showToast(
+        'انتهت فترة اشتراك المحمصة — تبقى صفحتك ومحاصيلك الحالية ظاهرة، وتوقفت إضافة محاصيل جديدة فقط حتى تجديد الاشتراك.',
+        'error'
+      );
+      return false;
+    }
     const item: Crop = { ...crop, id: uid('c') };
     try {
       await createCropInCloud(user.uid, item);
@@ -1838,7 +1883,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     const activeCount = getActiveCafeOffers(targetCafe.offers, today).length;
-    if (activeCount >= 5) {
+    if (activeCount >= CAFE_FREE_MAX_ACTIVE_OFFERS) {
       showToast(TRANSLATIONS[lang].cafeOffers.maxActiveLimit, 'error');
       return false;
     }
@@ -1877,7 +1922,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!existingOffer) return false;
     const wasExpired = isCafeOfferExpired(existingOffer.validUntil, today);
     const activeCount = getActiveCafeOffers(targetCafe.offers, today).length;
-    if (wasExpired && activeCount >= 5) {
+    if (wasExpired && activeCount >= CAFE_FREE_MAX_ACTIVE_OFFERS) {
       showToast(TRANSLATIONS[lang].cafeOffers.maxActiveLimit, 'error');
       return false;
     }
@@ -2250,7 +2295,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       managers: [],
       id: uid('sup'),
       status: isAdminAdder ? 'approved' : 'pending',
-      subscriptionStatus: isAdminAdder ? 'unclaimed' : 'trial',
+      subscriptionStatus: isAdminAdder ? 'unclaimed' : undefined,
       posts: [],
       createdAt: todayIso(),
     };
@@ -2320,6 +2365,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addSupplierPost: AppContextValue['addSupplierPost'] = async (supplierId, post) => {
     const user = requireSignedIn();
     if (!user) return false;
+    const parentSupplier = suppliers.find((s) => s.id === supplierId);
+    if (
+      parentSupplier &&
+      !hasAdminPerm('manage_suppliers') &&
+      !getSupplierSubscriptionInfo(parentSupplier).canAddContent
+    ) {
+      showToast(
+        'انتهت فترة اشتراك المجهّز — تبقى صفحتك ومنشوراتك الحالية ظاهرة، وتوقفت إضافة منتجات وعروض جديدة فقط حتى تجديد الاشتراك.',
+        'error'
+      );
+      return false;
+    }
     const newPost: SupplierPost = { ...post, id: uid('sp'), createdAt: todayIso() };
     try {
       await createSupplierPostInCloud(user.uid, supplierId, newPost);
@@ -2665,10 +2722,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const adminSetRoasteryStatus = async (id: string, status: Roastery['status']): Promise<boolean> => {
     if (!requirePerm('manage_roasteries')) return false;
+    const target = roasteries.find((r) => r.id === id);
+    const isExempt = Boolean(target && isSubscriptionExemptPlace('roastery', target));
+    const isClaimedOwner = Boolean(target?.ownerUid && target.ownership !== 'unclaimed');
+    const trialEnd = calculateSupplierTrialEndDate(todayIso());
+    const patch: Partial<Roastery> =
+      status === 'approved'
+        ? isExempt
+          ? { status, subscriptionStatus: 'exempt' }
+          : isClaimedOwner
+          ? target?.subscriptionStatus === 'active'
+            ? { status }
+            : {
+                status,
+                subscriptionStatus: 'trial',
+                trialEndsAt: target?.trialEndsAt || trialEnd,
+                claimedAt: target?.claimedAt || todayIso(),
+              }
+          : {
+              status,
+              subscriptionStatus: target?.subscriptionStatus === 'active' ? 'active' : 'unclaimed',
+            }
+        : { status };
     try {
-      await updateRoasteryInCloud(id, { status });
-      setRoasteries((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-      showToast(status === 'approved' ? 'تمت الموافقة على المحمصة' : 'تم تحديث حالة المحمصة');
+      await updateRoasteryInCloud(id, patch);
+      setRoasteries((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      if (isClaimedOwner && !isExempt && target?.ownerUid && status === 'approved' && patch.trialEndsAt) {
+        await pushNotification({
+          recipientId: target.ownerUid,
+          type: 'approval',
+          title: 'تمت الموافقة على محمصتك (3 أشهر مجاناً)!',
+          body: `تم تفعيل صفحة «${target.name}» لفترة مجانية 3 أشهر حتى ${patch.trialEndsAt}.`,
+          targetScreen: { name: 'roasteries', roasteryId: target.id },
+        });
+      }
+      showToast(
+        status === 'approved'
+          ? isExempt
+            ? 'تمت الموافقة على المحمصة (معفاة من الاشتراك — الراعي الرسمي)'
+            : isClaimedOwner && patch.trialEndsAt
+            ? `تمت الموافقة وتفعيل 3 أشهر مجانية حتى ${patch.trialEndsAt}`
+            : 'تمت الموافقة على المحمصة (تبدأ الـ 3 أشهر المجانية عند استلام المالك للصفحة)'
+          : 'تم تحديث حالة المحمصة'
+      );
       return true;
     } catch (err) {
       console.error('adminSetRoasteryStatus failed:', err);
@@ -2731,9 +2827,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const adminUpdateCafe = async (id: string, patch: Partial<Cafe>): Promise<boolean> => {
     if (!requirePerm('manage_cafes')) return false;
+    const safePatch: Partial<Cafe> = { ...patch };
+    if ('plan' in safePatch && !adminProfile.isSuperAdmin) {
+      delete safePatch.plan;
+      if (Object.keys(safePatch).length === 0) {
+        showToast('فقط السوبر أدمن يمكنه تعديل باقة الكافيه', 'error');
+        return false;
+      }
+    }
     try {
-      await adminUpdateCafeInCloud(id, patch);
-      setCafes((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+      await adminUpdateCafeInCloud(id, safePatch);
+      setCafes((prev) => prev.map((c) => (c.id === id ? { ...c, ...safePatch } : c)));
       showToast('تم تحديث بيانات الكافيه بنجاح');
       return true;
     } catch (err) {
@@ -2799,17 +2903,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const adminSetSupplierStatus = async (id: string, status: Supplier['status']): Promise<boolean> => {
     if (!requirePerm('manage_suppliers')) return false;
     const target = suppliers.find((s) => s.id === id);
+    const isExempt = Boolean(target && isSubscriptionExemptPlace('supplier', target));
     const isClaimedOwner = Boolean(target?.ownerMemberId && target.ownership !== 'unclaimed');
     const trialEnd = calculateSupplierTrialEndDate(todayIso());
     const patch: Partial<Supplier> =
       status === 'approved'
-        ? isClaimedOwner
-          ? {
-              status,
-              subscriptionStatus: 'trial',
-              trialEndsAt: target?.trialEndsAt || trialEnd,
-              claimedAt: target?.claimedAt || todayIso(),
-            }
+        ? isExempt
+          ? { status, subscriptionStatus: 'exempt' }
+          : isClaimedOwner
+          ? target?.subscriptionStatus === 'active'
+            ? { status }
+            : {
+                status,
+                subscriptionStatus: 'trial',
+                trialEndsAt: target?.trialEndsAt || trialEnd,
+                claimedAt: target?.claimedAt || todayIso(),
+              }
           : {
               status,
               subscriptionStatus: target?.subscriptionStatus === 'active' ? 'active' : 'unclaimed',
@@ -2818,7 +2927,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await adminUpdateSupplierInCloud(id, patch);
       setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-      if (isClaimedOwner && target?.ownerMemberId && status === 'approved') {
+      if (isClaimedOwner && !isExempt && target?.ownerMemberId && status === 'approved' && patch.trialEndsAt) {
         await pushNotification({
           recipientId: target.ownerMemberId,
           type: 'approval',
@@ -2829,7 +2938,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       showToast(
         status === 'approved'
-          ? isClaimedOwner
+          ? isExempt
+            ? 'تم اعتماد المجهّز (معفى من الاشتراك — الراعي الرسمي)'
+            : isClaimedOwner && patch.trialEndsAt
             ? `تم اعتماد المجهّز حتى ${patch.trialEndsAt}`
             : 'تم نشر المجهّز (تبدأ الـ 3 أشهر المجانية عند استلام المالك للصفحة)'
           : 'تم تحديث حالة المجهّز'
@@ -2909,35 +3020,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const adminUpdateSupplierSubscription: AppContextValue['adminUpdateSupplierSubscription'] = async (
+  const adminUpdatePlaceSubscription: AppContextValue['adminUpdatePlaceSubscription'] = async (
+    entityType,
     id,
     patch
   ) => {
-    if (!requirePerm('manage_suppliers')) return false;
+    const neededPerm = entityType === 'supplier' ? 'manage_suppliers' : 'manage_roasteries';
+    if (!requirePerm(neededPerm)) return false;
     try {
-      await adminUpdateSupplierInCloud(id, patch);
-      setSuppliers((prev) =>
-        prev.map((s) =>
-          s.id === id
-            ? {
-                ...s,
-                subscriptionStatus: patch.subscriptionStatus,
-                monthlyPlanIQD: patch.monthlyPlanIQD,
-                subscriptionLabel: patch.subscriptionLabel || s.subscriptionLabel || 'شهرياً',
-                subscriptionEndsAt: patch.subscriptionEndsAt || s.subscriptionEndsAt,
-                trialEndsAt: patch.trialEndsAt || s.trialEndsAt,
-              }
-            : s
-        )
+      if (entityType === 'supplier') {
+        await adminUpdateSupplierInCloud(id, patch);
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  subscriptionStatus: patch.subscriptionStatus,
+                  monthlyPlanIQD: patch.monthlyPlanIQD,
+                  subscriptionLabel: patch.subscriptionLabel || s.subscriptionLabel || 'شهرياً',
+                  subscriptionEndsAt: patch.subscriptionEndsAt || s.subscriptionEndsAt,
+                  trialEndsAt: patch.trialEndsAt || s.trialEndsAt,
+                }
+              : s
+          )
+        );
+      } else {
+        await updateRoasteryInCloud(id, patch);
+        setRoasteries((prev) =>
+          prev.map((r) =>
+            r.id === id
+              ? {
+                  ...r,
+                  subscriptionStatus: patch.subscriptionStatus,
+                  monthlyPlanIQD: patch.monthlyPlanIQD,
+                  subscriptionLabel: patch.subscriptionLabel || r.subscriptionLabel || 'شهرياً',
+                  subscriptionEndsAt: patch.subscriptionEndsAt || r.subscriptionEndsAt,
+                  trialEndsAt: patch.trialEndsAt || r.trialEndsAt,
+                }
+              : r
+          )
+        );
+      }
+      showToast(
+        entityType === 'supplier'
+          ? 'تم تحديث تفاصيل اشتراك المجهّز بنجاح'
+          : 'تم تحديث تفاصيل اشتراك المحمصة بنجاح'
       );
-      showToast('تم تحديث تفاصيل اشتراك المجهّز بنجاح');
       return true;
     } catch (err) {
-      console.error('adminUpdateSupplierSubscription failed:', err);
+      console.error('adminUpdatePlaceSubscription failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
   };
+
+  const adminUpdateSupplierSubscription: AppContextValue['adminUpdateSupplierSubscription'] = async (
+    id,
+    patch
+  ) => adminUpdatePlaceSubscription('supplier', id, patch);
 
   const adminSetConsultationStatus = async (
     id: string,
@@ -3636,7 +3776,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setRoasteries((prev) =>
           prev.map((r) =>
             r.id === claim.entityId
-              ? { ...r, ownerUid: result.approvedApplicantUid, ownership: 'claimed', managers: [] }
+              ? {
+                  ...r,
+                  ownerUid: result.approvedApplicantUid,
+                  ownership: 'claimed',
+                  managers: [],
+                  claimedAt: todayIso(),
+                  ...(result.trialEndsAt
+                    ? { subscriptionStatus: 'trial' as const, trialEndsAt: result.trialEndsAt }
+                    : isSubscriptionExemptPlace('roastery', r)
+                    ? { subscriptionStatus: 'exempt' as const }
+                    : {}),
+                }
               : r
           )
         );
@@ -3648,7 +3799,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         type: 'approval',
         title: `تم تسليمك إدارة «${result.entityName}»`,
         body:
-          claim.entityType === 'supplier' && result.trialEndsAt
+          (claim.entityType === 'supplier' || claim.entityType === 'roastery') && result.trialEndsAt
             ? `أصبحت المالك الرسمي للصفحة وبدأت فترتك المجانية (3 أشهر) حتى ${result.trialEndsAt}.`
             : 'أصبحت الآن المالك الرسمي للصفحة ويمكنك تعديل بياناتها وإضافة حتى 3 مديرين.',
         targetScreen: getPlaceTargetRoute(claim.entityType, claim.entityId),
@@ -3827,10 +3978,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : roasteries.find((r) => r.id === entityId);
     if (!placeObj) return false;
     const prevOwnerUid = getPlaceOwnerUid(placeObj);
+    const isExemptPlace =
+      (entityType === 'supplier' || entityType === 'roastery') &&
+      isSubscriptionExemptPlace(entityType, placeObj);
     const startSupplierTrial =
-      entityType === 'supplier' &&
-      (placeObj as Supplier).subscriptionStatus !== 'active' &&
-      !(placeObj as Supplier).claimedAt;
+      (entityType === 'supplier' || entityType === 'roastery') &&
+      !isExemptPlace &&
+      (placeObj as Supplier | Roastery).subscriptionStatus !== 'active' &&
+      !(placeObj as Supplier | Roastery).claimedAt;
     try {
       const { trialEndsAt, claimedAt } = await adminTransferPlaceOwnershipInCloud({
         entityType,
@@ -3858,6 +4013,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   ownership: 'claimed',
                   managers: [],
                   ...(trialEndsAt ? { subscriptionStatus: 'trial' as const, trialEndsAt, claimedAt } : {}),
+                  ...(isExemptPlace ? { subscriptionStatus: 'exempt' as const } : {}),
                 }
               : s
           )
@@ -3865,7 +4021,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         setRoasteries((prev) =>
           prev.map((r) =>
-            r.id === entityId ? { ...r, ownerUid: newOwnerUid, ownership: 'claimed', managers: [] } : r
+            r.id === entityId
+              ? {
+                  ...r,
+                  ownerUid: newOwnerUid,
+                  ownership: 'claimed',
+                  managers: [],
+                  ...(trialEndsAt ? { subscriptionStatus: 'trial' as const, trialEndsAt, claimedAt } : {}),
+                  ...(isExemptPlace ? { subscriptionStatus: 'exempt' as const } : {}),
+                }
+              : r
           )
         );
       }
@@ -3935,9 +4100,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   ownerMemberId: null,
                   ownership: 'unclaimed',
                   managers: [],
-                  subscriptionStatus: 'unclaimed',
-                  trialEndsAt: undefined,
-                  claimedAt: undefined,
+                  ...(isSubscriptionExemptPlace('supplier', s)
+                    ? { subscriptionStatus: 'exempt' as const }
+                    : {
+                        subscriptionStatus: 'unclaimed' as const,
+                        trialEndsAt: undefined,
+                        claimedAt: undefined,
+                      }),
                 }
               : s
           )
@@ -3945,7 +4114,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         setRoasteries((prev) =>
           prev.map((r) =>
-            r.id === entityId ? { ...r, ownerUid: null, ownership: 'unclaimed', managers: [] } : r
+            r.id === entityId
+              ? {
+                  ...r,
+                  ownerUid: null,
+                  ownership: 'unclaimed',
+                  managers: [],
+                  ...(isSubscriptionExemptPlace('roastery', r)
+                    ? { subscriptionStatus: 'exempt' as const }
+                    : {
+                        subscriptionStatus: 'unclaimed' as const,
+                        trialEndsAt: undefined,
+                        claimedAt: undefined,
+                      }),
+                }
+              : r
           )
         );
       }
@@ -4034,7 +4217,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
 
-    // Rule 7.ز & 7.م: Non-admins can NEVER modify status, ownership, ownerUid, managers, or isOfficialSponsor
+    // Rule 7.ز, 7.م & 10ج.د: Non-admins can NEVER modify status, ownership, ownerUid, managers, plan, subscription, or isOfficialSponsor
     const safePatch: Record<string, unknown> = { ...rawPatch };
     if (!isAdminForPlace) {
       delete safePatch.status;
@@ -4044,13 +4227,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       delete safePatch.addedByAdminUid;
       delete safePatch.managers;
       delete safePatch.isOfficialSponsor;
+      delete safePatch.plan;
       delete safePatch.subscriptionStatus;
       delete safePatch.trialEndsAt;
       delete safePatch.subscriptionEndsAt;
       delete safePatch.claimedAt;
       delete safePatch.monthlyPlanIQD;
+      delete safePatch.subscriptionLabel;
+      delete safePatch.reminder14SentFor;
+      delete safePatch.reminder3SentFor;
     } else if (!adminProfile.isSuperAdmin) {
       delete safePatch.isOfficialSponsor;
+      delete safePatch.plan;
     }
 
     const actorName = currentMember?.fullName || user.displayName || 'عضو';
@@ -4222,6 +4410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           addedByAdminUid: user.uid,
           ownership: 'unclaimed',
           managers: [],
+          subscriptionStatus: 'unclaimed',
           status,
           createdAt: todayIso(),
         };
@@ -4339,6 +4528,116 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // 10ج.ط: Automatic idempotent expiry reminders (14 days and 3 days before expiry) to place owner & admins
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !hasLoadedData) return;
+    const today = todayIso();
+    const existingNotifIds = new Set(notifications.map((n) => n.id));
+    const adminRecipientIds = new Set<string>();
+    adminStaff.forEach((s) => {
+      if (s.uid) adminRecipientIds.add(s.uid);
+    });
+    members.forEach((m) => {
+      if (m.isAdmin) adminRecipientIds.add(m.id);
+    });
+
+    const checkList: Array<{
+      entityType: 'supplier' | 'roastery';
+      place: Supplier | Roastery;
+      ownerUid: string | null;
+      isAdminForType: boolean;
+    }> = [
+      ...suppliers.map((s) => ({
+        entityType: 'supplier' as const,
+        place: s,
+        ownerUid: s.ownerMemberId || null,
+        isAdminForType: hasAdminPermission(adminProfile, 'manage_suppliers'),
+      })),
+      ...roasteries.map((r) => ({
+        entityType: 'roastery' as const,
+        place: r,
+        ownerUid: r.ownerUid || null,
+        isAdminForType: hasAdminPermission(adminProfile, 'manage_roasteries'),
+      })),
+    ];
+
+    checkList.forEach(({ entityType, place, ownerUid, isAdminForType }) => {
+      if (place.status !== 'approved') return;
+      const isViewerRelevant =
+        isAdminForType || isPlaceOwnerOrManager(place, firebaseUser.uid);
+      if (!isViewerRelevant) return;
+
+      const info = getPlaceSubscriptionInfo(entityType, place, today);
+      if (!info.reminderMilestone || !info.expiryDate) return;
+
+      const milestone = info.reminderMilestone;
+      const dedupeKey = `${entityType}:${place.id}:${info.expiryDate}:${milestone}`;
+      if (sentSubRemindersRef.current.has(dedupeKey)) return;
+
+      const placeLabel = entityType === 'supplier' ? 'المجهّز' : 'المحمصة';
+      const remainingLabel = milestone === '14d' ? '14 يوماً أو أقل' : '3 أيام أو أقل';
+      const daysExact = Number.isFinite(info.daysRemaining) ? ` (${info.daysRemaining} يوم)` : '';
+      const targetScreen: ScreenRoute =
+        entityType === 'supplier'
+          ? { name: 'suppliers', supplierId: place.id }
+          : { name: 'roasteries', roasteryId: place.id };
+
+      const recipients = new Set<string>();
+      if (ownerUid) recipients.add(ownerUid);
+      adminRecipientIds.forEach((aid) => recipients.add(aid));
+
+      const toSend = Array.from(recipients).filter((rid) => {
+        const docId = `sub_rem_${entityType}_${place.id}_${info.expiryDate}_${milestone}_${rid}`;
+        return !existingNotifIds.has(docId);
+      });
+
+      if (toSend.length === 0) {
+        sentSubRemindersRef.current.add(dedupeKey);
+        return;
+      }
+
+      sentSubRemindersRef.current.add(dedupeKey);
+
+      toSend.forEach((recipientId) => {
+        const docId = `sub_rem_${entityType}_${place.id}_${info.expiryDate}_${milestone}_${recipientId}`;
+        const isOwnerRecipient = recipientId === ownerUid;
+        const notif: NotificationItem = {
+          id: docId,
+          recipientId,
+          type: 'system',
+          title: isOwnerRecipient
+            ? `تذكير: اشتراك «${place.name}» ينتهي خلال ${remainingLabel}`
+            : `تذكير إدارة: اشتراك ${placeLabel} «${place.name}» ينتهي قريباً`,
+          body: isOwnerRecipient
+            ? `تنتهي فترتك الحالية بتاريخ ${info.expiryDate}${daysExact}. تبقى صفحتك ومنشوراتك ظاهرة دائماً، ولتجنّب توقّف إضافة محتوى جديد تواصل مع الإدارة للتجديد.`
+            : `ينتهي اشتراك ${placeLabel} «${place.name}» بتاريخ ${info.expiryDate}${daysExact}.`,
+          read: false,
+          createdAt: nowTimestampIso(),
+          targetScreen: isOwnerRecipient ? targetScreen : { name: 'admin' },
+        };
+        void createNotificationInCloud(firebaseUser.uid, notif).catch(() => {
+          // ignore duplicate/offline errors
+        });
+      });
+
+      if (isAdminForType) {
+        const flagPatch =
+          milestone === '14d'
+            ? { reminder14SentFor: info.expiryDate }
+            : { reminder3SentFor: info.expiryDate };
+        if (entityType === 'supplier') {
+          void adminUpdateSupplierInCloud(place.id, flagPatch).catch(() => {
+            // Safe if updated Firestore Rules have not been deployed yet
+          });
+        } else {
+          void updateRoasteryInCloud(place.id, flagPatch).catch(() => {
+            // Safe if updated Firestore Rules have not been deployed yet
+          });
+        }
+      }
+    });
+  }, [authReady, firebaseUser, hasLoadedData, suppliers, roasteries, adminProfile, adminStaff, members, notifications]);
+
   const unreadNotificationsCount = useMemo(() => {
     if (!firebaseUser) return 0;
     return notifications.filter((n) => n.recipientId === firebaseUser.uid && !n.read).length;
@@ -4372,6 +4671,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     firebaseUser,
     authReady,
     dataLoading,
+    hasLoadedData,
     isRefreshing,
     dataError,
     reloadData,
@@ -4479,6 +4779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminUpdateSupplier,
     adminResolveSupplierLocationProposal,
     adminDeleteSupplier,
+    adminUpdatePlaceSubscription,
     adminUpdateSupplierSubscription,
     adminSetConsultationStatus,
     adminApprovePremiumRequest,
