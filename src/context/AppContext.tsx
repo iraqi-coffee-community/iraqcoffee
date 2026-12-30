@@ -33,6 +33,7 @@ import {
   PersonalBeanRecipe,
   PlaceAuditLog,
   PlaceEntityType,
+  PlaceQrCodeRecord,
   PlaceStatus,
   PlaceSubscriptionStatus,
   PremiumPaymentRequest,
@@ -47,6 +48,7 @@ import {
   TastingJournalEntry,
   UsedListing,
   UserRoleMode,
+  VisitVerificationRecord,
 } from '../types';
 import { auth } from '../firebase';
 import {
@@ -54,6 +56,7 @@ import {
   adminDeleteMemberInCloud,
   adminDeleteSupplierInCloud,
   adminResolveExpertRequestInCloud,
+  adminRevokeVisitStampInCloud,
   adminSetCafeRatingHiddenInCloud,
   adminSetCafeStatusInCloud,
   adminSetConsultationStatusInCloud,
@@ -80,7 +83,6 @@ import {
   createMarketListingInCloud,
   createMemberInCloud,
   createNotificationInCloud,
-  createPassportStampInCloud,
   createPersonalBeanInCloud,
   createPostCommentInCloud,
   createPostInCloud,
@@ -101,7 +103,6 @@ import {
   deleteJobInCloud,
   deleteLessonInCloud,
   deleteMarketListingInCloud,
-  deletePassportStampInCloud,
   deletePersonalBeanInCloud,
   deletePostInCloud,
   deleteQuestionAnswerInCloud,
@@ -109,8 +110,10 @@ import {
   deleteRoasteryInCloud,
   deleteSupplierPostInCloud,
   fetchAuthenticatedData,
+  fetchMemberPlaceStampsForAdminInCloud,
   fetchPublicDirectoryData,
   getCafeRatingDocId,
+  getOrCreatePlaceQrCodeInCloud,
   markBestAnswerInCloud,
   markNotificationsReadInCloud,
   proposeCafeLocationInCloud,
@@ -120,6 +123,7 @@ import {
   resolveAdminProfile,
   resolveCafeLocationProposalInCloud,
   resolveSupplierLocationProposalInCloud,
+  rotatePlaceQrCodeInCloud,
   saveAppConfigInCloud,
   sendPhoneOtpFirebase,
   setContestVoteInCloud,
@@ -267,6 +271,7 @@ interface AppContextValue {
   premiumRequests: PremiumPaymentRequest[];
   ownershipClaims: OwnershipClaim[];
   placeAuditLogs: PlaceAuditLog[];
+  visitVerifications: VisitVerificationRecord[];
   blockedUserIds: string[];
   config: AppConfig;
   unreadNotificationsCount: number;
@@ -337,12 +342,39 @@ interface AppContextValue {
   addRecipeToPersonalBean: (beanId: string, recipe: Omit<PersonalBeanRecipe, 'id' | 'createdAt'>) => Promise<boolean>;
   deleteRecipeFromPersonalBean: (beanId: string, recipeId: string) => Promise<boolean>;
   deletePersonalBean: (id: string) => Promise<boolean>;
-  togglePassportStamp: (
+  verifyVisitStamp: (payload: {
+    targetType: 'cafe' | 'roastery';
+    targetId: string;
+    lat: number;
+    lng: number;
+    accuracy: number;
+    qrToken?: string;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    qrVerified?: boolean;
+    stamp?: PassportStamp;
+  }>;
+  getOrCreatePlaceQrCode: (
+    entityType: 'cafe' | 'roastery',
+    entityId: string
+  ) => Promise<PlaceQrCodeRecord | null>;
+  rotatePlaceQrCode: (
+    entityType: 'cafe' | 'roastery',
+    entityId: string
+  ) => Promise<PlaceQrCodeRecord | null>;
+  adminFetchMemberPlaceStamps: (
+    memberUid: string,
     targetType: 'cafe' | 'roastery',
-    targetId: string,
-    targetName: string,
-    governorate: IraqiGovernorate
-  ) => Promise<boolean>;
+    targetId: string
+  ) => Promise<PassportStamp[]>;
+  adminRevokeVisitStamp: (params: {
+    memberUid: string;
+    targetType: 'cafe' | 'roastery';
+    targetId: string;
+    stampId?: string;
+  }) => Promise<boolean>;
 
   // Suppliers, Consultations, Events, Contests
   applySupplier: (input: Omit<Supplier, 'id' | 'status' | 'createdAt' | 'posts'>) => Promise<boolean>;
@@ -659,6 +691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [premiumRequests, setPremiumRequests] = useState<PremiumPaymentRequest[]>([]);
   const [ownershipClaims, setOwnershipClaims] = useState<OwnershipClaim[]>([]);
   const [placeAuditLogs, setPlaceAuditLogs] = useState<PlaceAuditLog[]>([]);
+  const [visitVerifications, setVisitVerifications] = useState<VisitVerificationRecord[]>([]);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [config, setConfig] = useState<AppConfig>(SEED_CONFIG);
 
@@ -775,6 +808,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setPremiumRequests(priv.premiumRequests);
           setOwnershipClaims(priv.ownershipClaims);
           setPlaceAuditLogs(priv.placeAuditLogs);
+          setVisitVerifications(priv.visitVerifications);
           setAdminStaff(priv.adminStaff);
 
           nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
@@ -817,6 +851,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setPremiumRequests([]);
           setOwnershipClaims([]);
           setPlaceAuditLogs([]);
+          setVisitVerifications([]);
           setAdminStaff([]);
         }
 
@@ -1978,6 +2013,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(rateCheck.reason || TRANSLATIONS[lang].cafeRatings.ownerCannotRate, 'error');
       return false;
     }
+    // Rule 12.أ & 12.ج: Member must hold a verified visit stamp for this cafe to rate/comment
+    const verificationDocId = `cafe_${cafeId}_${user.uid}`;
+    const verRecord = visitVerifications.find(
+      (v) => v.id === verificationDocId || (v.targetType === 'cafe' && v.targetId === cafeId && v.memberUid === user.uid)
+    );
+    const hasActiveVisitStamp = Boolean(
+      verRecord?.hasVerifiedVisit ||
+        passportStamps.some(
+          (s) => s.ownerId === user.uid && s.targetType === 'cafe' && s.targetId === cafeId && !s.revoked && Boolean(s.verifiedMethod)
+        )
+    );
+    if (!hasActiveVisitStamp) {
+      showToast('اختم زيارتك من داخل الكافيه حتى تكدر تقيّم', 'error');
+      return false;
+    }
+    const isQrVerifiedVisit = Boolean(
+      verRecord?.hasQrVerifiedVisit ||
+        passportStamps.some(
+          (s) => s.ownerId === user.uid && s.targetType === 'cafe' && s.targetId === cafeId && !s.revoked && s.qrVerified
+        )
+    );
     if (
       !Number.isFinite(rating.coffee) ||
       !Number.isFinite(rating.service) ||
@@ -2007,6 +2063,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           service: rating.service,
           place: rating.place,
           note: (rating.note || '').trim().slice(0, 500),
+          hasVisitStamp: true,
+          verifiedVisit: isQrVerifiedVisit,
         },
         isUpdate
       );
@@ -2023,6 +2081,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         place: Math.round(rating.place),
         note: (rating.note || '').trim().slice(0, 500) || undefined,
         hidden: existingRating?.hidden || false,
+        hasVisitStamp: true,
+        verifiedVisit: isQrVerifiedVisit,
         createdAt: existingRating?.createdAt || today,
         updatedAt: today,
       };
@@ -2241,39 +2301,166 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const togglePassportStamp = async (
-    targetType: 'cafe' | 'roastery',
-    targetId: string,
-    targetName: string,
-    governorate: IraqiGovernorate
-  ): Promise<boolean> => {
+  const verifyVisitStamp: AppContextValue['verifyVisitStamp'] = async (payload) => {
+    const user = requireSignedIn();
+    if (!user) {
+      return { ok: false, error: 'يرجى تسجيل الدخول أولاً لختم زيارتك.' };
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/verify-visit', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.ok) {
+        const msg =
+          typeof data?.error === 'string' && data.error
+            ? data.error
+            : 'تعذّر التحقق من الزيارة على الخادم. حاول مجدداً.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg, code: data?.code };
+      }
+
+      const newStamp = data.stamp as PassportStamp | undefined;
+      const newVer = data.verification as VisitVerificationRecord | undefined;
+      if (newStamp) {
+        setPassportStamps((prev) => [newStamp, ...prev.filter((s) => s.id !== newStamp.id)]);
+      }
+      if (newVer) {
+        setVisitVerifications((prev) => [newVer, ...prev.filter((v) => v.id !== newVer.id)]);
+      }
+      showToast(
+        data.qrVerified
+          ? 'تم توثيق زيارتك كـ «زيارة مؤكدة»!'
+          : 'تم ختم زيارتك وإضافتها إلى جواز القهوة العراقي!'
+      );
+      return {
+        ok: true,
+        qrVerified: Boolean(data.qrVerified),
+        stamp: newStamp,
+      };
+    } catch (err) {
+      console.error('verifyVisitStamp failed:', err);
+      const msg = 'تعذّر الاتصال بخادم التحقق من الزيارة. تأكد من اتصالك بالإنترنت وحاول مجدداً.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
+  const getOrCreatePlaceQrCode: AppContextValue['getOrCreatePlaceQrCode'] = async (
+    entityType,
+    entityId
+  ) => {
+    const user = requireSignedIn();
+    if (!user) return null;
+    try {
+      return await getOrCreatePlaceQrCodeInCloud(entityType, entityId, user.uid);
+    } catch (err) {
+      console.error('getOrCreatePlaceQrCode failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return null;
+    }
+  };
+
+  const rotatePlaceQrCode: AppContextValue['rotatePlaceQrCode'] = async (entityType, entityId) => {
+    const user = requireSignedIn();
+    if (!user) return null;
+    try {
+      const updated = await rotatePlaceQrCodeInCloud(entityType, entityId, user.uid);
+      showToast('تم تجديد رمز QR بنجاح — لم يعد الرمز القديم صالحاً');
+      return updated;
+    } catch (err) {
+      console.error('rotatePlaceQrCode failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return null;
+    }
+  };
+
+  const adminFetchMemberPlaceStamps: AppContextValue['adminFetchMemberPlaceStamps'] = async (
+    memberUid,
+    targetType,
+    targetId
+  ) => {
+    if (!requirePerm(targetType === 'cafe' ? 'manage_cafes' : 'manage_roasteries')) return [];
+    try {
+      return await fetchMemberPlaceStampsForAdminInCloud(memberUid, targetType, targetId);
+    } catch (err) {
+      console.error('adminFetchMemberPlaceStamps failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return [];
+    }
+  };
+
+  const adminRevokeVisitStamp: AppContextValue['adminRevokeVisitStamp'] = async ({
+    memberUid,
+    targetType,
+    targetId,
+    stampId,
+  }) => {
     const user = requireSignedIn();
     if (!user) return false;
-    const existing = passportStamps.find(
-      (s) => s.ownerId === user.uid && s.targetType === targetType && s.targetId === targetId
-    );
+    if (!requirePerm(targetType === 'cafe' ? 'manage_cafes' : 'manage_roasteries')) return false;
     try {
-      if (existing) {
-        await deletePassportStampInCloud(user.uid, existing.id);
-        setPassportStamps((prev) => prev.filter((s) => s.id !== existing.id));
-        showToast(`تمت إزالة ختم ${targetName}`);
-      } else {
-        const stamp: PassportStamp = {
-          id: uid('st'),
-          ownerId: user.uid,
-          targetType,
-          targetId,
-          targetName,
-          governorate,
-          stampedAt: todayIso(),
-        };
-        await createPassportStampInCloud(user.uid, stamp);
-        setPassportStamps((prev) => [stamp, ...prev]);
-        showToast(`تم ختم جواز القهوة لزيارة ${targetName}`);
+      const res = await adminRevokeVisitStampInCloud({
+        memberUid,
+        targetType,
+        targetId,
+        stampId,
+        adminUid: user.uid,
+      });
+      setVisitVerifications((prev) =>
+        prev.map((v) =>
+          v.id === res.verificationId
+            ? {
+                ...v,
+                visitCount: res.visitCount,
+                hasVerifiedVisit: res.hasVerifiedVisit,
+                hasQrVerifiedVisit: res.hasQrVerifiedVisit,
+              }
+            : v
+        )
+      );
+      if (memberUid === user.uid) {
+        setPassportStamps((prev) =>
+          prev.map((s) =>
+            s.targetType === targetType &&
+            s.targetId === targetId &&
+            (!stampId || s.id === stampId)
+              ? { ...s, revoked: true, revokedAt: new Date().toISOString(), revokedByUid: user.uid }
+              : s
+          )
+        );
       }
+      if (targetType === 'cafe') {
+        const ratingId = getCafeRatingDocId(targetId, memberUid);
+        setCafes((prev) =>
+          prev.map((c) =>
+            c.id === targetId
+              ? {
+                  ...c,
+                  ratings: c.ratings.map((r) =>
+                    r.id === ratingId || r.memberId === memberUid
+                      ? {
+                          ...r,
+                          hasVisitStamp: res.hasVerifiedVisit,
+                          verifiedVisit: res.hasQrVerifiedVisit,
+                        }
+                      : r
+                  ),
+                }
+              : c
+          )
+        );
+      }
+      showToast('تم إلغاء الختم وتحديث حالة التحقق بنجاح');
       return true;
     } catch (err) {
-      console.error('togglePassportStamp failed:', err);
+      console.error('adminRevokeVisitStamp failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -4709,6 +4896,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     premiumRequests,
     ownershipClaims,
     placeAuditLogs,
+    visitVerifications,
     blockedUserIds,
     config,
     unreadNotificationsCount,
@@ -4751,7 +4939,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addRecipeToPersonalBean,
     deleteRecipeFromPersonalBean,
     deletePersonalBean,
-    togglePassportStamp,
+    verifyVisitStamp,
+    getOrCreatePlaceQrCode,
+    rotatePlaceQrCode,
+    adminFetchMemberPlaceStamps,
+    adminRevokeVisitStamp,
     applySupplier,
     proposeSupplierLocation,
     addSupplierPost,

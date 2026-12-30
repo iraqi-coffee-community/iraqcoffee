@@ -48,6 +48,7 @@ import { BrewMethod, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
 import { EmptyState, GuestGate } from '../ui/StateViews';
+import { VisitCheckInModal } from '../visits/VisitCheckInModal';
 
 /* ================= CAFE CONSULTATIONS ================= */
 export const ConsultationsScreen: React.FC = () => {
@@ -675,8 +676,45 @@ export const PremiumScreen: React.FC = () => {
 
 /* ================= COFFEE PASSPORT ================= */
 export const PassportScreen: React.FC = () => {
-  const { currentMember, cafes, roasteries, passportStamps, togglePassportStamp, setAuthModalOpen } = useApp();
-  const myStamps = currentMember ? passportStamps.filter((s) => s.ownerId === currentMember.id) : [];
+  const {
+    currentMember,
+    firebaseUser,
+    cafes,
+    roasteries,
+    passportStamps,
+    verifyVisitStamp,
+    setAuthModalOpen,
+    navigate,
+  } = useApp();
+  const [checkInTarget, setCheckInTarget] = useState<{
+    entityType: 'cafe' | 'roastery';
+    entityId: string;
+    placeName: string;
+    placeLocation: string;
+    placeLat?: number;
+    placeLng?: number;
+  } | null>(null);
+
+  const myActiveStamps = useMemo(
+    () =>
+      currentMember
+        ? passportStamps.filter((s) => s.ownerId === currentMember.id && !s.revoked)
+        : [],
+    [currentMember, passportStamps]
+  );
+
+  const getPlaceVisitMeta = (type: 'cafe' | 'roastery', id: string) => {
+    const matches = myActiveStamps.filter((s) => s.targetType === type && s.targetId === id);
+    const latest = matches
+      .map((s) => s.stampedAt)
+      .sort()
+      .pop();
+    return {
+      count: matches.length,
+      qrVerified: matches.some((s) => s.qrVerified),
+      latestStampedAt: latest,
+    };
+  };
 
   return (
     <div className="space-y-4">
@@ -684,18 +722,20 @@ export const PassportScreen: React.FC = () => {
         <div>
           <h2 className="font-heading text-lg font-bold">جواز القهوة العراقي</h2>
           <p className="text-xs text-[#E8CFA0] mt-0.5">
-            وثّق زياراتك للمحامص والكافيهات المختصة في محافظات العراق
+            وثّق زياراتك الفعلية للمحامص والكافيهات المختصة عبر الموقع الجغرافي ورمز QR
           </p>
         </div>
         <div className="text-center bg-white/10 rounded-xl px-4 py-2 border border-[#C49A3F]/60">
-          <div className="font-heading text-2xl font-bold text-[#C49A3F] tabular-nums">{myStamps.length}</div>
-          <div className="text-[10px]">ختم</div>
+          <div className="font-heading text-2xl font-bold text-[#C49A3F] tabular-nums">
+            {myActiveStamps.length}
+          </div>
+          <div className="text-[10px]">ختم زيارة</div>
         </div>
       </div>
 
       {!currentMember && (
         <EmptyState
-          title="سجّل دخولك لبدء جمع الأختام"
+          title="سجّل دخولك لبدء جمع أختام الزيارات"
           actionLabel="تسجيل العضوية"
           onAction={() => setAuthModalOpen(true)}
         />
@@ -706,29 +746,72 @@ export const PassportScreen: React.FC = () => {
         {roasteries.filter((r) => r.status === 'approved').length === 0 ? (
           <EmptyState title="لا توجد محامص مسجلة بعد" />
         ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {roasteries
-            .filter((r) => r.status === 'approved')
-            .map((r) => {
-              const stamped = myStamps.some((s) => s.targetType === 'roastery' && s.targetId === r.id);
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => togglePassportStamp('roastery', r.id, r.name, r.city)}
-                  className={`p-3.5 rounded-2xl border text-start flex items-center justify-between gap-2 transition-colors ${
-                    stamped ? 'bg-[#FDF6E7] border-[#C49A3F]' : 'bg-[#FFFDF9] border-[#E6D8C6]'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-bold text-[#2A1A14]">{r.name}</div>
-                    <div className="text-xs text-[#7A675C]">{r.city}</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {roasteries
+              .filter((r) => r.status === 'approved')
+              .map((r) => {
+                const meta = getPlaceVisitMeta('roastery', r.id);
+                const stamped = meta.count > 0;
+                return (
+                  <div
+                    key={r.id}
+                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
+                      stamped ? 'bg-[#FDF6E7] border-[#C49A3F]' : 'bg-[#FFFDF9] border-[#E6D8C6]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => navigate({ name: 'roasteries', roasteryId: r.id })}
+                      className="text-start min-w-0 flex-1"
+                    >
+                      <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1 flex-wrap">
+                        <span className="truncate">{r.name}</span>
+                        {meta.qrVerified && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6B3A] text-[10px] font-bold">
+                            <BadgeCheck className="w-3 h-3" />
+                            زيارة مؤكدة
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#7A675C]">
+                        {r.city}
+                        {stamped ? ` · ${meta.count} زيارة` : ''}
+                      </div>
+                      {meta.latestStampedAt && (
+                        <div className="text-[10px] text-[#7A675C] mt-0.5 tabular-nums">
+                          آخر زيارة: {formatRelativeBaghdadTime(meta.latestStampedAt)}
+                        </div>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!currentMember || !firebaseUser) {
+                          setAuthModalOpen(true);
+                          return;
+                        }
+                        setCheckInTarget({
+                          entityType: 'roastery',
+                          entityId: r.id,
+                          placeName: r.name,
+                          placeLocation: r.city,
+                          placeLat: r.lat,
+                          placeLng: r.lng,
+                        });
+                      }}
+                      className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 ${
+                        stamped
+                          ? 'bg-white text-[#8E1B1B] border-[#C49A3F]'
+                          : 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                      }`}
+                    >
+                      <Stamp className="w-3.5 h-3.5" />
+                      <span>اختم زيارتي</span>
+                    </button>
                   </div>
-                  <Stamp className={`w-6 h-6 ${stamped ? 'text-[#8E1B1B]' : 'text-[#E6D8C6]'}`} />
-                </button>
-              );
-            })}
-        </div>
+                );
+              })}
+          </div>
         )}
       </section>
 
@@ -737,31 +820,88 @@ export const PassportScreen: React.FC = () => {
         {cafes.filter((c) => !c.status || c.status === 'approved').length === 0 ? (
           <EmptyState title="لا توجد كافيهات مسجلة بعد" />
         ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {cafes
-            .filter((c) => !c.status || c.status === 'approved')
-            .map((c) => {
-            const stamped = myStamps.some((s) => s.targetType === 'cafe' && s.targetId === c.id);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => togglePassportStamp('cafe', c.id, c.name, c.governorate)}
-                className={`p-3.5 rounded-2xl border text-start flex items-center justify-between gap-2 transition-colors ${
-                  stamped ? 'bg-[#FDF6E7] border-[#C49A3F]' : 'bg-[#FFFDF9] border-[#E6D8C6]'
-                }`}
-              >
-                <div>
-                  <div className="text-sm font-bold text-[#2A1A14]">{c.name}</div>
-                  <div className="text-xs text-[#7A675C]">{c.governorate} · {c.neighborhood}</div>
-                </div>
-                <Stamp className={`w-6 h-6 ${stamped ? 'text-[#8E1B1B]' : 'text-[#E6D8C6]'}`} />
-              </button>
-            );
-          })}
-        </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {cafes
+              .filter((c) => !c.status || c.status === 'approved')
+              .map((c) => {
+                const meta = getPlaceVisitMeta('cafe', c.id);
+                const stamped = meta.count > 0;
+                return (
+                  <div
+                    key={c.id}
+                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
+                      stamped ? 'bg-[#FDF6E7] border-[#C49A3F]' : 'bg-[#FFFDF9] border-[#E6D8C6]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => navigate({ name: 'cafes', cafeId: c.id })}
+                      className="text-start min-w-0 flex-1"
+                    >
+                      <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1 flex-wrap">
+                        <span className="truncate">{c.name}</span>
+                        {meta.qrVerified && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6B3A] text-[10px] font-bold">
+                            <BadgeCheck className="w-3 h-3" />
+                            زيارة مؤكدة
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#7A675C]">
+                        {c.governorate}
+                        {c.neighborhood ? ` · ${c.neighborhood}` : ''}
+                        {stamped ? ` · ${meta.count} زيارة` : ''}
+                      </div>
+                      {meta.latestStampedAt && (
+                        <div className="text-[10px] text-[#7A675C] mt-0.5 tabular-nums">
+                          آخر زيارة: {formatRelativeBaghdadTime(meta.latestStampedAt)}
+                        </div>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!currentMember || !firebaseUser) {
+                          setAuthModalOpen(true);
+                          return;
+                        }
+                        setCheckInTarget({
+                          entityType: 'cafe',
+                          entityId: c.id,
+                          placeName: c.name,
+                          placeLocation: `${c.governorate}${c.neighborhood ? ` · ${c.neighborhood}` : ''}`,
+                          placeLat: c.lat,
+                          placeLng: c.lng,
+                        });
+                      }}
+                      className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 ${
+                        stamped
+                          ? 'bg-white text-[#8E1B1B] border-[#C49A3F]'
+                          : 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                      }`}
+                    >
+                      <Stamp className="w-3.5 h-3.5" />
+                      <span>اختم زيارتي</span>
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
         )}
       </section>
+
+      {checkInTarget && (
+        <VisitCheckInModal
+          open={true}
+          targetType={checkInTarget.entityType}
+          targetId={checkInTarget.entityId}
+          targetName={checkInTarget.placeName}
+          placeLat={checkInTarget.placeLat}
+          placeLng={checkInTarget.placeLng}
+          onClose={() => setCheckInTarget(null)}
+          onVerify={verifyVisitStamp}
+        />
+      )}
     </div>
   );
 };

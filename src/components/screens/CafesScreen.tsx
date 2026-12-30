@@ -73,6 +73,10 @@ import { EmptyState } from '../ui/StateViews';
 import { MemberOffersSection } from '../cafes/MemberOffersSection';
 import { Top10CafesSection } from '../cafes/Top10CafesSection';
 import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
+import { VisitCheckInModal } from '../visits/VisitCheckInModal';
+import { PlaceQrCodeManager } from '../visits/PlaceQrCodeManager';
+import { useModalBackHandler } from '../../hooks/useModalBackHandler';
+import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
 
 function hasRealCafePhoto(photo?: string): boolean {
   if (!photo || !photo.trim()) return false;
@@ -87,6 +91,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     members,
     journalEntries,
     passportStamps,
+    visitVerifications,
     firebaseUser,
     currentMember,
     roleMode,
@@ -103,7 +108,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     adminToggleHideCafeRating,
     addJournalEntry,
     addJob,
-    togglePassportStamp,
+    verifyVisitStamp,
+    getOrCreatePlaceQrCode,
+    rotatePlaceQrCode,
     openReportModal,
     setAuthModalOpen,
     setMemberCardModalOpen,
@@ -199,6 +206,29 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
   const [ratingNote, setRatingNote] = useState('');
   const [ratingError, setRatingError] = useState('');
   const [savingRating, setSavingRating] = useState(false);
+
+  // Verified Visit Check-In & Post-Stamp Rating Prompt ("شلون كانت تجربتك؟") (11.أ–11.هـ, 12.ب)
+  const [checkInModalOpen, setCheckInModalOpen] = useState(false);
+  const [initialQrToken, setInitialQrToken] = useState<string | null>(null);
+  const [postStampPromptOpen, setPostStampPromptOpen] = useState(false);
+
+  useModalBackHandler(checkInModalOpen, () => setCheckInModalOpen(false), 'cafe-visit-checkin');
+  useModalBackHandler(postStampPromptOpen, () => setPostStampPromptOpen(false), 'cafe-post-stamp-rate');
+
+  // Detect QR check-in deep-link (?checkin_qr=TOKEN) on cafe page and strip from URL immediately
+  useEffect(() => {
+    if (!selectedCafeId || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('checkin_qr');
+    if (token && token.trim().length >= 8) {
+      setInitialQrToken(token.trim());
+      params.delete('checkin_qr');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(window.history.state, '', cleanUrl);
+      setCheckInModalOpen(true);
+    }
+  }, [selectedCafeId]);
 
   // Member experiences list state (sort + pagination + owner 1-time reply)
   const [ratingsSort, setRatingsSort] = useState<'newest' | 'highest' | 'lowest'>('newest');
@@ -364,12 +394,28 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         j.cafeId === selectedCafe.id ||
         j.placeName.trim().toLowerCase().includes(selectedCafe.name.trim().toLowerCase())
     );
-    const hasStamp = currentMember
-      ? passportStamps.some(
-          (s) => s.ownerId === currentMember.id && s.targetType === 'cafe' && s.targetId === selectedCafe.id
-        )
-      : false;
     const uid = firebaseUser?.uid || null;
+    const myCafeVerification = uid
+      ? visitVerifications.find(
+          (v) => v.id === buildVisitVerificationDocId('cafe', selectedCafe.id, uid)
+        )
+      : undefined;
+    const activeCafeStamps = uid
+      ? passportStamps.filter(
+          (s) =>
+            s.ownerId === uid &&
+            s.targetType === 'cafe' &&
+            s.targetId === selectedCafe.id &&
+            !s.revoked
+        )
+      : [];
+    const hasCafeVisitStamp = Boolean(
+      myCafeVerification?.hasVerifiedVisit || activeCafeStamps.some((s) => Boolean(s.verifiedMethod))
+    );
+    const hasCafeQrVerifiedVisit = Boolean(
+      myCafeVerification?.hasQrVerifiedVisit || activeCafeStamps.some((s) => s.qrVerified)
+    );
+    const cafeVisitCount = myCafeVerification?.visitCount ?? activeCafeStamps.length;
     const isCafeOwnerOrManager = isPlaceOwnerOrManager(selectedCafe, uid);
     const isCafeAdmin = hasAdminPerm('manage_cafes');
     const isCafeOwnerOrAdmin = canManagePlace(selectedCafe, uid, isCafeAdmin);
@@ -536,24 +582,34 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6D8C6]">
-              {selectedCafe.specialty ? (
-                <span className="text-xs text-[#7A675C]">التخصص: {selectedCafe.specialty}</span>
-              ) : (
-                <span />
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedCafe.specialty && (
+                  <span className="text-xs text-[#7A675C]">التخصص: {selectedCafe.specialty}</span>
+                )}
+                {hasCafeVisitStamp && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-[#C49A3F] text-[11px] font-bold text-[#6F4F0F]">
+                    {hasCafeQrVerifiedVisit && <BadgeCheck className="w-3.5 h-3.5 text-[#1E6B3A]" />}
+                    <span>
+                      {hasCafeQrVerifiedVisit ? 'زيارة مؤكدة' : 'مختوم بجوازك'}
+                      {cafeVisitCount > 1 ? ` (${cafeVisitCount} زيارات)` : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() =>
-                  togglePassportStamp('cafe', selectedCafe.id, selectedCafe.name, selectedCafe.governorate)
-                }
-                className={`min-h-[44px] px-4 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
-                  hasStamp
-                    ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
-                    : 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
-                }`}
+                onClick={() => {
+                  if (!currentMember || !firebaseUser) {
+                    setAuthModalOpen(true);
+                    return;
+                  }
+                  setInitialQrToken(null);
+                  setCheckInModalOpen(true);
+                }}
+                className="min-h-[44px] px-4 rounded-xl text-xs font-bold border bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414] flex items-center gap-1.5 transition-colors"
               >
                 <Stamp className="w-4 h-4" />
-                <span>{hasStamp ? 'جرّبته ومختوم في الجواز ✓' : 'جرّبت الكافيه (ختم الزيارة)'}</span>
+                <span>اختم زيارتي</span>
               </button>
             </div>
           </div>
@@ -566,6 +622,18 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           onOpenEdit={() => openEditCafeModal(selectedCafe)}
           editLabel="تعديل بيانات الكافيه"
         />
+
+        {/* Printable & Rotatable Place QR Code for Owners / Managers / Admins (11.ب) */}
+        {isCafeOwnerOrAdmin && (
+          <PlaceQrCodeManager
+            entityType="cafe"
+            entityId={selectedCafe.id}
+            placeName={selectedCafe.name}
+            governorate={`${selectedCafe.governorate}${selectedCafe.neighborhood ? ` · ${selectedCafe.neighborhood}` : ''}`}
+            onLoadQr={getOrCreatePlaceQrCode}
+            onRotateQr={rotatePlaceQrCode}
+          />
+        )}
 
         {/* Linked Branches Section ("الفروع الأخرى" — 9.هـ) */}
         {(parentCafe || siblingBranches.length > 0) && (
@@ -1350,10 +1418,39 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           focusedPlaceId={selectedCafe.id}
         />
 
-        {/* Rate Cafe Form (1 rating per member per cafe; cafe owner & managers cannot rate own cafe — 7.ز) */}
+        {/* Rate Cafe Form (Only visit-stamp holders can rate; claimed owner & managers cannot rate — 12.أ, 12.ج, 12.هـ) */}
         {uid && !rateEligibility.allowed ? (
           <div className="bg-[#FDF6E7] border border-[#C49A3F]/60 rounded-2xl p-4 text-xs text-[#5A463B]">
             {rateEligibility.reason || t.cafeRatings.ownerCannotRate}
+          </div>
+        ) : !hasCafeVisitStamp ? (
+          <div
+            data-testid="cafe-rating-stamp-gate"
+            className="bg-[#FFFDF9] border border-[#C49A3F]/60 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
+                {t.cafeRatings.rateThisCafe}
+              </h3>
+              <p className="text-xs font-semibold text-[#6F4F0F]">
+                اختم زيارتك من داخل الكافيه حتى تكدر تقيّم
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!currentMember || !firebaseUser) {
+                  setAuthModalOpen(true);
+                  return;
+                }
+                setInitialQrToken(null);
+                setCheckInModalOpen(true);
+              }}
+              className="min-h-[42px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#6F1414]"
+            >
+              <Stamp className="w-4 h-4" />
+              <span>اختم زيارتي</span>
+            </button>
           </div>
         ) : (
           <form
@@ -1384,9 +1481,17 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3.5"
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
-                {existingMyRating ? t.cafeRatings.updateMyRating : t.cafeRatings.rateThisCafe}
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-heading text-sm font-bold text-[#2A1A14]">
+                  {existingMyRating ? t.cafeRatings.updateMyRating : t.cafeRatings.rateThisCafe}
+                </h3>
+                {hasCafeQrVerifiedVisit && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E6F4EA] text-[#1E6B3A] text-[10px] font-bold">
+                    <BadgeCheck className="w-3 h-3" />
+                    <span>زيارة مؤكدة</span>
+                  </span>
+                )}
+              </div>
               {existingMyRating && (
                 <button
                   type="button"
@@ -1567,6 +1672,12 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                           {rating.authorGovernorate && (
                             <span className="text-[11px] text-[#7A675C]">
                               · {rating.authorGovernorate}
+                            </span>
+                          )}
+                          {rating.verifiedVisit && (
+                            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-[#E6F4EA] border border-[#1E6B3A]/20 text-[#1E6B3A] text-[10px] font-bold">
+                              <BadgeCheck className="w-3 h-3" />
+                              <span>زيارة مؤكدة</span>
                             </span>
                           )}
                           {rating.hidden && (
@@ -1827,6 +1938,183 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </div>
           )}
         </section>
+
+        {/* GPS + QR Visit Check-In Modal (11.أ–11.هـ) */}
+        {checkInModalOpen && (
+          <VisitCheckInModal
+            open={checkInModalOpen}
+            targetType="cafe"
+            targetId={selectedCafe.id}
+            targetName={selectedCafe.name}
+            placeLat={selectedCafe.lat}
+            placeLng={selectedCafe.lng}
+            initialQrToken={initialQrToken}
+            onClose={() => {
+              setCheckInModalOpen(false);
+              setInitialQrToken(null);
+            }}
+            onVerify={verifyVisitStamp}
+            onStampedSuccess={() => {
+              // 12.ب: Immediately prompt "شلون كانت تجربتك؟" after stamping a cafe
+              if (rateEligibility.allowed) {
+                setPostStampPromptOpen(true);
+              }
+            }}
+          />
+        )}
+
+        {/* Post-Stamp Prompt Modal: "شلون كانت تجربتك؟" (12.ب) */}
+        {postStampPromptOpen && rateEligibility.allowed && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="شلون كانت تجربتك؟"
+            className="fixed inset-0 z-[1060] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => setPostStampPromptOpen(false)}
+          >
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setRatingError('');
+                if (!currentMember) {
+                  setAuthModalOpen(true);
+                  return;
+                }
+                if (coffeeScore === null || serviceScore === null || placeScore === null) {
+                  setRatingError(t.cafeRatings.selectAllAxesError);
+                  return;
+                }
+                setSavingRating(true);
+                const ok = await addCafeRating(selectedCafe.id, {
+                  memberId: currentMember.id,
+                  coffee: coffeeScore,
+                  service: serviceScore,
+                  place: placeScore,
+                  note: ratingNote.trim().slice(0, 500) || undefined,
+                });
+                setSavingRating(false);
+                if (ok) {
+                  setPostStampPromptOpen(false);
+                }
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3.5 shadow-xl"
+            >
+              <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#E6D8C6]">
+                <div>
+                  <h3 className="font-heading text-base font-bold text-[#2A1A14]">
+                    شلون كانت تجربتك؟
+                  </h3>
+                  <p className="text-xs text-[#7A675C] mt-0.5">
+                    تم ختم زيارتك في {selectedCafe.name} — شارك الأعضاء تقييمك الآن
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="إغلاق"
+                  onClick={() => setPostStampPromptOpen(false)}
+                  className="min-w-[36px] min-h-[36px] rounded-xl text-[#7A675C] hover:bg-[#F6EDE0] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {[
+                  { key: 'coffee', label: t.cafeRatings.coffeeAxis, val: coffeeScore, set: setCoffeeScore },
+                  { key: 'service', label: t.cafeRatings.serviceAxis, val: serviceScore, set: setServiceScore },
+                  { key: 'place', label: t.cafeRatings.placeAxis, val: placeScore, set: setPlaceScore },
+                ].map((axis) => (
+                  <div
+                    key={axis.key}
+                    className="p-2.5 rounded-xl bg-[#F6EDE0]/80 border border-[#E6D8C6] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-xs font-bold text-[#2A1A14]">{axis.label}</span>
+                    <div className="flex items-center gap-1" role="radiogroup" aria-label={axis.label}>
+                      {[1, 2, 3, 4, 5].map((score) => {
+                        const active = axis.val === score;
+                        const filled = axis.val !== null && score <= axis.val;
+                        return (
+                          <button
+                            key={score}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => {
+                              axis.set(score);
+                              setRatingError('');
+                            }}
+                            className={`min-w-[36px] min-h-[36px] rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-0.5 tabular-nums ${
+                              active
+                                ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
+                                : filled
+                                ? 'bg-[#FDF6E7] text-[#8E1B1B] border-[#C49A3F]'
+                                : 'bg-white text-[#5A463B] border-[#E6D8C6]'
+                            }`}
+                          >
+                            <Star
+                              className={`w-3 h-3 ${
+                                active
+                                  ? 'fill-[#E8CFA0] text-[#E8CFA0]'
+                                  : filled
+                                  ? 'fill-[#C49A3F] text-[#C49A3F]'
+                                  : 'text-[#C49A3F]/60'
+                              }`}
+                            />
+                            <span>{score}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="post-stamp-note" className="font-semibold text-[#2A1A14]">
+                    {t.cafeRatings.experienceLabel}
+                  </label>
+                  <span className="text-[11px] text-[#7A675C] tabular-nums">
+                    {ratingNote.length} / 500
+                  </span>
+                </div>
+                <textarea
+                  id="post-stamp-note"
+                  rows={3}
+                  maxLength={500}
+                  value={ratingNote}
+                  onChange={(e) => setRatingNote(e.target.value.slice(0, 500))}
+                  placeholder={t.cafeRatings.experiencePlaceholder}
+                  className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm"
+                />
+              </div>
+
+              {ratingError && (
+                <p role="alert" className="text-xs text-[#8E1B1B] bg-[#8E1B1B]/5 rounded-xl px-3 py-2">
+                  {ratingError}
+                </p>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={savingRating}
+                  className="flex-1 min-h-[44px] rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] disabled:opacity-60"
+                >
+                  {savingRating ? t.common.loading : t.cafeRatings.saveRatingButton}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPostStampPromptOpen(false)}
+                  className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#7A675C]"
+                >
+                  لاحقاً
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }

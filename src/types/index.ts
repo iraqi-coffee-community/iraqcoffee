@@ -120,6 +120,11 @@ export interface Roastery {
   phone: string;
   instagram: string;
   address: string;
+  lat?: number;
+  lng?: number;
+  proposedLat?: number;
+  proposedLng?: number;
+  proposedLocationAt?: string;
   logoText: string;
   logoImage?: string;
   coverImage?: string;
@@ -308,6 +313,8 @@ export interface CafeRating {
   ownerReply?: string;
   ownerReplyAt?: string;
   hidden?: boolean;
+  hasVisitStamp?: boolean; // True when backed by a verified visit stamp (12.أ / 12.د)
+  verifiedVisit?: boolean; // True when backed by a QR+GPS verified visit ("زيارة مؤكدة" — 12.أ)
   createdAt: string;
   updatedAt?: string;
 }
@@ -481,6 +488,8 @@ export interface PersonalBean {
   createdAt: string;
 }
 
+export type VisitVerificationMethod = 'gps' | 'qr_gps';
+
 export interface PassportStamp {
   id: string;
   ownerId: string;
@@ -489,6 +498,37 @@ export interface PassportStamp {
   targetName: string;
   governorate: IraqiGovernorate;
   stampedAt: string;
+  verifiedMethod?: VisitVerificationMethod;
+  qrVerified?: boolean;
+  distanceMeters?: number;
+  accuracyMeters?: number;
+  revoked?: boolean;
+  revokedAt?: string;
+  revokedByUid?: string;
+}
+
+export interface VisitVerificationRecord {
+  id: string; // `${targetType}_${targetId}_${memberUid}`
+  memberUid: string;
+  memberName?: string;
+  targetType: 'cafe' | 'roastery';
+  targetId: string;
+  targetName: string;
+  governorate: IraqiGovernorate;
+  visitCount: number;
+  hasVerifiedVisit: boolean;
+  hasQrVerifiedVisit: boolean;
+  lastStampedAt: string;
+  latestStampId?: string;
+}
+
+export interface PlaceQrCodeRecord {
+  id: string; // `${entityType}_${entityId}`
+  entityType: 'cafe' | 'roastery';
+  entityId: string;
+  token: string;
+  rotatedAt: string;
+  rotatedByUid: string;
 }
 
 export interface TastingJournalEntry {

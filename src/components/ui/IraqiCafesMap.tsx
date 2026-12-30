@@ -31,7 +31,7 @@ const MapLoadingFallback: React.FC<{ heightClass?: string }> = ({ heightClass = 
 );
 
 export interface RegisteredPlacesMapProps {
-  entityType: 'cafe' | 'supplier';
+  entityType: 'cafe' | 'supplier' | 'roastery';
   title: string;
   subtitle: string;
   governorate: IraqiGovernorate | 'الكل';

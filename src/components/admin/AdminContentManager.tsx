@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  BadgeCheck,
   BookOpen,
   Briefcase,
   Calendar,
@@ -13,6 +14,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  Stamp,
   Store,
   Trash2,
   Trophy,
@@ -22,6 +24,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { BREW_METHODS, CAFE_TYPES, IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
 import { formatIQD, sortRoasteriesSponsorFirst } from '../../lib/coffeeLogic';
+import { formatBaghdadDateTime } from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
 import { getEffectivePlaceOwnership, getPlaceOwnershipVisitorLabel } from '../../lib/ownershipLogic';
 import {
@@ -37,6 +40,7 @@ import {
   Lesson,
   ListingStatus,
   MemberLevel,
+  PassportStamp,
   PlaceEntityType,
   Recipe,
   Roastery,
@@ -55,6 +59,7 @@ type SectionKey =
   | 'market'
   | 'suppliers'
   | 'roasteries'
+  | 'visit_stamps'
   | 'events_contests'
   | 'community_jobs';
 
@@ -138,6 +143,7 @@ export const AdminContentManager: React.FC = () => {
     posts,
     recipes,
     jobs,
+    visitVerifications,
     adminUpdateCafe,
     adminDeleteCafe,
     adminUpdateMarketListing,
@@ -161,6 +167,8 @@ export const AdminContentManager: React.FC = () => {
     deleteRecipe,
     adminUpdateJob,
     adminDeleteJob,
+    adminFetchMemberPlaceStamps,
+    adminRevokeVisitStamp,
   } = useApp();
 
   const availableSections = useMemo(() => {
@@ -192,6 +200,14 @@ export const AdminContentManager: React.FC = () => {
         icon: <Store className="w-3.5 h-3.5" />,
       });
     }
+    if (hasAdminPerm('manage_cafes') || hasAdminPerm('manage_roasteries')) {
+      list.push({
+        key: 'visit_stamps',
+        label: 'أختام الزيارات',
+        count: visitVerifications.filter((v) => v.hasVerifiedVisit).length,
+        icon: <Stamp className="w-3.5 h-3.5" />,
+      });
+    }
     if (hasAdminPerm('manage_content')) {
       list.push({
         key: 'events_contests',
@@ -214,6 +230,7 @@ export const AdminContentManager: React.FC = () => {
     suppliers.length,
     roasteries.length,
     crops.length,
+    visitVerifications,
     events.length,
     contests.length,
     lessons.length,
@@ -226,6 +243,11 @@ export const AdminContentManager: React.FC = () => {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Visit stamps expansion & revocation state (11.ج)
+  const [expandedVerificationId, setExpandedVerificationId] = useState<string | null>(null);
+  const [loadedPlaceStamps, setLoadedPlaceStamps] = useState<Record<string, PassportStamp[]>>({});
+  const [loadingStampsForId, setLoadingStampsForId] = useState<string | null>(null);
 
   // Active inline editor state (one item at a time for clarity)
   const [editingCafe, setEditingCafe] = useState<Cafe | null>(null);
@@ -1120,6 +1142,9 @@ export const AdminContentManager: React.FC = () => {
                             coverImage: editingRoastery.coverImage || '',
                             isOfficialSponsor: Boolean(editingRoastery.isOfficialSponsor),
                             status: editingRoastery.status,
+                            ...(isValidIraqCoords(editingRoastery.lat, editingRoastery.lng)
+                              ? { lat: Number(editingRoastery.lat), lng: Number(editingRoastery.lng) }
+                              : {}),
                           });
                           setBusyId(null);
                           if (ok) setEditingRoastery(null);
@@ -1307,6 +1332,24 @@ export const AdminContentManager: React.FC = () => {
                             </div>
                           </div>
                         </div>
+
+                        <MapLocationPicker
+                          entityType="roastery"
+                          governorate={editingRoastery.city}
+                          value={
+                            isValidIraqCoords(editingRoastery.lat, editingRoastery.lng)
+                              ? { lat: editingRoastery.lat as number, lng: editingRoastery.lng as number }
+                              : null
+                          }
+                          onChange={(coords) =>
+                            setEditingRoastery({
+                              ...editingRoastery,
+                              lat: coords?.lat,
+                              lng: coords?.lng,
+                            })
+                          }
+                          label="موقع المحمصة على الخريطة (لتفعيل ختم الزيارة)"
+                        />
 
                         <div className="flex gap-2">
                           <button
@@ -2284,6 +2327,174 @@ export const AdminContentManager: React.FC = () => {
                 })
             )}
           </div>
+        </div>
+      )}
+
+      {/* 7. VISIT STAMPS MANAGEMENT & ADMIN REVOCATION (11.ج) */}
+      {section === 'visit_stamps' && (
+        <div className="space-y-3">
+          {(() => {
+            const filteredVerifications = visitVerifications
+              .filter((v) => {
+                if (v.targetType === 'cafe' && !hasAdminPerm('manage_cafes')) return false;
+                if (v.targetType === 'roastery' && !hasAdminPerm('manage_roasteries')) return false;
+                if (!q) return true;
+                const placeName =
+                  v.targetType === 'cafe'
+                    ? cafes.find((c) => c.id === v.targetId)?.name || v.targetId
+                    : roasteries.find((r) => r.id === v.targetId)?.name || v.targetId;
+                const mName = memberName(v.memberUid);
+                return (
+                  placeName.toLowerCase().includes(q) ||
+                  mName.toLowerCase().includes(q) ||
+                  v.memberUid.toLowerCase().includes(q)
+                );
+              })
+              .sort((a, b) => (b.lastStampedAt || '').localeCompare(a.lastStampedAt || ''));
+
+            if (filteredVerifications.length === 0) {
+              return (
+                <EmptyState
+                  title="لا توجد أختام زيارات مسجّلة"
+                  description="ستظهر هنا أختام الزيارات الموثّقة للأعضاء في الكافيهات والمحامص مع خيار إلغاء أي ختم."
+                />
+              );
+            }
+
+            return filteredVerifications.map((ver) => {
+              const placeName =
+                ver.targetType === 'cafe'
+                  ? cafes.find((c) => c.id === ver.targetId)?.name || ver.targetId
+                  : roasteries.find((r) => r.id === ver.targetId)?.name || ver.targetId;
+              const isExpanded = expandedVerificationId === ver.id;
+              const stampsList = loadedPlaceStamps[ver.id] || [];
+
+              return (
+                <div
+                  key={ver.id}
+                  className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-[#2A1A14]">
+                        <span className="px-2 py-0.5 rounded-md bg-[#F6EDE0] text-[#8E1B1B] text-[10px] font-bold">
+                          {ver.targetType === 'cafe' ? 'كافيه' : 'محمصة'}
+                        </span>
+                        <span>{placeName}</span>
+                        {ver.hasQrVerifiedVisit && (
+                          <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-[#E6F4EA] text-[#1E6B3A] text-[10px] font-bold">
+                            <BadgeCheck className="w-3 h-3" />
+                            زيارة مؤكدة
+                          </span>
+                        )}
+                        {!ver.hasVerifiedVisit && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#FBEAEA] text-[#8E1B1B] text-[10px] font-bold">
+                            ملغى بالكامل
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#7A675C]">
+                        العضو: <strong className="text-[#2A1A14]">{memberName(ver.memberUid)}</strong> ·{' '}
+                        <span className="tabular-nums">{ver.visitCount} زيارة نشطة</span> · آخر زيارة:{' '}
+                        <span className="tabular-nums">{formatBaghdadDateTime(ver.lastStampedAt)}</span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (isExpanded) {
+                          setExpandedVerificationId(null);
+                          return;
+                        }
+                        setExpandedVerificationId(ver.id);
+                        setLoadingStampsForId(ver.id);
+                        const fetched = await adminFetchMemberPlaceStamps(
+                          ver.memberUid,
+                          ver.targetType,
+                          ver.targetId
+                        );
+                        setLoadedPlaceStamps((prev) => ({ ...prev, [ver.id]: fetched }));
+                        setLoadingStampsForId(null);
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0] text-xs font-bold text-[#2A1A14]"
+                    >
+                      {isExpanded ? 'إخفاء السجل' : 'عرض وإدارة الأختام'}
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="pt-2 border-t border-[#E6D8C6] space-y-2">
+                      {loadingStampsForId === ver.id ? (
+                        <p className="text-xs text-[#7A675C]">جارٍ تحميل سجل أختام العضو...</p>
+                      ) : stampsList.length === 0 ? (
+                        <p className="text-xs text-[#7A675C]">لا توجد تفاصيل أختام لهذا السجل.</p>
+                      ) : (
+                        stampsList.map((st) => (
+                          <div
+                            key={st.id}
+                            className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                              st.revoked
+                                ? 'bg-[#FBEAEA]/50 border-[#8E1B1B]/25 opacity-75'
+                                : 'bg-white border-[#E6D8C6]'
+                            }`}
+                          >
+                            <div className="space-y-0.5">
+                              <div className="font-semibold text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                                <span className="tabular-nums">{formatBaghdadDateTime(st.stampedAt)}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-[#F6EDE0] text-[10px] font-bold text-[#5A463B]">
+                                  {st.qrVerified ? 'QR + GPS (زيارة مؤكدة)' : 'GPS فقط'}
+                                </span>
+                                {st.revoked && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#8E1B1B]/10 text-[10px] font-bold text-[#8E1B1B]">
+                                    ملغى
+                                  </span>
+                                )}
+                              </div>
+                              {(st.distanceMeters !== undefined || st.accuracyMeters !== undefined) && (
+                                <div className="text-[11px] text-[#7A675C] tabular-nums">
+                                  {st.distanceMeters !== undefined ? `المسافة: ${st.distanceMeters} م` : ''}
+                                  {st.accuracyMeters !== undefined ? ` · دقة GPS: ${st.accuracyMeters} م` : ''}
+                                </div>
+                              )}
+                            </div>
+
+                            {!st.revoked && (
+                              <button
+                                type="button"
+                                disabled={busyId === st.id}
+                                onClick={async () => {
+                                  setBusyId(st.id);
+                                  const ok = await adminRevokeVisitStamp({
+                                    memberUid: ver.memberUid,
+                                    stampId: st.id,
+                                    targetType: ver.targetType,
+                                    targetId: ver.targetId,
+                                  });
+                                  if (ok) {
+                                    const refreshed = await adminFetchMemberPlaceStamps(
+                                      ver.memberUid,
+                                      ver.targetType,
+                                      ver.targetId
+                                    );
+                                    setLoadedPlaceStamps((prev) => ({ ...prev, [ver.id]: refreshed }));
+                                  }
+                                  setBusyId(null);
+                                }}
+                                className="min-h-[34px] px-3 rounded-lg bg-[#8E1B1B] text-white text-[11px] font-bold hover:bg-[#6F1414] disabled:opacity-50"
+                              >
+                                {busyId === st.id ? 'جارٍ الإلغاء...' : 'إلغاء الختم'}
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            });
+          })()}
         </div>
       )}
 

@@ -61,6 +61,7 @@ test('10ج.هـ: Cafe plan (free vs premium) NEVER affects Top 10 ranking', () =
       coffee: score,
       service: score,
       place: score,
+      hasVisitStamp: true,
       note: 'تجربة ممتازة',
       createdAt: '2026-01-01',
     })),

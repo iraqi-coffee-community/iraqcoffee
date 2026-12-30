@@ -249,6 +249,12 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
           publishMode
         );
       } else if (kind === 'roastery') {
+        const coords = parseCoords();
+        if (coords.invalid) {
+          showToast('الإحداثيات يجب أن تكون داخل حدود العراق.', 'error');
+          setSaving(false);
+          return;
+        }
         ok = await adminCreatePlace(
           'roastery',
           {
@@ -261,6 +267,8 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
             logoText: name.trim().slice(0, 8),
             logoImage: photo || undefined,
             coverImage: secondaryPhoto || undefined,
+            lat: coords.lat,
+            lng: coords.lng,
           },
           publishMode
         );
@@ -712,6 +720,28 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
                     dir="ltr"
                     value={instagram}
                     onChange={(e) => setInstagram(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#2A1A14] mb-1">خط العرض Lat (اختياري)</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={latStr}
+                    onChange={(e) => setLatStr(e.target.value)}
+                    placeholder="33.3152"
+                    className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#2A1A14] mb-1">خط الطول Lng (اختياري)</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={lngStr}
+                    onChange={(e) => setLngStr(e.target.value)}
+                    placeholder="44.3661"
                     className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm text-left"
                   />
                 </div>

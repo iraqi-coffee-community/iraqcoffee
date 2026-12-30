@@ -227,15 +227,20 @@ export interface RankedCafeEntry {
 }
 
 /**
- * Computes Top 10 cafes (all Iraq or filtered by governorate) strictly from member ratings:
+ * Computes Top 10 cafes (all Iraq or filtered by governorate) strictly from verified visit-stamped member ratings (12.د):
  * - Approved cafes only
- * - Minimum 3 visible ratings from distinct members
+ * - Only visible ratings backed by a valid visit stamp (`hasVisitStamp === true` or active in `verifiedStampKeySet`, excluding revoked)
+ * - Minimum 3 visible stamped ratings from distinct members
  * - Sorted by: (1) weightedScore desc, (2) rating count desc, (3) most recently rated desc
  */
 export function computeTop10Cafes(
   cafes: Cafe[],
   governorate?: string,
-  minUniqueRaters = 3
+  minUniqueRaters = 3,
+  options?: {
+    verifiedStampKeys?: Set<string>;
+    revokedStampKeys?: Set<string>;
+  }
 ): RankedCafeEntry[] {
   const eligible = cafes
     .filter((c) => {
@@ -244,7 +249,15 @@ export function computeTop10Cafes(
       return true;
     })
     .map((cafe) => {
-      const score = computeCafeWeightedScore(cafe.ratings);
+      const stampedRatings = cafe.ratings.filter((r) => {
+        if (r.hidden) return false;
+        const key = `${cafe.id}_${r.memberId}`;
+        if (options?.revokedStampKeys?.has(key)) return false;
+        if (r.hasVisitStamp === true || r.verifiedVisit === true) return true;
+        if (options?.verifiedStampKeys?.has(key)) return true;
+        return false;
+      });
+      const score = computeCafeWeightedScore(stampedRatings);
       return { cafe, ...score };
     })
     .filter((entry) => entry.uniqueRaters >= minUniqueRaters);

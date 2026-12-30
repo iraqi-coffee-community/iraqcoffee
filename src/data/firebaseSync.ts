@@ -82,6 +82,7 @@ import {
   PersonalBeanRecipe,
   PlaceAuditLog,
   PlaceOwnershipStatus,
+  PlaceQrCodeRecord,
   PlaceSubscriptionStatus,
   PostComment,
   PremiumPaymentRequest,
@@ -96,7 +97,15 @@ import {
   SupplierPostType,
   TastingJournalEntry,
   UsedListing,
+  VisitVerificationMethod,
+  VisitVerificationRecord,
 } from '../types';
+import {
+  buildPlaceQrDocId,
+  buildVisitVerificationDocId,
+  generateSecureQrToken,
+  VisitTargetType,
+} from '../lib/visitCheckInLogic';
 import { mapOwnershipClaimDoc, mapPlaceAuditLogDoc } from './ownershipSync';
 import { SEED_CONFIG } from './seed';
 
@@ -294,6 +303,7 @@ export interface AuthenticatedPayload {
   expertRequests: ExpertRequest[];
   ownershipClaims: OwnershipClaim[];
   placeAuditLogs: PlaceAuditLog[];
+  visitVerifications: VisitVerificationRecord[];
   // Additional non-approved or private-enriched records visible to owner/admin
   extraRoasteries: Roastery[];
   extraMarketListings: UsedListing[];
@@ -318,6 +328,12 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
       : 'unclaimed';
   const defaultSub: PlaceSubscriptionStatus =
     isOfficialSponsor || isTonBon ? 'exempt' : ownership === 'claimed' ? 'trial' : 'unclaimed';
+  const lat = typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined;
+  const lng = typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined;
+  const proposedLat =
+    typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined;
+  const proposedLng =
+    typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined;
   return {
     id,
     name,
@@ -326,6 +342,11 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
     phone: String(d.phone || ''),
     instagram: String(d.instagram || ''),
     address: String(d.address || ''),
+    lat: isValidIraqCoords(lat, lng) ? lat : undefined,
+    lng: isValidIraqCoords(lat, lng) ? lng : undefined,
+    proposedLat: isValidIraqCoords(proposedLat, proposedLng) ? proposedLat : undefined,
+    proposedLng: isValidIraqCoords(proposedLat, proposedLng) ? proposedLng : undefined,
+    proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
     logoText: String(d.logoText || name.slice(0, 2)),
     logoImage: d.logoImage ? String(d.logoImage) : undefined,
     coverImage: d.coverImage ? String(d.coverImage) : undefined,
@@ -609,6 +630,8 @@ export async function fetchPublicDirectoryData(): Promise<PublicDirectoryPayload
       ownerReply: d.ownerReply ? String(d.ownerReply) : undefined,
       ownerReplyAt: d.ownerReplyAt ? String(d.ownerReplyAt) : undefined,
       hidden: Boolean(d.hidden),
+      hasVisitStamp: d.hasVisitStamp === true,
+      verifiedVisit: d.verifiedVisit === true,
       createdAt: toTimestampIso(d.createdAt),
       updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : toTimestampIso(d.createdAt),
     };
@@ -819,6 +842,7 @@ export async function fetchAuthenticatedData(
     expertRequestsSnap,
     ownershipClaimsSnap,
     placeAuditLogsSnap,
+    visitVerificationsSnap,
   ] = await Promise.all([
     getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
@@ -871,6 +895,9 @@ export async function fetchAuthenticatedData(
     canAnyAdmin
       ? getDocs(query(collection(db, 'place_audit_logs'), limit(300))).catch(() => null)
       : Promise.resolve(null),
+    canCafes || canRoasteries
+      ? getDocs(query(collection(db, 'visit_verifications'), limit(300))).catch(() => null)
+      : getDocs(query(collection(db, 'visit_verifications'), where('memberUid', '==', uid), limit(150))).catch(() => null),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
@@ -1063,7 +1090,17 @@ export async function fetchAuthenticatedData(
       targetId: String(d.targetId || ''),
       targetName: String(d.targetName || ''),
       governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
-      stampedAt: String(d.stampedAt || toIsoDate(d.createdAt)),
+      stampedAt: String(d.stampedAt || toTimestampIso(d.createdAt)),
+      verifiedMethod:
+        d.verifiedMethod === 'qr_gps' || d.verifiedMethod === 'gps'
+          ? (d.verifiedMethod as VisitVerificationMethod)
+          : undefined,
+      qrVerified: d.qrVerified === true,
+      distanceMeters: typeof d.distanceMeters === 'number' ? d.distanceMeters : undefined,
+      accuracyMeters: typeof d.accuracyMeters === 'number' ? d.accuracyMeters : undefined,
+      revoked: d.revoked === true,
+      revokedAt: d.revokedAt ? String(d.revokedAt) : undefined,
+      revokedByUid: d.revokedByUid ? String(d.revokedByUid) : undefined,
     };
   });
 
@@ -1192,6 +1229,26 @@ export async function fetchAuthenticatedData(
     mapPlaceAuditLogDoc(docSnap.id, docSnap.data())
   );
 
+  const visitVerifications: VisitVerificationRecord[] = (visitVerificationsSnap?.docs || []).map(
+    (docSnap) => {
+      const d = docSnap.data();
+      return {
+        id: docSnap.id,
+        memberUid: String(d.memberUid || ''),
+        memberName: d.memberName ? String(d.memberName) : undefined,
+        targetType: (d.targetType === 'roastery' ? 'roastery' : 'cafe') as 'cafe' | 'roastery',
+        targetId: String(d.targetId || ''),
+        targetName: String(d.targetName || ''),
+        governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+        visitCount: typeof d.visitCount === 'number' ? d.visitCount : 0,
+        hasVerifiedVisit: d.hasVerifiedVisit === true,
+        hasQrVerifiedVisit: d.hasQrVerifiedVisit === true,
+        lastStampedAt: String(d.lastStampedAt || toTimestampIso(d.updatedAt)),
+        latestStampId: d.latestStampId ? String(d.latestStampId) : undefined,
+      };
+    }
+  );
+
   return {
     members,
     ownMemberExists,
@@ -1210,6 +1267,7 @@ export async function fetchAuthenticatedData(
     expertRequests,
     ownershipClaims,
     placeAuditLogs,
+    visitVerifications,
     extraRoasteries: extraRoasteriesSnap.docs.map((d) => mapRoastery(d.id, d.data())),
     extraMarketListings: extraMarketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
     extraCafes: extraCafesSnap.docs.map((d) => mapCafeBase(d.id, d.data())),
@@ -1453,6 +1511,8 @@ export async function createRoasteryInCloud(uid: string, roastery: Roastery, isA
         phone: (roastery.phone || '').slice(0, 30),
         instagram: (roastery.instagram || '').slice(0, 120),
         address: (roastery.address || '').slice(0, 200),
+        lat: isValidIraqCoords(roastery.lat, roastery.lng) ? Number(roastery.lat) : undefined,
+        lng: isValidIraqCoords(roastery.lat, roastery.lng) ? Number(roastery.lng) : undefined,
         logoText: (roastery.logoText || roastery.name.slice(0, 2)).slice(0, 10),
         logoImage: roastery.logoImage ? roastery.logoImage.slice(0, 210000) : undefined,
         coverImage: roastery.coverImage ? roastery.coverImage.slice(0, 210000) : undefined,
@@ -1477,6 +1537,22 @@ export async function updateRoasteryInCloud(id: string, patch: Partial<Roastery>
     if (patch.phone !== undefined) update.phone = patch.phone.slice(0, 30);
     if (patch.instagram !== undefined) update.instagram = patch.instagram.slice(0, 120);
     if (patch.address !== undefined) update.address = patch.address.slice(0, 200);
+    if (isValidIraqCoords(patch.lat, patch.lng)) {
+      update.lat = Number(patch.lat);
+      update.lng = Number(patch.lng);
+    } else if ('lat' in patch && patch.lat === undefined) {
+      update.lat = deleteField();
+      update.lng = deleteField();
+    }
+    if (isValidIraqCoords(patch.proposedLat, patch.proposedLng)) {
+      update.proposedLat = Number(patch.proposedLat);
+      update.proposedLng = Number(patch.proposedLng);
+      update.proposedLocationAt = (patch.proposedLocationAt || getBaghdadDateIso()).slice(0, 30);
+    } else if ('proposedLat' in patch && patch.proposedLat === undefined) {
+      update.proposedLat = deleteField();
+      update.proposedLng = deleteField();
+      update.proposedLocationAt = deleteField();
+    }
     if (patch.logoText !== undefined) update.logoText = patch.logoText.trim().slice(0, 10);
     if ('logoImage' in patch) {
       const cleaned = (patch.logoImage || '').trim().slice(0, 210000);
@@ -1987,6 +2063,8 @@ export async function upsertCafeRatingInCloud(
     service: number;
     place: number;
     note?: string;
+    hasVisitStamp: boolean;
+    verifiedVisit: boolean;
   },
   isUpdate: boolean
 ): Promise<string> {
@@ -2004,6 +2082,8 @@ export async function upsertCafeRatingInCloud(
           service: Math.max(1, Math.min(5, Math.round(Number(rating.service)))),
           place: Math.max(1, Math.min(5, Math.round(Number(rating.place)))),
           note: (rating.note || '').trim().slice(0, 500),
+          hasVisitStamp: Boolean(rating.hasVisitStamp),
+          verifiedVisit: Boolean(rating.verifiedVisit),
           updatedAt: serverTimestamp(),
         })
       );
@@ -2020,6 +2100,8 @@ export async function upsertCafeRatingInCloud(
           place: Math.max(1, Math.min(5, Math.round(Number(rating.place)))),
           note: (rating.note || '').trim().slice(0, 500),
           hidden: false,
+          hasVisitStamp: Boolean(rating.hasVisitStamp),
+          verifiedVisit: Boolean(rating.verifiedVisit),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -2370,29 +2452,220 @@ export async function deletePersonalBeanInCloud(uid: string, beanId: string): Pr
   }
 }
 
-export async function createPassportStampInCloud(uid: string, stamp: PassportStamp): Promise<void> {
-  const safeId = sanitizeId(stamp.id);
+// ============================================================================
+// Phase 3: Place QR Code Management & Admin Visit Stamp Revocation (11.ب, 11.ج, 11.و)
+// ============================================================================
+
+export async function getOrCreatePlaceQrCodeInCloud(
+  entityType: VisitTargetType,
+  entityId: string,
+  actorUid: string
+): Promise<PlaceQrCodeRecord> {
+  const safeEntityId = sanitizeId(entityId);
+  const docId = buildPlaceQrDocId(entityType, safeEntityId);
+  const ref = doc(db, 'place_qr_codes', docId);
   try {
-    await setDoc(doc(db, 'members_private', uid, 'passport_stamps', safeId), {
-      ownerUid: uid,
-      targetType: stamp.targetType,
-      targetId: sanitizeId(stamp.targetId),
-      targetName: stamp.targetName.trim().slice(0, 140),
-      governorate: stamp.governorate.slice(0, 40),
-      stampedAt: stamp.stampedAt.slice(0, 30),
-      createdAt: serverTimestamp(),
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const d = snap.data();
+      return {
+        id: docId,
+        entityType,
+        entityId: safeEntityId,
+        token: String(d.token || ''),
+        rotatedAt: String(d.rotatedAt || toTimestampIso(d.updatedAt)),
+        rotatedByUid: String(d.rotatedByUid || actorUid),
+      };
+    }
+    const token = generateSecureQrToken();
+    const rotatedAt = new Date().toISOString();
+    await setDoc(ref, {
+      entityType,
+      entityId: safeEntityId,
+      token,
+      rotatedAt,
+      rotatedByUid: actorUid,
+      updatedAt: serverTimestamp(),
     });
+    return {
+      id: docId,
+      entityType,
+      entityId: safeEntityId,
+      token,
+      rotatedAt,
+      rotatedByUid: actorUid,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `members_private/${uid}/passport_stamps/${safeId}`);
+    handleFirestoreError(error, OperationType.GET, `place_qr_codes/${docId}`);
   }
 }
 
-export async function deletePassportStampInCloud(uid: string, stampId: string): Promise<void> {
-  const safeId = sanitizeId(stampId);
+export async function rotatePlaceQrCodeInCloud(
+  entityType: VisitTargetType,
+  entityId: string,
+  actorUid: string
+): Promise<PlaceQrCodeRecord> {
+  const safeEntityId = sanitizeId(entityId);
+  const docId = buildPlaceQrDocId(entityType, safeEntityId);
+  const ref = doc(db, 'place_qr_codes', docId);
+  const token = generateSecureQrToken();
+  const rotatedAt = new Date().toISOString();
   try {
-    await deleteDoc(doc(db, 'members_private', uid, 'passport_stamps', safeId));
+    await setDoc(ref, {
+      entityType,
+      entityId: safeEntityId,
+      token,
+      rotatedAt,
+      rotatedByUid: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id: docId,
+      entityType,
+      entityId: safeEntityId,
+      token,
+      rotatedAt,
+      rotatedByUid: actorUid,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `members_private/${uid}/passport_stamps/${safeId}`);
+    handleFirestoreError(error, OperationType.WRITE, `place_qr_codes/${docId}`);
+  }
+}
+
+export async function fetchMemberPlaceStampsForAdminInCloud(
+  memberUid: string,
+  targetType: VisitTargetType,
+  targetId: string
+): Promise<PassportStamp[]> {
+  const safeMember = sanitizeId(memberUid);
+  const safeTarget = sanitizeId(targetId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'members_private', safeMember, 'passport_stamps'),
+        where('targetId', '==', safeTarget),
+        limit(100)
+      )
+    );
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          ownerId: String(d.ownerUid || safeMember),
+          targetType: (d.targetType || targetType) as 'cafe' | 'roastery',
+          targetId: String(d.targetId || safeTarget),
+          targetName: String(d.targetName || ''),
+          governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+          stampedAt: String(d.stampedAt || toTimestampIso(d.createdAt)),
+          verifiedMethod:
+            d.verifiedMethod === 'qr_gps' || d.verifiedMethod === 'gps'
+              ? (d.verifiedMethod as VisitVerificationMethod)
+              : undefined,
+          qrVerified: d.qrVerified === true,
+          distanceMeters: typeof d.distanceMeters === 'number' ? d.distanceMeters : undefined,
+          accuracyMeters: typeof d.accuracyMeters === 'number' ? d.accuracyMeters : undefined,
+          revoked: d.revoked === true,
+          revokedAt: d.revokedAt ? String(d.revokedAt) : undefined,
+          revokedByUid: d.revokedByUid ? String(d.revokedByUid) : undefined,
+        };
+      })
+      .filter((s) => s.targetType === targetType);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `members_private/${safeMember}/passport_stamps`);
+  }
+}
+
+/**
+ * Admin-only stamp revocation (Rule 11.ج):
+ * Deletes or marks a stamp revoked, recomputes `/visit_verifications/{id}`,
+ * and syncs `hasVisitStamp`/`verifiedVisit` on `/cafe_ratings/{cafeId}_{memberUid}` if applicable.
+ */
+export async function adminRevokeVisitStampInCloud(params: {
+  memberUid: string;
+  targetType: VisitTargetType;
+  targetId: string;
+  stampId?: string; // If omitted, revokes all active stamps for this member+place
+  adminUid: string;
+}): Promise<{
+  verificationId: string;
+  visitCount: number;
+  hasVerifiedVisit: boolean;
+  hasQrVerifiedVisit: boolean;
+}> {
+  const safeMember = sanitizeId(params.memberUid);
+  const safeTarget = sanitizeId(params.targetId);
+  const verId = buildVisitVerificationDocId(params.targetType, safeTarget, safeMember);
+  const revokedAt = new Date().toISOString();
+
+  try {
+    const stampsSnap = await getDocs(
+      query(
+        collection(db, 'members_private', safeMember, 'passport_stamps'),
+        where('targetId', '==', safeTarget),
+        limit(100)
+      )
+    );
+    const matchingDocs = stampsSnap.docs.filter((d) => d.data().targetType === params.targetType);
+    const batch = writeBatch(db);
+
+    const remainingActive: Array<{ id: string; qrVerified: boolean; stampedAt: string }> = [];
+    for (const docSnap of matchingDocs) {
+      const data = docSnap.data();
+      const shouldRevoke = params.stampId ? docSnap.id === params.stampId : !data.revoked;
+      if (shouldRevoke && !data.revoked) {
+        batch.update(docSnap.ref, {
+          revoked: true,
+          revokedAt,
+          revokedByUid: params.adminUid,
+        });
+      } else if (!data.revoked) {
+        remainingActive.push({
+          id: docSnap.id,
+          qrVerified: data.qrVerified === true,
+          stampedAt: String(data.stampedAt || ''),
+        });
+      }
+    }
+
+    const nextCount = remainingActive.length;
+    const nextHasVisit = nextCount > 0;
+    const nextHasQr = remainingActive.some((r) => r.qrVerified);
+
+    const verRef = doc(db, 'visit_verifications', verId);
+    const verSnap = await getDoc(verRef);
+    if (verSnap.exists()) {
+      batch.update(verRef, {
+        visitCount: nextCount,
+        hasVerifiedVisit: nextHasVisit,
+        hasQrVerifiedVisit: nextHasQr,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // If this is a cafe and the member already posted a rating, keep its verified flags synced
+    if (params.targetType === 'cafe') {
+      const ratingId = getCafeRatingDocId(safeTarget, safeMember);
+      const ratingRef = doc(db, 'cafe_ratings', ratingId);
+      const ratingSnap = await getDoc(ratingRef);
+      if (ratingSnap.exists()) {
+        batch.update(ratingRef, {
+          hasVisitStamp: nextHasVisit,
+          verifiedVisit: nextHasQr,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+    return {
+      verificationId: verId,
+      visitCount: nextCount,
+      hasVerifiedVisit: nextHasVisit,
+      hasQrVerifiedVisit: nextHasQr,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `visit_verifications/${verId}`);
   }
 }
 
@@ -3123,6 +3396,8 @@ export function subscribePublicDirectoryLive(callbacks: PublicLiveCallbacks): Un
             ownerReply: d.ownerReply ? String(d.ownerReply) : undefined,
             ownerReplyAt: d.ownerReplyAt ? String(d.ownerReplyAt) : undefined,
             hidden: Boolean(d.hidden),
+            hasVisitStamp: d.hasVisitStamp === true,
+            verifiedVisit: d.verifiedVisit === true,
             createdAt: toTimestampIso(d.createdAt),
             updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : toTimestampIso(d.createdAt),
           });

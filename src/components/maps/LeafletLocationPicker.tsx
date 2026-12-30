@@ -15,14 +15,14 @@ export interface LeafletLocationPickerProps {
   governorate: IraqiGovernorate;
   value: GeoCoords | null;
   onChange: (coords: GeoCoords) => void;
-  entityType?: 'cafe' | 'supplier';
+  entityType?: 'cafe' | 'supplier' | 'roastery';
   label?: string;
 }
 
-function createDraggablePinIcon(entityType: 'cafe' | 'supplier'): L.DivIcon {
-  const fill = entityType === 'cafe' ? '#8E1B1B' : '#C49A3F';
-  const stroke = entityType === 'cafe' ? '#FFFDF9' : '#2A1A14';
-  const inner = entityType === 'cafe' ? '#FFFDF9' : '#2A1A14';
+function createDraggablePinIcon(entityType: 'cafe' | 'supplier' | 'roastery'): L.DivIcon {
+  const fill = entityType === 'cafe' ? '#8E1B1B' : entityType === 'roastery' ? '#4A2B1D' : '#C49A3F';
+  const stroke = entityType === 'cafe' ? '#FFFDF9' : entityType === 'roastery' ? '#C49A3F' : '#2A1A14';
+  const inner = entityType === 'cafe' ? '#FFFDF9' : entityType === 'roastery' ? '#F6EDE0' : '#2A1A14';
   return L.divIcon({
     html: `
       <svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 36 36" aria-hidden="true" style="filter: drop-shadow(0 2px 5px rgba(42,26,20,0.4)); cursor: grab;">

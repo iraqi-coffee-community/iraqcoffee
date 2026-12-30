@@ -9,17 +9,29 @@ interface Top10CafesSectionProps {
 }
 
 export const Top10CafesSection: React.FC<Top10CafesSectionProps> = ({ onOpenCafe }) => {
-  const { cafes, navigate, t } = useApp();
+  const { cafes, visitVerifications, navigate, t } = useApp();
   const [scopeTab, setScopeTab] = useState<'iraq' | 'governorate'>('iraq');
   const [selectedGovernorate, setSelectedGovernorate] = useState<string>(IRAQI_GOVERNORATES[0]);
 
   const ranked = useMemo(() => {
+    const verifiedStampKeys = new Set<string>();
+    const revokedStampKeys = new Set<string>();
+    for (const v of visitVerifications) {
+      if (v.targetType !== 'cafe') continue;
+      const key = `${v.targetId}_${v.memberUid}`;
+      if (v.hasVerifiedVisit) {
+        verifiedStampKeys.add(key);
+      } else {
+        revokedStampKeys.add(key);
+      }
+    }
     return computeTop10Cafes(
       cafes,
       scopeTab === 'governorate' ? selectedGovernorate : undefined,
-      3
+      3,
+      { verifiedStampKeys, revokedStampKeys }
     );
-  }, [cafes, scopeTab, selectedGovernorate]);
+  }, [cafes, visitVerifications, scopeTab, selectedGovernorate]);
 
   const handleOpenCafe = (cafeId: string) => {
     if (onOpenCafe) {
@@ -178,7 +190,7 @@ export const Top10CafesSection: React.FC<Top10CafesSectionProps> = ({ onOpenCafe
       )}
 
       <p className="text-center text-xs text-[#7A675C] pt-1 border-t border-[#F0E4D3]">
-        {t.top10.footerNote}
+        {t.top10.footerNote} · يُحسب الترتيب من تقييمات أصحاب أختام الزيارة فقط.
       </p>
     </section>
   );

@@ -389,6 +389,8 @@ export function parsePlacesCsv(
           phone: phone.slice(0, 30),
           instagram: insta.slice(0, 120),
           address: (cell(row, addressIdx) || cell(row, neighborhoodIdx)).slice(0, 200),
+          lat: coords.lat,
+          lng: coords.lng,
           logoText: name.slice(0, 8),
           ownerUid: null,
           ownership: 'unclaimed',
@@ -426,8 +428,8 @@ export function generatePlacesCsvTemplate(entityType: PlaceEntityType): string {
   return (
     '\uFEFF' +
     [
-      'name,city,address,about,phone,instagram',
-      '"محمصة مثال","البصرة","العشار","تحميص قهوة مختصة على دفعات صغيرة","07710000000","@roaster.iq"',
+      'name,city,address,about,phone,instagram,lat,lng',
+      '"محمصة مثال","البصرة","العشار","تحميص قهوة مختصة على دفعات صغيرة","07710000000","@roaster.iq","30.5085","47.7804"',
     ].join('\n')
   );
 }

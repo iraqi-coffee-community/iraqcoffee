@@ -28,7 +28,7 @@ export interface LeafletMapPlace {
 }
 
 export interface LeafletPlacesMapProps {
-  entityType: 'cafe' | 'supplier';
+  entityType: 'cafe' | 'supplier' | 'roastery';
   places: LeafletMapPlace[];
   governorate: IraqiGovernorate | 'الكل';
   userCoords?: GeoCoords | null;
@@ -38,10 +38,16 @@ export interface LeafletPlacesMapProps {
   testId?: string;
 }
 
-function createBrandPinIcon(entityType: 'cafe' | 'supplier', highlighted = false): L.DivIcon {
-  const fill = entityType === 'cafe' ? '#8E1B1B' : '#C49A3F';
-  const stroke = entityType === 'cafe' ? '#FFFDF9' : '#2A1A14';
-  const inner = entityType === 'cafe' ? '#FFFDF9' : '#2A1A14';
+function createBrandPinIcon(
+  entityType: 'cafe' | 'supplier' | 'roastery',
+  highlighted = false
+): L.DivIcon {
+  const fill =
+    entityType === 'cafe' ? '#8E1B1B' : entityType === 'roastery' ? '#4A2511' : '#C49A3F';
+  const stroke =
+    entityType === 'cafe' ? '#FFFDF9' : entityType === 'roastery' ? '#C49A3F' : '#2A1A14';
+  const inner =
+    entityType === 'cafe' ? '#FFFDF9' : entityType === 'roastery' ? '#FDF6E7' : '#2A1A14';
   const size = highlighted ? 38 : 32;
   const html = `
     <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 36 36" aria-hidden="true" style="filter: drop-shadow(0 2px 4px rgba(42,26,20,0.35));">
@@ -88,10 +94,13 @@ function createProposedPinIcon(): L.DivIcon {
   });
 }
 
-function createClusterIcon(entityType: 'cafe' | 'supplier', count: number): L.DivIcon {
-  const bg = entityType === 'cafe' ? '#8E1B1B' : '#C49A3F';
-  const fg = entityType === 'cafe' ? '#FFFDF9' : '#2A1A14';
-  const border = entityType === 'cafe' ? '#E8CFA0' : '#2A1A14';
+function createClusterIcon(entityType: 'cafe' | 'supplier' | 'roastery', count: number): L.DivIcon {
+  const bg =
+    entityType === 'cafe' ? '#8E1B1B' : entityType === 'roastery' ? '#4A2511' : '#C49A3F';
+  const fg =
+    entityType === 'cafe' ? '#FFFDF9' : entityType === 'roastery' ? '#FDF6E7' : '#2A1A14';
+  const border =
+    entityType === 'cafe' ? '#E8CFA0' : entityType === 'roastery' ? '#C49A3F' : '#2A1A14';
   const size = count >= 20 ? 44 : 38;
   return L.divIcon({
     html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};color:${fg};border:2.5px solid ${border};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;font-family:Tajawal,sans-serif;box-shadow:0 3px 8px rgba(42,26,20,0.3);">${count}</div>`,
@@ -103,7 +112,7 @@ function createClusterIcon(entityType: 'cafe' | 'supplier', count: number): L.Di
 
 function buildPopupElement(
   place: LeafletMapPlace,
-  entityType: 'cafe' | 'supplier',
+  entityType: 'cafe' | 'supplier' | 'roastery',
   coords: GeoCoords,
   onOpenPlace?: (id: string) => void
 ): HTMLElement {
@@ -145,6 +154,12 @@ function buildPopupElement(
       }`;
       root.appendChild(highlight);
     } else if (place.categoryLabel) {
+      highlight.textContent = place.categoryLabel;
+      root.appendChild(highlight);
+    }
+  } else if (entityType === 'roastery') {
+    highlight.style.color = '#4A2511';
+    if (place.categoryLabel) {
       highlight.textContent = place.categoryLabel;
       root.appendChild(highlight);
     }
@@ -361,7 +376,11 @@ const LeafletPlacesMap: React.FC<LeafletPlacesMapProps> = ({
     >
       <div ref={containerRef} className="w-full h-full z-0" />
       <div className="absolute top-2.5 right-2.5 z-[400] px-2.5 py-1 rounded-lg bg-[#FFFDF9]/95 border border-[#E6D8C6] text-[11px] font-bold text-[#2A1A14] shadow-xs pointer-events-none tabular-nums">
-        {entityType === 'cafe' ? `${mappedCount} كافيه على الخريطة` : `${mappedCount} مجهّز على الخريطة`}
+        {entityType === 'cafe'
+          ? `${mappedCount} كافيه على الخريطة`
+          : entityType === 'roastery'
+          ? `${mappedCount} محمصة على الخريطة`
+          : `${mappedCount} مجهّز على الخريطة`}
       </div>
     </div>
   );
@@ -373,7 +392,7 @@ export interface LeafletLocationPreviewProps {
   lng?: number;
   proposedLat?: number;
   proposedLng?: number;
-  entityType?: 'cafe' | 'supplier';
+  entityType?: 'cafe' | 'supplier' | 'roastery';
   label?: string;
 }
 

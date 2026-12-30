@@ -416,6 +416,7 @@ test('computeTop10Cafes requires >=3 distinct raters, excludes hidden/pending, a
       coffee: score,
       service: score,
       place: score,
+      hasVisitStamp: true,
       createdAt: date,
     }));
 
@@ -430,9 +431,9 @@ test('computeTop10Cafes requires >=3 distinct raters, excludes hidden/pending, a
       specialty: 'V60',
       status: 'approved',
       ratings: [
-        { id: 'u1', memberId: 'dup1', coffee: 5, service: 5, place: 5, createdAt: '2026-05-01' },
-        { id: 'u2', memberId: 'dup1', coffee: 5, service: 5, place: 5, createdAt: '2026-05-02' },
-        { id: 'u3', memberId: 'dup2', coffee: 5, service: 5, place: 5, createdAt: '2026-05-03' },
+        { id: 'u1', memberId: 'dup1', coffee: 5, service: 5, place: 5, hasVisitStamp: true, createdAt: '2026-05-01' },
+        { id: 'u2', memberId: 'dup1', coffee: 5, service: 5, place: 5, hasVisitStamp: true, createdAt: '2026-05-02' },
+        { id: 'u3', memberId: 'dup2', coffee: 5, service: 5, place: 5, hasVisitStamp: true, createdAt: '2026-05-03' },
       ],
     },
     // Pending cafe with 5 ratings -> must be excluded

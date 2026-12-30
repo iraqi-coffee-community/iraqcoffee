@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BadgeCheck,
@@ -8,6 +8,8 @@ import {
   Edit3,
   ImagePlus,
   Instagram,
+  List,
+  Map as MapIcon,
   MapPin,
   Phone,
   Plus,
@@ -17,6 +19,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { GeoCoords, isValidIraqCoords } from '../../config/mapConfig';
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import {
   formatIQD,
@@ -26,12 +29,16 @@ import {
 } from '../../lib/coffeeLogic';
 import { compressImageFile } from '../../lib/imageUpload';
 import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
+import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { Crop, IraqiGovernorate, Roastery } from '../../types';
 import { CropForm } from '../admin/CropForm';
 import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
 import { AppImage } from '../ui/AppImage';
+import { MapLocationPicker, RegisteredMapPlace, RegisteredPlacesMap } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
+import { VisitCheckInModal } from '../visits/VisitCheckInModal';
+import { PlaceQrCodeManager } from '../visits/PlaceQrCodeManager';
 
 export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCropId?: string }> = ({
   initialRoasteryId,
@@ -47,7 +54,11 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     firebaseUser,
     hasAdminPerm,
     passportStamps,
-    togglePassportStamp,
+    visitVerifications,
+    verifyVisitStamp,
+    getOrCreatePlaceQrCode,
+    rotatePlaceQrCode,
+    setAuthModalOpen,
     applyRoastery,
     updateManagedPlace,
     addCrop,
@@ -59,6 +70,27 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const selectedRoasteryId = initialRoasteryId || null;
   const selectedCropId = initialCropId || null;
   const [showApplyForm, setShowApplyForm] = useState(false);
+  const [roasteryViewMode, setRoasteryViewMode] = useState<'list' | 'map'>('list');
+
+  // Visit check-in modal & QR deep link
+  const [checkInModalOpen, setCheckInModalOpen] = useState(false);
+  const [initialQrToken, setInitialQrToken] = useState<string | null>(null);
+
+  useModalBackHandler(checkInModalOpen, () => setCheckInModalOpen(false), 'roastery-visit-checkin');
+
+  useEffect(() => {
+    if (!selectedRoasteryId || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('checkin_qr');
+    if (token && token.trim().length >= 8) {
+      setInitialQrToken(token.trim());
+      params.delete('checkin_qr');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(window.history.state, '', cleanUrl);
+      setCheckInModalOpen(true);
+    }
+  }, [selectedRoasteryId]);
 
   // Owner / Manager Edit Roastery modal & Add Crop panel
   const [editingRoastery, setEditingRoastery] = useState<Roastery | null>(null);
@@ -70,6 +102,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const [editInsta, setEditInsta] = useState('');
   const [editLogoImage, setEditLogoImage] = useState('');
   const [editCoverImage, setEditCoverImage] = useState('');
+  const [editCoords, setEditCoords] = useState<GeoCoords | null>(null);
   const [editUploading, setEditUploading] = useState<'logo' | 'cover' | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editErr, setEditErr] = useState('');
@@ -87,6 +120,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     setEditInsta(r.instagram || '');
     setEditLogoImage(r.logoImage || '');
     setEditCoverImage(r.coverImage || '');
+    setEditCoords(
+      isValidIraqCoords(r.lat, r.lng) ? { lat: r.lat as number, lng: r.lng as number } : null
+    );
     setEditErr('');
   };
 
@@ -97,11 +133,30 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const [rPhone, setRPhone] = useState('');
   const [rInsta, setRInsta] = useState('');
   const [rAddress, setRAddress] = useState('');
+  const [rCoords, setRCoords] = useState<GeoCoords | null>(null);
   const [rError, setRError] = useState('');
 
   const approvedRoasteries = useMemo(
     () => sortRoasteriesSponsorFirst(roasteries.filter((r) => r.status === 'approved')),
     [roasteries]
+  );
+
+  const roasteryMapPlaces: RegisteredMapPlace[] = useMemo(
+    () =>
+      approvedRoasteries.map((r) => {
+        const cropCount = crops.filter((c) => c.roasteryId === r.id).length;
+        return {
+          id: r.id,
+          name: r.name,
+          subtitle: [r.city, r.address].filter(Boolean).join(' · '),
+          governorate: r.city,
+          lat: r.lat,
+          lng: r.lng,
+          categoryLabel: r.isOfficialSponsor ? 'الراعي الرسمي' : 'محمصة مختصة',
+          secondaryMeta: `${cropCount} محاصيل`,
+        };
+      }),
+    [approvedRoasteries, crops]
   );
 
   const selectedRoastery: Roastery | undefined = useMemo(
@@ -133,12 +188,16 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
       instagram: rInsta.trim(),
       address: rAddress.trim(),
       logoText: rName.trim().slice(0, 8),
+      ...(rCoords && isValidIraqCoords(rCoords.lat, rCoords.lng)
+        ? { lat: rCoords.lat, lng: rCoords.lng }
+        : {}),
     });
     setRName('');
     setRAbout('');
     setRPhone('');
     setRInsta('');
     setRAddress('');
+    setRCoords(null);
     setRError('');
     setShowApplyForm(false);
   };
@@ -313,18 +372,47 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   // ROASTERY DETAIL VIEW
   if (selectedRoastery) {
     const roasteryCrops = crops.filter((c) => c.roasteryId === selectedRoastery.id);
-    const hasStamp = currentMember
-      ? passportStamps.some(
-          (s) => s.ownerId === currentMember.id && s.targetType === 'roastery' && s.targetId === selectedRoastery.id
+    const uid = firebaseUser?.uid || null;
+    const myRoasteryVerification = uid
+      ? visitVerifications.find(
+          (v) => v.id === buildVisitVerificationDocId('roastery', selectedRoastery.id, uid)
         )
-      : false;
+      : undefined;
+    const activeRoasteryStamps = uid
+      ? passportStamps.filter(
+          (s) =>
+            s.ownerId === uid &&
+            s.targetType === 'roastery' &&
+            s.targetId === selectedRoastery.id &&
+            !s.revoked
+        )
+      : [];
+    const hasStamp = Boolean(
+      myRoasteryVerification?.hasVerifiedVisit ||
+        activeRoasteryStamps.some((s) => Boolean(s.verifiedMethod))
+    );
+    const hasQrVerifiedVisit = Boolean(
+      myRoasteryVerification?.hasQrVerifiedVisit ||
+        activeRoasteryStamps.some((s) => s.qrVerified)
+    );
+    const visitCount = myRoasteryVerification?.visitCount ?? activeRoasteryStamps.length;
     const canManageRoastery = canManagePlace(
       selectedRoastery,
-      firebaseUser?.uid || currentMember?.id,
+      uid || currentMember?.id,
       hasAdminPerm('manage_roasteries')
     );
     const isClaimed = getEffectivePlaceOwnership(selectedRoastery) === 'claimed';
     const locationText = [selectedRoastery.city, selectedRoastery.address].filter(Boolean).join(' – ');
+    const focusedRoasteryMapPlace: RegisteredMapPlace = {
+      id: selectedRoastery.id,
+      name: selectedRoastery.name,
+      subtitle: locationText || selectedRoastery.city,
+      governorate: selectedRoastery.city,
+      lat: selectedRoastery.lat,
+      lng: selectedRoastery.lng,
+      categoryLabel: selectedRoastery.isOfficialSponsor ? 'الراعي الرسمي' : 'محمصة مختصة',
+      secondaryMeta: `${roasteryCrops.length} محاصيل`,
+    };
 
     return (
       <div className="space-y-4">
@@ -373,20 +461,32 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  togglePassportStamp('roastery', selectedRoastery.id, selectedRoastery.name, selectedRoastery.city)
-                }
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border flex items-center gap-1.5 shrink-0 ${
-                  hasStamp
-                    ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
-                    : 'bg-[#F6EDE0] text-[#2A1A14] border-[#E6D8C6]'
-                }`}
-              >
-                <Stamp className="w-4 h-4" />
-                <span>{hasStamp ? 'مختوم بجوازك' : 'ختم الزيارة'}</span>
-              </button>
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentMember || !firebaseUser) {
+                      setAuthModalOpen(true);
+                      return;
+                    }
+                    setInitialQrToken(null);
+                    setCheckInModalOpen(true);
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold border bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414] flex items-center gap-1.5"
+                >
+                  <Stamp className="w-4 h-4" />
+                  <span>اختم زيارتي</span>
+                </button>
+                {hasStamp && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FDF6E7] border border-[#C49A3F] text-[10px] font-bold text-[#6F4F0F]">
+                    {hasQrVerifiedVisit && <BadgeCheck className="w-3 h-3 text-[#1E6B3A]" />}
+                    <span>
+                      {hasQrVerifiedVisit ? 'زيارة مؤكدة' : 'مختوم بجوازك'}
+                      {visitCount > 1 ? ` (${visitCount})` : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
             </div>
 
             {selectedRoastery.about && (
@@ -419,6 +519,30 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
           onOpenEdit={() => openEditRoasteryModal(selectedRoastery)}
           editLabel="تعديل بيانات المحمصة"
         />
+
+        {/* PRINTABLE & ROTATABLE ROASTERY QR CODE (11.ب & 11.و) */}
+        {canManageRoastery && (
+          <PlaceQrCodeManager
+            entityType="roastery"
+            entityId={selectedRoastery.id}
+            placeName={selectedRoastery.name}
+            governorate={locationText || selectedRoastery.city}
+            onLoadQr={getOrCreatePlaceQrCode}
+            onRotateQr={rotatePlaceQrCode}
+          />
+        )}
+
+        {/* ROASTERY LOCATION MAP ON OPENSTREETMAP (11.و) */}
+        {isValidIraqCoords(selectedRoastery.lat, selectedRoastery.lng) && (
+          <RegisteredPlacesMap
+            entityType="roastery"
+            title={`موقع ${selectedRoastery.name}`}
+            subtitle="موقع المحمصة على الخريطة — اضغط زر «الاتجاهات» للتوجيه المباشر"
+            governorate={selectedRoastery.city}
+            places={[focusedRoasteryMapPlace]}
+            focusedPlaceId={selectedRoastery.id}
+          />
+        )}
 
         {/* ROASTERY SUBSCRIPTION STATUS CARD (Owners / Managers / Admins — 10ج.و, 10ج.ي, 10ج.ل) */}
         {canManageRoastery && (() => {
@@ -501,6 +625,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   instagram: editInsta.trim(),
                   logoImage: editLogoImage,
                   coverImage: editCoverImage,
+                  ...(editCoords && isValidIraqCoords(editCoords.lat, editCoords.lng)
+                    ? { lat: editCoords.lat, lng: editCoords.lng }
+                    : {}),
                 });
                 setEditSaving(false);
                 if (ok) setEditingRoastery(null);
@@ -637,6 +764,13 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   </div>
                 </div>
               </div>
+              <MapLocationPicker
+                entityType="roastery"
+                governorate={editCity}
+                value={editCoords}
+                onChange={setEditCoords}
+                label="موقع المحمصة على الخريطة (لتفعيل ختم الزيارة)"
+              />
               {editErr && <p className="text-xs text-[#8E1B1B]">{editErr}</p>}
               <div className="flex gap-2">
                 <button
@@ -760,6 +894,24 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
             </div>
           )}
         </section>
+
+        {/* GPS + QR Visit Check-In Modal for Roastery (11.و) */}
+        {checkInModalOpen && (
+          <VisitCheckInModal
+            open={checkInModalOpen}
+            targetType="roastery"
+            targetId={selectedRoastery.id}
+            targetName={selectedRoastery.name}
+            placeLat={selectedRoastery.lat}
+            placeLng={selectedRoastery.lng}
+            initialQrToken={initialQrToken}
+            onClose={() => {
+              setCheckInModalOpen(false);
+              setInitialQrToken(null);
+            }}
+            onVerify={verifyVisitStamp}
+          />
+        )}
       </div>
     );
   }
@@ -767,19 +919,43 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   // ROASTERIES LIST VIEW
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-heading text-base font-bold text-[#2A1A14]">دليل المحامص العراقية</h2>
           <p className="text-xs text-[#7A675C]">تصفح المحاصيل الطازجة وإعدادات طحن المجتمع لكل محصول</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowApplyForm((v) => !v)}
-          className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>سجّل محمصتك</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl bg-[#F6EDE0] p-1 border border-[#E6D8C6]">
+            <button
+              type="button"
+              onClick={() => setRoasteryViewMode('list')}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 ${
+                roasteryViewMode === 'list' ? 'bg-[#8E1B1B] text-white' : 'text-[#5A463B]'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>قائمة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoasteryViewMode('map')}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 ${
+                roasteryViewMode === 'map' ? 'bg-[#8E1B1B] text-white' : 'text-[#5A463B]'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>خريطة</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowApplyForm((v) => !v)}
+            className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>سجّل محمصتك</span>
+          </button>
+        </div>
       </div>
 
       {showApplyForm && (
@@ -854,11 +1030,29 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
               className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm"
             />
           </div>
+          <MapLocationPicker
+            entityType="roastery"
+            governorate={rCity}
+            value={rCoords}
+            onChange={setRCoords}
+            label="موقع المحمصة على الخريطة (اختياري — لتفعيل ختم الزيارة)"
+          />
           {rError && <p className="text-xs text-[#8E1B1B]">{rError}</p>}
           <button type="submit" className="min-h-[48px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold">
             إرسال الطلب للإدارة
           </button>
         </form>
+      )}
+
+      {roasteryViewMode === 'map' && (
+        <RegisteredPlacesMap
+          entityType="roastery"
+          title="خريطة المحامص العراقية"
+          subtitle="المحامص المعتمدة التي لديها موقع مسجّل على الخريطة"
+          governorate="الكل"
+          places={roasteryMapPlaces}
+          onOpenPlace={(id) => navigate({ name: 'roasteries', roasteryId: id })}
+        />
       )}
 
       <div className="space-y-3">

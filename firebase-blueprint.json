@@ -61,7 +61,7 @@
     },
     "PassportStamp": {
       "title": "PassportStamp",
-      "description": "Owner-only coffee passport visit stamp.",
+      "description": "Server-verified coffee passport visit stamp (admin-revocable; never stores user GPS coordinates).",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -69,7 +69,14 @@
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetName": { "type": "string", "minLength": 2, "maxLength": 140 },
         "governorate": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "stampedAt": { "type": "string", "maxLength": 30 },
+        "stampedAt": { "type": "string", "maxLength": 40 },
+        "verifiedMethod": { "type": "string", "enum": ["gps", "qr_gps"] },
+        "qrVerified": { "type": "boolean" },
+        "distanceMeters": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "revoked": { "type": "boolean" },
+        "revokedAt": { "type": "string", "maxLength": 40 },
+        "revokedByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "targetType", "targetId", "targetName", "governorate", "stampedAt", "createdAt"]
@@ -128,6 +135,11 @@
         "logoText": { "type": "string", "maxLength": 10 },
         "logoImage": { "type": "string", "maxLength": 210000 },
         "coverImage": { "type": "string", "maxLength": 210000 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "proposedLat": { "type": "number" },
+        "proposedLng": { "type": "number" },
+        "proposedLocationAt": { "type": "string", "maxLength": 40 },
         "isOfficialSponsor": { "type": "boolean" },
         "claimedAt": { "type": "string", "maxLength": 30 },
         "monthlyPlanIQD": { "type": "number" },
@@ -394,6 +406,8 @@
         "note": { "type": "string", "maxLength": 500 },
         "ownerReply": { "type": "string", "maxLength": 500 },
         "ownerReplyAt": { "type": "string", "maxLength": 30 },
+        "hasVisitStamp": { "type": "boolean" },
+        "verifiedVisit": { "type": "boolean" },
         "hidden": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -710,6 +724,41 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["entityType", "entityId", "entityName", "actorUid", "actorName", "action", "summary", "createdAt"]
+    },
+    "VisitVerification": {
+      "title": "VisitVerification",
+      "description": "Deterministic server-written visit verification index keyed as {targetType}_{targetId}_{memberUid} (never stores member GPS coordinates).",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "targetType": { "type": "string", "enum": ["cafe", "roastery"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "maxLength": 140 },
+        "governorate": { "type": "string", "maxLength": 40 },
+        "visitCount": { "type": "number" },
+        "hasVerifiedVisit": { "type": "boolean" },
+        "hasQrVerifiedVisit": { "type": "boolean" },
+        "lastVisitAt": { "type": "string", "format": "date-time" },
+        "lastStampedAt": { "type": "string", "maxLength": 40 },
+        "latestStampId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "targetType", "targetId", "visitCount", "hasVerifiedVisit", "hasQrVerifiedVisit", "updatedAt"]
+    },
+    "PlaceQrCode": {
+      "title": "PlaceQrCode",
+      "description": "Secret rotatable place check-in QR token readable/writable only by claimed owner/manager or authorized admin.",
+      "type": "object",
+      "properties": {
+        "entityType": { "type": "string", "enum": ["cafe", "roastery"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "token": { "type": "string", "minLength": 12, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rotatedAt": { "type": "string", "maxLength": 40 },
+        "rotatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityType", "entityId", "token", "rotatedAt", "rotatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -753,6 +802,8 @@
     "/counters/{counterId}": { "schema": { "$ref": "#/entities/CounterRecord" }, "description": "Transactional sequence counters (e.g., counters/members for IQC-000001)." },
     "/expert_requests/{requestId}": { "schema": { "$ref": "#/entities/ExpertRequest" }, "description": "Member applications for certified expert status reviewed by Super Admin." },
     "/ownership_claims/{claimId}": { "schema": { "$ref": "#/entities/OwnershipClaim" }, "description": "Unified place ownership claim requests (applicant + authorized admins only)." },
-    "/place_audit_logs/{logId}": { "schema": { "$ref": "#/entities/PlaceAuditLog" }, "description": "Immutable admin-only audit log for place changes and ownership actions." }
+    "/place_audit_logs/{logId}": { "schema": { "$ref": "#/entities/PlaceAuditLog" }, "description": "Immutable admin-only audit log for place changes and ownership actions." },
+    "/visit_verifications/{verificationId}": { "schema": { "$ref": "#/entities/VisitVerification" }, "description": "Server-verified visit index per member+place used by Firestore Rules to gate cafe ratings." },
+    "/place_qr_codes/{placeKey}": { "schema": { "$ref": "#/entities/PlaceQrCode" }, "description": "Private rotatable QR verification tokens for cafes and roasteries (owner/manager/admin only)." }
   }
 }
