@@ -51,7 +51,6 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
     firebaseUser,
     hasAdminPerm,
     applySupplier,
-    proposeSupplierLocation,
     updateManagedPlace,
     addSupplierPost,
     deleteSupplierPost,
@@ -556,19 +555,9 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
                 className="min-h-[44px] px-4 rounded-xl bg-[#FFFDF9] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#F6EDE0] flex items-center justify-center gap-1.5"
               >
                 <MapPin className="w-4 h-4 text-[#8E1B1B]" />
-                <span>اقتراح تعديل الموقع</span>
+                <span>تعديل الموقع على الخريطة</span>
               </button>
             </div>
-
-            {isValidIraqCoords(selectedSupplier.proposedLat, selectedSupplier.proposedLng) && (
-              <div className="p-2.5 rounded-xl bg-[#FFF5DC] border border-[#C49A3F]/60 text-xs text-[#6F4F0F] flex items-center justify-between gap-2">
-                <span>يوجد اقتراح تعديل موقع بانتظار موافقة الإدارة.</span>
-                <span dir="ltr" className="font-mono font-bold tabular-nums">
-                  {(selectedSupplier.proposedLat as number).toFixed(4)},{' '}
-                  {(selectedSupplier.proposedLng as number).toFixed(4)}
-                </span>
-              </div>
-            )}
 
             {showLocationProposal && (
               <form
@@ -576,32 +565,31 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
                   e.preventDefault();
                   if (!proposedCoords || !isValidIraqCoords(proposedCoords.lat, proposedCoords.lng)) return;
                   setSubmittingProposal(true);
-                  const ok = await proposeSupplierLocation(
-                    selectedSupplier.id,
-                    proposedCoords.lat,
-                    proposedCoords.lng
-                  );
+                  const ok = await updateManagedPlace('supplier', selectedSupplier.id, {
+                    lat: proposedCoords.lat,
+                    lng: proposedCoords.lng,
+                  });
                   setSubmittingProposal(false);
                   if (ok) setShowLocationProposal(false);
                 }}
                 className="bg-white border border-[#E6D8C6] rounded-xl p-3.5 space-y-3"
               >
                 <div className="text-xs font-bold text-[#8E1B1B]">
-                  اقتراح موقع جديد للمجهّز (يُعتمد بعد مراجعة الإدارة)
+                  تعديل موقع المجهّز على الخريطة (يُحفظ مباشرة)
                 </div>
                 <MapLocationPicker
                   entityType="supplier"
                   governorate={selectedSupplier.governorate}
                   value={proposedCoords}
                   onChange={setProposedCoords}
-                  label="حدد الموقع المقترح الجديد"
+                  label="حدد الموقع الدقيق للمجهّز"
                 />
                 <button
                   type="submit"
                   disabled={!proposedCoords || submittingProposal}
                   className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
                 >
-                  {submittingProposal ? 'جارٍ الإرسال...' : 'إرسال اقتراح تعديل الموقع للإدارة'}
+                  {submittingProposal ? 'جارٍ الحفظ...' : 'حفظ الموقع'}
                 </button>
               </form>
             )}

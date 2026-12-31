@@ -18,7 +18,7 @@ import { useApp } from '../../context/AppContext';
 import { ASSETS, BREW_METHODS, GRINDER_TYPES } from '../../lib/constants';
 import { getBrewCategory, hasRealCropPhoto } from '../../lib/coffeeLogic';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { BrewMethod, GrinderType, Recipe } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState } from '../ui/StateViews';
@@ -46,9 +46,16 @@ export const RecipesScreen: React.FC<{
     goBack,
     getScreenFilter,
     setScreenFilter,
+    showToast,
     lang,
     t,
   } = useApp();
+
+  const publishedCrops = useMemo(
+    () => crops.filter((c) => c.status !== 'draft'),
+    [crops]
+  );
+  const [visibleRecipesCount, setVisibleRecipesCount] = useState(15);
 
   const [storedView, setStoredView] = useState<'recipes' | 'grinders'>(() =>
     getScreenFilter<'recipes' | 'grinders'>('recipes', 'view', 'recipes')
@@ -71,10 +78,12 @@ export const RecipesScreen: React.FC<{
   );
   const setMethodFilter = (val: string) => {
     setMethodFilterState(val);
+    setVisibleRecipesCount(15);
     setScreenFilter('recipes', 'methodFilter', val);
   };
   const setCropFilter = (val: string) => {
     setCropFilterState(val);
+    setVisibleRecipesCount(15);
     setScreenFilter('recipes', 'cropFilter', val);
   };
 
@@ -89,7 +98,7 @@ export const RecipesScreen: React.FC<{
 
   // Recipe form state
   const [title, setTitle] = useState('');
-  const [cropId, setCropId] = useState(initialCropId || crops[0]?.id || '');
+  const [cropId, setCropId] = useState(initialCropId || publishedCrops[0]?.id || '');
   const [customCoffeeName, setCustomCoffeeName] = useState('');
   const [method, setMethod] = useState<BrewMethod>('V60');
   const [doseGrams, setDoseGrams] = useState('16');
@@ -142,7 +151,7 @@ export const RecipesScreen: React.FC<{
     }
     setEditingRecipe(null);
     setTitle('');
-    setCropId(initialCropId || crops[0]?.id || 'custom');
+    setCropId(initialCropId || publishedCrops[0]?.id || 'custom');
     setCustomCoffeeName('');
     setMethod('V60');
     setDoseGrams('16');
@@ -190,15 +199,29 @@ export const RecipesScreen: React.FC<{
   const handleRecipePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 900, quality: 0.74 });
-    setRecipePhoto(compressed);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'recipe',
+        entityId: editingRecipe?.id || 'new',
+      });
+      setRecipePhoto(uploaded.url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر رفع صورة الوصفة.', 'error');
+    }
   };
 
   const handleGrinderPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 640, quality: 0.74 });
-    setGrPhoto(compressed);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'recipe',
+        entityId: 'grinder-new',
+      });
+      setGrPhoto(uploaded.url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر رفع صورة الطاحونة.', 'error');
+    }
   };
 
   const handleSaveRecipe = (e: React.FormEvent) => {
@@ -533,7 +556,7 @@ export const RecipesScreen: React.FC<{
                     onChange={(e) => setCropId(e.target.value)}
                     className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
                   >
-                    {crops.map((c) => (
+                    {publishedCrops.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.origin ? `${c.name} (${c.origin})` : c.name}
                       </option>
@@ -759,7 +782,7 @@ export const RecipesScreen: React.FC<{
                   className="flex-1 min-h-[48px] rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] px-3 text-sm"
                 >
                   <option value="الكل">كل المحاصيل</option>
-                  {crops.map((c) => (
+                  {publishedCrops.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.origin ? `${c.name} (${c.origin})` : c.name}
                     </option>
@@ -803,7 +826,7 @@ export const RecipesScreen: React.FC<{
                 />
               ) : (
                 <div className="space-y-3">
-                  {visibleRecipes.map((rec) => {
+                  {visibleRecipes.slice(0, visibleRecipesCount).map((rec) => {
                     const crop = crops.find((c) => c.id === rec.cropId);
                     const grinder = grinders.find((g) => g.id === rec.grinderId);
                     const author = members.find((m) => m.id === rec.authorId);
@@ -859,6 +882,15 @@ export const RecipesScreen: React.FC<{
                       </button>
                     );
                   })}
+                  {visibleRecipes.length > visibleRecipesCount && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleRecipesCount((n) => n + 15)}
+                      className="w-full min-h-[46px] rounded-2xl border border-[#C49A3F] bg-[#FFFDF9] text-[#8E1B1B] text-sm font-semibold hover:bg-[#FDF6E7]"
+                    >
+                      عرض المزيد ({visibleRecipes.length - visibleRecipesCount} وصفة متبقية)
+                    </button>
+                  )}
                 </div>
               )}
             </>

@@ -1196,6 +1196,21 @@ export function parseTastingNotesInput(input: string): string[] | undefined {
   return unique.length > 0 ? unique : undefined;
 }
 
+/**
+ * Strictly validates that an optional purchase URL begins with `https://` and parses as a valid URL.
+ */
+export function isValidHttpsUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!/^https:\/\/.+/i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export interface CropFormDraft {
   name: string;
   origin: string;
@@ -1210,6 +1225,9 @@ export interface CropFormDraft {
   priceIQD: string;
   description: string;
   photo: string;
+  photoThumb?: string;
+  purchaseUrl?: string;
+  status?: 'draft' | 'published';
   available: boolean;
 }
 
@@ -1246,6 +1264,11 @@ export function buildCleanCropPayload(
     ? (draft.suitableFor as CropSuitableFor)
     : undefined;
 
+  const cleanPurchaseUrl =
+    draft.purchaseUrl && isValidHttpsUrl(draft.purchaseUrl)
+      ? draft.purchaseUrl.trim().slice(0, 500)
+      : undefined;
+
   return {
     roasteryId,
     name: draft.name.trim().slice(0, 120),
@@ -1261,6 +1284,12 @@ export function buildCleanCropPayload(
     priceIQD,
     description: cleanStr(draft.description, 1000),
     photo: hasRealCropPhoto(draft.photo) ? draft.photo.trim() : undefined,
+    photoThumb:
+      hasRealCropPhoto(draft.photo) && draft.photoThumb && draft.photoThumb.trim()
+        ? draft.photoThumb.trim()
+        : undefined,
+    purchaseUrl: cleanPurchaseUrl,
+    status: draft.status === 'draft' ? 'draft' : 'published',
     available: draft.available,
   };
 }

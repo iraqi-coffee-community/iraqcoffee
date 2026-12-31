@@ -16,7 +16,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { ASSETS } from '../../lib/constants';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState, GuestGate } from '../ui/StateViews';
 
@@ -84,8 +84,15 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 900, quality: 0.72 });
-    setPostPhoto(compressed);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'post',
+        entityId: 'community-post',
+      });
+      setPostPhoto(uploaded.url);
+    } catch (err) {
+      setPostError(err instanceof Error ? err.message : 'تعذّر رفع صورة المنشور.');
+    }
   };
 
   const handleCreatePost = (e: React.FormEvent) => {

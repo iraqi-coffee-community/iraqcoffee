@@ -117,6 +117,7 @@ import {
   markBestAnswerInCloud,
   markNotificationsReadInCloud,
   proposeCafeLocationInCloud,
+  createVisitStampInCloud,
   proposeSupplierLocationInCloud,
   removeAdminStaffInCloud,
   replyToCafeRatingInCloud,
@@ -131,8 +132,8 @@ import {
   setPostLikeInCloud,
   signInWithGoogleFirebase,
   signOutFirebase,
-  subscribeAuthenticatedLive,
-  subscribePublicDirectoryLive,
+  subscribeCommunityLive,
+  subscribeNotificationsLive,
   updateBaristaOfTheWeekInCloud,
   updateBlockedUsersInCloud,
   updateCafeOfferInCloud,
@@ -189,7 +190,16 @@ import {
   isPlaceOwnerOrManager,
 } from '../lib/ownershipLogic';
 import { isFirestoreReadRejectionError } from '../lib/pwaUpdateLogic';
-import { VISIT_CHECKIN_UNAVAILABLE_MESSAGE } from '../lib/visitCheckInLogic';
+import {
+  buildVisitVerificationDocId,
+  computeBaghdadDayKey,
+  getVisitErrorArabicMessage,
+  hasStampedPlaceToday,
+  haversineDistanceMeters,
+  MAX_VISIT_ACCURACY_METERS,
+  MAX_VISIT_DISTANCE_METERS,
+} from '../lib/visitCheckInLogic';
+import { checkBlobStorageStatus } from '../lib/imageUpload';
 import { getBaghdadDateIso } from '../lib/dateUtils';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
 import { isValidIraqCoords } from '../config/mapConfig';
@@ -275,8 +285,8 @@ interface AppContextValue {
   ownershipClaims: OwnershipClaim[];
   placeAuditLogs: PlaceAuditLog[];
   visitVerifications: VisitVerificationRecord[];
-  visitCheckInAvailable: boolean;
-  visitCheckInMissingEnvVars: string[];
+  blobStorageConfigured: boolean;
+  blobStorageMessage: string | null;
   blockedUserIds: string[];
   config: AppConfig;
   unreadNotificationsCount: number;
@@ -302,6 +312,7 @@ interface AppContextValue {
   updateRoastery: (id: string, patch: Partial<Roastery>) => Promise<boolean>;
   addCrop: (crop: Omit<Crop, 'id'>) => Promise<boolean>;
   updateCrop: (id: string, patch: Partial<Crop>) => Promise<boolean>;
+  deleteCrop: (id: string) => Promise<boolean>;
 
   // Recipes & Grinders
   addRecipe: (recipe: Omit<Recipe, 'id' | 'createdAt'>) => Promise<boolean>;
@@ -701,8 +712,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [ownershipClaims, setOwnershipClaims] = useState<OwnershipClaim[]>([]);
   const [placeAuditLogs, setPlaceAuditLogs] = useState<PlaceAuditLog[]>([]);
   const [visitVerifications, setVisitVerifications] = useState<VisitVerificationRecord[]>([]);
-  const [visitCheckInAvailable, setVisitCheckInAvailable] = useState<boolean>(true);
-  const [visitCheckInMissingEnvVars, setVisitCheckInMissingEnvVars] = useState<string[]>([]);
+  const [blobStorageConfigured, setBlobStorageConfigured] = useState<boolean>(true);
+  const [blobStorageMessage, setBlobStorageMessage] = useState<string | null>(null);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [config, setConfig] = useState<AppConfig>(SEED_CONFIG);
 
@@ -775,8 +786,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setDataError(null);
       }
       try {
-        const pub = await fetchPublicDirectoryData();
+        // Rule ج.1–ج.4: Visitors & regular members use cached /api/public/* (with automatic Firestore fallback);
+        // Admins bypass CDN cache so their edits appear immediately.
+        const pub = await fetchPublicDirectoryData({
+          bypassPublicApiCache: Boolean(user && profile.isAdmin),
+        });
         let nextRoasteries = pub.roasteries;
+        let nextCrops = pub.crops;
         let nextMarket = pub.marketListings;
         let nextCafes = pub.cafes;
         let nextSuppliers = pub.suppliers;
@@ -822,20 +838,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setVisitVerifications(priv.visitVerifications);
           setAdminStaff(priv.adminStaff);
 
+          // Owner/manager & admin Firestore records override CDN-cached public entries so edits show immediately
           nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
+          nextCrops = mergeById(pub.crops, priv.draftCrops);
           nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
 
-          const mergedCafes = mergeById(priv.extraCafes, pub.cafes).map((c) => ({
+          const pubCafesById = new Map(pub.cafes.map((c) => [c.id, c]));
+          const freshExtraCafes = priv.extraCafes.map((fresh) => {
+            const pubMatch = pubCafesById.get(fresh.id);
+            return {
+              ...fresh,
+              ratings: pubMatch ? pubMatch.ratings : fresh.ratings,
+              offers: pubMatch ? pubMatch.offers : fresh.offers,
+            };
+          });
+          nextCafes = mergeById(pub.cafes, freshExtraCafes).map((c) => ({
             ...c,
             ownerPhone: priv.cafePrivatePhones[c.id] || c.ownerPhone,
           }));
-          nextCafes = mergedCafes;
 
-          const mergedSuppliers = mergeById(priv.extraSuppliers, pub.suppliers).map((s) => ({
+          const pubSuppliersById = new Map(pub.suppliers.map((s) => [s.id, s]));
+          const freshExtraSuppliers = priv.extraSuppliers.map((fresh) => {
+            const pubMatch = pubSuppliersById.get(fresh.id);
+            return {
+              ...fresh,
+              posts: pubMatch ? pubMatch.posts : fresh.posts,
+            };
+          });
+          nextSuppliers = mergeById(pub.suppliers, freshExtraSuppliers).map((s) => ({
             ...s,
             ownerPhone: priv.supplierPrivatePhones[s.id] || s.ownerPhone,
           }));
-          nextSuppliers = mergedSuppliers;
         } else {
           memberPrivateCacheRef.current = new Map();
           extraRoasteriesRef.current = [];
@@ -867,7 +900,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         setRoasteries(nextRoasteries);
-        setCrops(pub.crops);
+        setCrops(nextCrops);
         setGrinders(pub.grinders);
         setRecipes(pub.recipes);
         setMarketListings(nextMarket);
@@ -917,122 +950,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [hydrateFromFirestore]);
 
-  // Rule 11ز: Check /api/verify-visit availability (and fetch missing env var NAMES ONLY when caller is admin)
+  // Rule ب.10: Probe Vercel Blob store configuration for admins so missing BLOB_STORE_ID shows clear Arabic alert
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !firebaseUser || !adminProfile.isAdmin) {
+      setBlobStorageConfigured(true);
+      setBlobStorageMessage(null);
+      return;
+    }
     let cancelled = false;
-    const checkStatus = async () => {
-      try {
-        const headers: Record<string, string> = {};
-        if (firebaseUser && adminProfile.isAdmin) {
-          const idToken = await firebaseUser.getIdToken().catch(() => '');
-          if (idToken) headers.Authorization = `Bearer ${idToken}`;
-        }
-        const resp = await fetch('/api/verify-visit', {
-          method: 'GET',
-          headers,
-          cache: 'no-store',
-        });
-        const ct = resp.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) {
-          if (!cancelled) {
-            setVisitCheckInAvailable(false);
-            setVisitCheckInMissingEnvVars([]);
-          }
-          return;
-        }
-        const data = await resp.json().catch(() => null);
-        if (cancelled) return;
-        if (data && typeof data.available === 'boolean') {
-          setVisitCheckInAvailable(data.available);
-          setVisitCheckInMissingEnvVars(
-            adminProfile.isAdmin && Array.isArray(data.missingEnvVars)
-              ? data.missingEnvVars.filter((v: unknown): v is string => typeof v === 'string')
-              : []
-          );
-        } else {
-          setVisitCheckInAvailable(false);
-          setVisitCheckInMissingEnvVars([]);
-        }
-      } catch {
-        if (!cancelled) {
-          setVisitCheckInAvailable(false);
-          setVisitCheckInMissingEnvVars([]);
-        }
-      }
-    };
-    void checkStatus();
+    void checkBlobStorageStatus().then((status) => {
+      if (cancelled) return;
+      setBlobStorageConfigured(status.configured);
+      setBlobStorageMessage(status.configured ? null : status.message || 'مخزن الصور غير مربوط');
+    });
     return () => {
       cancelled = true;
     };
   }, [authReady, firebaseUser, adminProfile.isAdmin]);
 
-  // Real-time onSnapshot listeners for public directory collections (unsubscribes cleanly on unmount)
-  useEffect(() => {
-    const unsub = subscribePublicDirectoryLive({
-      onRoasteries: (pubList) => {
-        setRoasteries(mergeById(pubList, extraRoasteriesRef.current));
-        lastFetchedAtRef.current = Date.now();
-      },
-      onCrops: (items) => setCrops(items),
-      onGrinders: (items) => setGrinders(items),
-      onRecipes: (items) => setRecipes(items),
-      onMarketListings: (pubList) => {
-        setMarketListings(mergeById(pubList, extraMarketRef.current));
-      },
-      onCafes: (pubCafes) => {
-        const merged = mergeById(extraCafesRef.current, pubCafes).map((c) => ({
-          ...c,
-          ownerPhone: cafePrivatePhonesRef.current[c.id] || c.ownerPhone,
-        }));
-        setCafes(merged);
-      },
-      onSuppliers: (pubSuppliers) => {
-        const merged = mergeById(extraSuppliersRef.current, pubSuppliers).map((s) => ({
-          ...s,
-          ownerPhone: supplierPrivatePhonesRef.current[s.id] || s.ownerPhone,
-        }));
-        setSuppliers(merged);
-      },
-      onEvents: (items) => setEvents(items),
-      onContests: (items) => setContests(items),
-      onLessons: (items) => setLessons(items),
-      onError: (err) => {
-        if (isFirestoreReadRejectionError(err)) {
-          setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
-        }
-      },
-    });
-    return () => unsub();
-  }, []);
-
-  // Real-time onSnapshot listeners for authenticated collections (unsubscribes cleanly on sign-out/unmount)
+  // Rule ج.5: Minimal live onSnapshot — notifications ONLY while signed in (replaces 20+ permanent listeners)
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
-    const unsub = subscribeAuthenticatedLive(firebaseUser.uid, adminProfile, {
-      onMembersPublic: (pubMembers, ownExists) => {
-        setOwnMemberExists(ownExists);
-        setMembers(
-          pubMembers.map((m) => {
-            const cachedPriv = memberPrivateCacheRef.current.get(m.id);
-            return cachedPriv
-              ? {
-                  ...m,
-                  phone: cachedPriv.phone,
-                  email: cachedPriv.email,
-                  consentTonBonContact: cachedPriv.consentTonBonContact,
-                }
-              : m;
-          })
-        );
-      },
+    const unsub = subscribeNotificationsLive(
+      firebaseUser.uid,
+      adminProfile,
+      (items) => setNotifications(items),
+      (err) => {
+        if (isFirestoreReadRejectionError(err)) {
+          setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
+        }
+      }
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser, adminProfile]);
+
+  // Rule ج.5: Community live listener ONLY while the user is viewing the Community screen
+  useEffect(() => {
+    if (!authReady || !firebaseUser || route.name !== 'community') return;
+    const unsub = subscribeCommunityLive({
       onPosts: (items) => setPosts(items),
       onQuestions: (items) => setQuestions(items),
-      onJobs: (items) => setJobs(items),
-      onNotifications: (items) => setNotifications(items),
-      onExpertRequests: (items) => setExpertRequests(items),
-      onOwnershipClaims: (items) => setOwnershipClaims(items),
-      onPlaceAuditLogs: (items) => setPlaceAuditLogs(items),
       onError: (err) => {
         if (isFirestoreReadRejectionError(err)) {
           setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
@@ -1040,7 +997,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
     });
     return () => unsub();
-  }, [authReady, firebaseUser, adminProfile]);
+  }, [authReady, firebaseUser, route.name]);
 
   // Refetch on visibilitychange, pageshow, focus, and online if > 60s elapsed since last fetch
   useEffect(() => {
@@ -1455,11 +1412,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return false;
     }
-    const item: Crop = { ...crop, id: uid('c') };
+    const item: Crop = {
+      ...crop,
+      id: uid('c'),
+      authorId: user.uid,
+      status: crop.status === 'draft' ? 'draft' : 'published',
+    };
     try {
       await createCropInCloud(user.uid, item);
       setCrops((prev) => [item, ...prev]);
-      showToast('تمت إضافة المحصول بنجاح');
+      showToast(
+        item.status === 'draft'
+          ? 'تم حفظ المحصول كمسودة — لا يظهر للزوار حتى تنشره'
+          : 'تمت إضافة المحصول بنجاح'
+      );
       return true;
     } catch (err) {
       console.error('addCrop failed:', err);
@@ -1471,13 +1437,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateCrop = async (id: string, patch: Partial<Crop>): Promise<boolean> => {
     const user = requireSignedIn();
     if (!user) return false;
+    const existing = crops.find((c) => c.id === id);
+    const fromStatus: 'draft' | 'published' = existing?.status === 'draft' ? 'draft' : 'published';
+    const nextStatus: 'draft' | 'published' = patch.status || fromStatus;
     try {
-      await updateCropInCloud(id, patch);
-      setCrops((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-      showToast('تم تحديث المحصول بنجاح');
+      await updateCropInCloud(id, patch, {
+        fromStatus,
+        fullCrop: existing,
+        actorUid: existing?.authorId || user.uid,
+      });
+      setCrops((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, ...patch, status: nextStatus } : c))
+      );
+      if (fromStatus === 'draft' && nextStatus === 'published') {
+        showToast('تم نشر المحصول بنجاح وأصبح ظاهراً للزوار');
+      } else if (nextStatus === 'draft') {
+        showToast('تم حفظ المسودة بنجاح');
+      } else {
+        showToast('تم تحديث المحصول بنجاح');
+      }
       return true;
     } catch (err) {
       console.error('updateCrop failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const deleteCrop = async (id: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const existing = crops.find((c) => c.id === id);
+    try {
+      await deleteCropInCloud(id, existing?.status === 'draft');
+      setCrops((prev) => prev.filter((c) => c.id !== id));
+      showToast(existing?.status === 'draft' ? 'تم حذف المسودة' : 'تم حذف المحصول نهائياً');
+      return true;
+    } catch (err) {
+      console.error('deleteCrop failed:', err);
       showToast(formatWriteError(err), 'error');
       return false;
     }
@@ -2148,6 +2145,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const authorName = (rating.authorName || currentMember?.fullName || user.displayName || 'عضو').trim();
     const authorGovernorate = (rating.authorGovernorate || currentMember?.governorate || '').trim();
     const isUpdate = Boolean(existingRating && existingRating.id === deterministicId);
+    const matchingStamps = passportStamps.filter(
+      (s) => s.ownerId === user.uid && s.targetType === 'cafe' && s.targetId === cafeId && !s.revoked
+    );
+    const preferredStamp =
+      matchingStamps.find((s) => s.qrVerified) || matchingStamps[0];
+    const resolvedStampId = verRecord?.latestStampId || preferredStamp?.id;
     try {
       const savedId = await upsertCafeRatingInCloud(
         user.uid,
@@ -2159,6 +2162,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           service: rating.service,
           place: rating.place,
           note: (rating.note || '').trim().slice(0, 500),
+          stampId: resolvedStampId,
           hasVisitStamp: true,
           verifiedVisit: isQrVerifiedVisit,
         },
@@ -2177,6 +2181,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         place: Math.round(rating.place),
         note: (rating.note || '').trim().slice(0, 500) || undefined,
         hidden: existingRating?.hidden || false,
+        stampId: resolvedStampId,
         hasVisitStamp: true,
         verifiedVisit: isQrVerifiedVisit,
         createdAt: existingRating?.createdAt || today,
@@ -2397,65 +2402,170 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Rule أ: 100% serverless visit check-in enforced directly in firestore.rules (no server / no Admin SDK)
   const verifyVisitStamp: AppContextValue['verifyVisitStamp'] = async (payload) => {
-    if (!visitCheckInAvailable) {
-      return { ok: false, error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE, code: 'CHECKIN_UNAVAILABLE' };
-    }
     const user = requireSignedIn();
     if (!user) {
       return { ok: false, error: 'يرجى تسجيل الدخول أولاً لختم زيارتك.' };
     }
-    try {
-      const idToken = await user.getIdToken();
-      const resp = await fetch('/api/verify-visit', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const ct = resp.headers.get('content-type') || '';
-      if (!ct.includes('application/json')) {
-        setVisitCheckInAvailable(false);
-        return { ok: false, error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE, code: 'CHECKIN_UNAVAILABLE' };
-      }
-      const data = await resp.json().catch(() => ({}));
-      if (resp.status === 503 || data?.code === 'CHECKIN_UNAVAILABLE') {
-        setVisitCheckInAvailable(false);
-        return { ok: false, error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE, code: 'CHECKIN_UNAVAILABLE' };
-      }
-      if (!resp.ok || !data?.ok) {
-        const msg =
-          typeof data?.error === 'string' && data.error
-            ? data.error
-            : 'تعذّر التحقق من الزيارة على الخادم. حاول مجدداً.';
-        showToast(msg, 'error');
-        return { ok: false, error: msg, code: data?.code };
-      }
 
-      const newStamp = data.stamp as PassportStamp | undefined;
-      const newVer = data.verification as VisitVerificationRecord | undefined;
-      if (newStamp) {
-        setPassportStamps((prev) => [newStamp, ...prev.filter((s) => s.id !== newStamp.id)]);
-      }
-      if (newVer) {
-        setVisitVerifications((prev) => [newVer, ...prev.filter((v) => v.id !== newVer.id)]);
-      }
+    const place =
+      payload.targetType === 'cafe'
+        ? cafes.find((c) => c.id === payload.targetId)
+        : roasteries.find((r) => r.id === payload.targetId);
+
+    const placeLabel = payload.targetType === 'cafe' ? 'الكافيه' : 'المحمصة';
+    const formatVisitErr = (
+      code:
+        | 'TOO_FAR'
+        | 'ALREADY_STAMPED_TODAY'
+        | 'INVALID_QR'
+        | 'LOCATION_OFF'
+        | 'PLACE_NO_LOCATION'
+        | 'LOW_ACCURACY'
+        | 'PERMISSION_DENIED',
+      opts?: { distanceMeters?: number }
+    ) => {
+      const m = getVisitErrorArabicMessage(code, { placeLabel, distanceMeters: opts?.distanceMeters });
+      return `${m.title}: ${m.body}`;
+    };
+
+    if (!place) {
+      const msg = 'تعذّر العثور على هذا المكان حالياً.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: 'PLACE_NOT_FOUND' };
+    }
+
+    if (!isValidIraqCoords(place.lat, place.lng)) {
+      const msg = formatVisitErr('PLACE_NO_LOCATION');
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: 'PLACE_NO_LOCATION' };
+    }
+
+    if (
+      typeof payload.accuracy === 'number' &&
+      Number.isFinite(payload.accuracy) &&
+      payload.accuracy > MAX_VISIT_ACCURACY_METERS
+    ) {
+      const msg = formatVisitErr('LOW_ACCURACY');
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: 'LOW_ACCURACY' };
+    }
+
+    const distanceMeters = haversineDistanceMeters(
+      payload.lat,
+      payload.lng,
+      Number(place.lat),
+      Number(place.lng)
+    );
+    if (distanceMeters > MAX_VISIT_DISTANCE_METERS) {
+      const msg = formatVisitErr('TOO_FAR', { distanceMeters });
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: 'TOO_FAR' };
+    }
+
+    const myStamps = passportStamps.filter((s) => s.ownerId === user.uid);
+    if (hasStampedPlaceToday(myStamps, payload.targetId, Date.now())) {
+      const msg = formatVisitErr('ALREADY_STAMPED_TODAY');
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: 'ALREADY_STAMPED_TODAY' };
+    }
+
+    const placeGov =
+      payload.targetType === 'cafe'
+        ? (place as Cafe).governorate
+        : ((place as Roastery).city as IraqiGovernorate);
+
+    try {
+      const created = await createVisitStampInCloud({
+        uid: user.uid,
+        placeId: payload.targetId,
+        targetType: payload.targetType,
+        placeName: place.name,
+        governorate: placeGov || 'بغداد',
+        userLat: payload.lat,
+        userLng: payload.lng,
+        accuracyMeters: payload.accuracy,
+        distanceMeters,
+        qrToken: payload.qrToken,
+      });
+
+      const newStamp: PassportStamp = {
+        id: created.id,
+        ownerId: user.uid,
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        targetName: place.name,
+        governorate: placeGov || 'بغداد',
+        stampedAt: created.stampedAt,
+        verifiedMethod: created.qrVerified ? 'qr_gps' : 'gps',
+        qrVerified: created.qrVerified,
+        distanceMeters: Math.round(distanceMeters),
+        accuracyMeters: payload.accuracy ? Math.round(payload.accuracy) : undefined,
+        revoked: false,
+        dayKey: created.dayKey,
+      };
+
+      const verId = buildVisitVerificationDocId(payload.targetType, payload.targetId, user.uid);
+      setPassportStamps((prev) => [newStamp, ...prev.filter((s) => s.id !== newStamp.id)]);
+      setVisitVerifications((prev) => {
+        const existingVer = prev.find((v) => v.id === verId);
+        const nextVer: VisitVerificationRecord = {
+          id: verId,
+          memberUid: user.uid,
+          memberName: currentMember?.fullName || user.displayName || undefined,
+          targetType: payload.targetType,
+          targetId: payload.targetId,
+          targetName: place.name,
+          governorate: placeGov || 'بغداد',
+          visitCount: (existingVer?.visitCount || 0) + 1,
+          hasVerifiedVisit: true,
+          hasQrVerifiedVisit: Boolean(existingVer?.hasQrVerifiedVisit || created.qrVerified),
+          lastStampedAt: created.stampedAt,
+          latestStampId: created.id,
+        };
+        return [nextVer, ...prev.filter((v) => v.id !== verId)];
+      });
+
       showToast(
-        data.qrVerified
+        created.qrVerified
           ? 'تم توثيق زيارتك كـ «زيارة مؤكدة»!'
           : 'تم ختم زيارتك وإضافتها إلى جواز القهوة العراقي!'
       );
       return {
         ok: true,
-        qrVerified: Boolean(data.qrVerified),
+        qrVerified: created.qrVerified,
         stamp: newStamp,
       };
     } catch (err) {
       console.error('verifyVisitStamp failed:', err);
-      const msg = VISIT_CHECKIN_UNAVAILABLE_MESSAGE;
-      return { ok: false, error: msg, code: 'CHECKIN_UNAVAILABLE' };
+      const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
+      const rawCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '').toLowerCase()
+          : '';
+      let errorCode:
+        | 'ALREADY_STAMPED_TODAY'
+        | 'INVALID_QR'
+        | 'TOO_FAR'
+        | 'PERMISSION_DENIED' = 'PERMISSION_DENIED';
+
+      if (rawCode.includes('already-exists') || rawMsg.includes('already exists')) {
+        errorCode = 'ALREADY_STAMPED_TODAY';
+      } else if (rawCode.includes('permission-denied') || rawMsg.includes('permission')) {
+        if (payload.qrToken && payload.qrToken.trim()) {
+          errorCode = 'INVALID_QR';
+        } else if (distanceMeters > MAX_VISIT_DISTANCE_METERS) {
+          errorCode = 'TOO_FAR';
+        } else {
+          // Deterministic doc ID already exists or clock skew on Baghdad dayKey
+          errorCode = 'ALREADY_STAMPED_TODAY';
+        }
+      }
+
+      const msg = formatVisitErr(errorCode, { distanceMeters });
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: errorCode };
     }
   };
 
@@ -3083,8 +3193,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const adminDeleteCrop = async (id: string): Promise<boolean> => {
     if (!requirePerm('manage_roasteries')) return false;
+    const existing = crops.find((c) => c.id === id);
     try {
-      await deleteCropInCloud(id);
+      await deleteCropInCloud(id, existing?.status === 'draft');
       setCrops((prev) => prev.filter((c) => c.id !== id));
       showToast('تم حذف المحصول نهائياً');
       return true;
@@ -5106,8 +5217,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ownershipClaims,
     placeAuditLogs,
     visitVerifications,
-    visitCheckInAvailable,
-    visitCheckInMissingEnvVars,
+    blobStorageConfigured,
+    blobStorageMessage,
     blockedUserIds,
     config,
     unreadNotificationsCount,
@@ -5118,6 +5229,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateRoastery,
     addCrop,
     updateCrop,
+    deleteCrop,
     addRecipe,
     updateRecipe,
     deleteRecipe,

@@ -167,6 +167,10 @@ export interface Crop {
   weightGrams?: number;
   description?: string;
   photo?: string;
+  photoThumb?: string;
+  authorId?: string;
+  purchaseUrl?: string;
+  status?: 'draft' | 'published';
   available: boolean;
 }
 
@@ -210,6 +214,7 @@ export interface Recipe {
   grindSetting: string;
   steps: string[];
   photo?: string;
+  photoThumb?: string;
   createdAt: string;
 }
 
@@ -316,6 +321,7 @@ export interface CafeRating {
   ownerReply?: string;
   ownerReplyAt?: string;
   hidden?: boolean;
+  stampId?: string;
   hasVisitStamp?: boolean; // True when backed by a verified visit stamp (12.أ / 12.د)
   verifiedVisit?: boolean; // True when backed by a QR+GPS verified visit ("زيارة مؤكدة" — 12.أ)
   createdAt: string;
@@ -346,6 +352,7 @@ export interface Cafe {
   publicPhone?: string; // Public phone for customers & delivery
   parentCafeId?: string; // Links branch cafes to a main cafe
   photo?: string;
+  photoThumb?: string;
   ratings: CafeRating[];
   status?: PlaceStatus;
   ownerMemberId?: string | null;
@@ -510,6 +517,7 @@ export interface PassportStamp {
   revoked?: boolean;
   revokedAt?: string;
   revokedByUid?: string;
+  dayKey?: number;
 }
 
 export interface VisitVerificationRecord {

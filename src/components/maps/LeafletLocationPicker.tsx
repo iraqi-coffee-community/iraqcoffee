@@ -213,7 +213,25 @@ const LeafletLocationPicker: React.FC<LeafletLocationPickerProps> = ({
           dir="ltr"
           aria-label="لصق الإحداثيات مثل 30.5085, 47.7804"
           value={pasteInput}
-          onChange={(e) => setPasteInput(e.target.value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setPasteInput(raw);
+            const parsed = parseCoordinatesInput(raw);
+            if (parsed.valid) {
+              setPickerError(null);
+              onChangeRef.current(parsed.coords);
+              mapRef.current?.setView([parsed.coords.lat, parsed.coords.lng], 16);
+            }
+          }}
+          onBlur={() => {
+            if (!pasteInput.trim()) return;
+            const parsed = parseCoordinatesInput(pasteInput);
+            if (parsed.valid) {
+              setPickerError(null);
+              onChangeRef.current(parsed.coords);
+              mapRef.current?.setView([parsed.coords.lat, parsed.coords.lng], 16);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();

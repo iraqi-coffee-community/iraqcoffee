@@ -38,7 +38,13 @@ import {
   formatRelativeBaghdadTime,
   getBaghdadDateIso,
 } from '../../lib/dateUtils';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
+import {
+  LegacyImageCandidate,
+  LegacyMigrationBatchProgress,
+  migrateLegacyImagesBatch,
+  scanLegacyBase64Images,
+} from '../../lib/legacyImageMigration';
 import {
   AdminPanelTab,
   Crop,
@@ -272,7 +278,8 @@ export const AdminScreen: React.FC = () => {
     expertRequests,
     ownershipClaims,
     reports,
-    visitCheckInMissingEnvVars,
+    blobStorageConfigured,
+    blobStorageMessage,
     config,
     adminSetMarketStatus,
     adminSetRoasteryStatus,
@@ -312,6 +319,13 @@ export const AdminScreen: React.FC = () => {
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [pinningTonBon, setPinningTonBon] = useState(false);
   const [selectedTonBonSupplierId, setSelectedTonBonSupplierId] = useState<string>('');
+  // Rule ب.8: Super Admin resumable legacy base64 -> Vercel Blob migration state
+  const [legacyScanning, setLegacyScanning] = useState(false);
+  const [legacyMigrating, setLegacyMigrating] = useState(false);
+  const [legacyCandidates, setLegacyCandidates] = useState<LegacyImageCandidate[] | null>(null);
+  const [legacyNextIndex, setLegacyNextIndex] = useState(0);
+  const [legacyProgress, setLegacyProgress] = useState<LegacyMigrationBatchProgress | null>(null);
+  const legacyStopRef = React.useRef(false);
 
   useEffect(() => {
     if (allowedTabs.length > 0 && !allowedTabs.includes(tab)) {
@@ -597,30 +611,153 @@ export const AdminScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Rule 11ز: Admin alert listing ONLY missing Vercel env var names (never values) */}
-      {visitCheckInMissingEnvVars.length > 0 && (
+      {/* Rule ب.10: Admin alert when Vercel Blob BLOB_STORE_ID is not linked */}
+      {!blobStorageConfigured && (
         <div
           role="alert"
-          data-testid="admin-missing-vercel-env-alert"
-          className="rounded-2xl border border-[#8E1B1B]/35 bg-[#FBEAEA] p-4 space-y-2 text-xs text-[#2A1A14]"
+          data-testid="admin-blob-unconfigured-alert"
+          className="rounded-2xl border border-[#8E1B1B]/35 bg-[#FBEAEA] p-4 space-y-1.5 text-xs text-[#2A1A14]"
         >
           <div className="flex items-center gap-2 font-bold text-[#8E1B1B]">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>تنبيه إعدادات الختم (Vercel): توجد متغيرات بيئة ناقصة</span>
+            <span>{blobStorageMessage || 'مخزن الصور غير مربوط'}</span>
           </div>
           <p className="text-[#5A463B] leading-relaxed">
-            زر ختم الزيارة معطّل حالياً للمستخدمين («الختم غير متاح حالياً»). أضف المتغيرات التالية في إعدادات Vercel ثم أعد النشر:
+            يرجى ربط مخزن Vercel Blob (<code className="px-1 bg-white rounded border border-[#E6D8C6]" dir="ltr">BLOB_STORE_ID</code>) في إعدادات المشروع على Vercel لتفعيل رفع الصور الجديدة ونقل الصور القديمة.
           </p>
-          <div className="flex flex-wrap gap-1.5" dir="ltr">
-            {visitCheckInMissingEnvVars.map((varName) => (
-              <code
-                key={varName}
-                className="px-2.5 py-1 rounded-lg bg-white border border-[#8E1B1B]/25 font-mono text-[11px] font-bold text-[#8E1B1B]"
+        </div>
+      )}
+
+      {/* Rule ب.8: Super Admin resumable batch tool to migrate legacy Firestore base64 images to Vercel Blob */}
+      {adminProfile.isSuperAdmin && (
+        <div
+          data-testid="admin-legacy-image-migration-card"
+          className="rounded-2xl border border-[#E6D8C6] bg-[#FFFDF9] p-4 space-y-3 text-xs text-[#2A1A14]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="font-bold text-[#2A1A14] flex items-center gap-1.5">
+                <ImagePlus className="w-4 h-4 text-[#8E1B1B]" />
+                <span>نقل الصور القديمة إلى مخزن الصور (Vercel Blob)</span>
+              </div>
+              <p className="text-[11px] text-[#7A675C]">
+                ينقل صور الـ base64 القديمة في السجلات العامة فقط على دفعات (5 صور في كل دفعة) ويتحقق من فتح الرابط الجديد قبل استبدال القديم. لا يمس صور إثباتات الملكية الخاصة.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={legacyScanning || legacyMigrating}
+                onClick={async () => {
+                  setLegacyScanning(true);
+                  try {
+                    const found = await scanLegacyBase64Images();
+                    setLegacyCandidates(found);
+                    setLegacyNextIndex(0);
+                    setLegacyProgress({
+                      totalFound: found.length,
+                      processed: 0,
+                      migrated: 0,
+                      failed: 0,
+                      skipped: 0,
+                      errors: [],
+                    });
+                    showToast(
+                      found.length === 0
+                        ? 'لا توجد صور قديمة (base64) بحاجة للنقل.'
+                        : `تم العثور على ${found.length} صورة قديمة جاهزة للنقل.`
+                    );
+                  } catch {
+                    showToast('تعذّر فحص الصور القديمة.', 'error');
+                  } finally {
+                    setLegacyScanning(false);
+                  }
+                }}
+                className="min-h-[38px] px-3 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0] text-[#2A1A14] font-bold hover:bg-[#efe1cc] disabled:opacity-50"
               >
-                {varName}
-              </code>
-            ))}
+                {legacyScanning ? 'جاري الفحص...' : 'فحص الصور القديمة'}
+              </button>
+
+              {legacyCandidates && legacyCandidates.length > 0 && legacyNextIndex < legacyCandidates.length && (
+                <button
+                  type="button"
+                  disabled={legacyMigrating || !blobStorageConfigured}
+                  onClick={async () => {
+                    if (!legacyCandidates) return;
+                    legacyStopRef.current = false;
+                    setLegacyMigrating(true);
+                    try {
+                      const result = await migrateLegacyImagesBatch(legacyCandidates, {
+                        startIndex: legacyNextIndex,
+                        batchSize: 5,
+                        shouldStop: () => legacyStopRef.current,
+                        initialProgress: legacyProgress || undefined,
+                        onProgress: (p, nextIdx) => {
+                          setLegacyProgress(p);
+                          setLegacyNextIndex(nextIdx);
+                        },
+                      });
+                      setLegacyProgress(result.progress);
+                      setLegacyNextIndex(result.nextIndex);
+                      showToast(
+                        result.done
+                          ? `اكتمل نقل الصور القديمة (${result.progress.migrated} نجحت، ${result.progress.failed} فشلت).`
+                          : `اكتملت الدفعة (${result.nextIndex} من ${legacyCandidates.length}) — اضغط متابعة للدفعة التالية.`
+                      );
+                    } finally {
+                      setLegacyMigrating(false);
+                    }
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#8E1B1B] text-white font-bold hover:bg-[#6F1414] disabled:opacity-50"
+                >
+                  {legacyMigrating
+                    ? 'جاري النقل...'
+                    : legacyNextIndex > 0
+                    ? 'متابعة نقل الصور القديمة'
+                    : 'نقل الصور القديمة'}
+                </button>
+              )}
+
+              {legacyMigrating && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    legacyStopRef.current = true;
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl border border-[#8E1B1B]/30 bg-white text-[#8E1B1B] font-bold"
+                >
+                  إيقاف مؤقت
+                </button>
+              )}
+            </div>
           </div>
+
+          {legacyProgress && (
+            <div className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold">
+                <span>
+                  المكتشفة: <strong className="tabular-nums">{legacyProgress.totalFound}</strong> ·
+                  المعالَجة: <strong className="tabular-nums">{legacyProgress.processed}</strong> ·
+                  نجحت: <strong className="text-[#1E6B3A] tabular-nums">{legacyProgress.migrated}</strong> ·
+                  فشلت: <strong className="text-[#8E1B1B] tabular-nums">{legacyProgress.failed}</strong>
+                </span>
+                {legacyProgress.totalFound > 0 && (
+                  <span className="tabular-nums text-[#7A675C]">
+                    {Math.round((legacyProgress.processed / legacyProgress.totalFound) * 100)}%
+                  </span>
+                )}
+              </div>
+              {legacyProgress.errors.length > 0 && (
+                <div className="space-y-1 text-[11px] text-[#8E1B1B] max-h-28 overflow-y-auto">
+                  {legacyProgress.errors.slice(-5).map((e, i) => (
+                    <div key={`${e.key}-${i}`} className="truncate">
+                      {e.key}: {e.message}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -2012,8 +2149,17 @@ export const AdminScreen: React.FC = () => {
                             if (!f) return;
                             setTbUploading('logo');
                             try {
-                              const img = await compressImageFile(f, { maxWidth: 256, maxHeight: 256, quality: 0.8 });
-                              setTbLogoImage(img);
+                              const uploaded = await uploadImageToBlob(f, {
+                                entityType: 'roastery',
+                                entityId: tonbon.id,
+                                maxDimension: 600,
+                              });
+                              setTbLogoImage(uploaded.url);
+                            } catch (err) {
+                              showToast(
+                                err instanceof Error ? err.message : 'تعذّر رفع الشعار',
+                                'error'
+                              );
                             } finally {
                               setTbUploading(null);
                               e.target.value = '';
@@ -2051,8 +2197,16 @@ export const AdminScreen: React.FC = () => {
                             if (!f) return;
                             setTbUploading('cover');
                             try {
-                              const img = await compressImageFile(f, { maxWidth: 1080, quality: 0.76 });
-                              setTbCoverImage(img);
+                              const uploaded = await uploadImageToBlob(f, {
+                                entityType: 'roastery',
+                                entityId: tonbon.id,
+                              });
+                              setTbCoverImage(uploaded.url);
+                            } catch (err) {
+                              showToast(
+                                err instanceof Error ? err.message : 'تعذّر رفع الغلاف',
+                                'error'
+                              );
                             } finally {
                               setTbUploading(null);
                               e.target.value = '';

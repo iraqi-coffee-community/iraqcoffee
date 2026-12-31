@@ -25,7 +25,7 @@ import { ExpertSpecialty, IraqiGovernorate, MemberCategory } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { BrandLogo } from '../ui/BrandLogo';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { GuestGate } from '../ui/StateViews';
 
 export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => {
@@ -117,15 +117,29 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 480, maxHeight: 480, quality: 0.76 });
-    setAvatarPhoto(compressed);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'member',
+        entityId: targetMember.id,
+      });
+      setAvatarPhoto(uploaded.url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر رفع الصورة الشخصية.', 'error');
+    }
   };
 
   const handleAddPortfolioPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 900, quality: 0.72 });
-    setPortfolioPhotos((prev) => [...prev, compressed]);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'member',
+        entityId: targetMember.id,
+      });
+      setPortfolioPhotos((prev) => [...prev, uploaded.url]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر رفع صورة المعرض.', 'error');
+    }
   };
 
   const levelInfo = getLevelFromPoints(targetMember.points);

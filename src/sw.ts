@@ -68,6 +68,12 @@ registerRoute(
   })
 );
 
+// Never cache /api/* responses in the Service Worker (always fetch fresh or via CDN cache)
+registerRoute(
+  ({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/api/'),
+  new NetworkOnly()
+);
+
 // Never cache or precache OpenStreetMap map tiles in the Service Worker
 registerRoute(
   ({ url }) => /^https:\/\/(?:[a-z0-9-]+\.)?tile\.openstreetmap\.org\/.*/i.test(url.href),

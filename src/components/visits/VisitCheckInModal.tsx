@@ -16,10 +16,9 @@ import {
 import { isValidIraqCoords } from '../../config/mapConfig';
 import {
   describeGeolocationErrorArabic,
+  VISIT_MAX_ACCURACY_METERS as MAX_VISIT_ACCURACY_METERS,
+  VISIT_MAX_DISTANCE_METERS as MAX_VISIT_DISTANCE_METERS,
   parsePlaceQrPayload,
-  VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
-  VISIT_MAX_ACCURACY_METERS,
-  VISIT_MAX_DISTANCE_METERS,
   VisitTargetType,
 } from '../../lib/visitCheckInLogic';
 import { PassportStamp } from '../../types';
@@ -54,14 +53,13 @@ export interface VisitCheckInModalProps {
 }
 
 /**
- * Unified GPS + QR Visit Check-In Modal for both Cafes and Roasteries (11.أ–11.و).
- * - Enforces <= 150m proximity and <= 100m GPS accuracy via server API (/api/verify-visit)
+ * Unified GPS + QR Visit Check-In Modal for both Cafes and Roasteries (Rule أ).
+ * - Enforces <= 150m proximity, Baghdad dayKey, and private QR check directly via firestore.rules (zero server)
  * - Supports live camera QR scan (jsQR — works across iOS Safari, Android Chrome, Desktop)
- * - NEVER saves user coordinates; displays clear Arabic help on location permission denial
+ * - Displays clear Arabic messages for every error case
  */
 export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
   open,
-  available = true,
   targetType,
   targetId,
   targetName,
@@ -234,13 +232,17 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
 
         if (!result.ok) {
           setStatus('error');
-          if (result.code === 'CHECKIN_UNAVAILABLE') {
-            setErrorTitle(VISIT_CHECKIN_UNAVAILABLE_MESSAGE);
-            setErrorBody('يرجى المحاولة لاحقاً.');
-          } else {
-            setErrorTitle('تعذّر إتمام ختم الزيارة');
-            setErrorBody(result.error || 'لم نستطع التحقق من موقعك حالياً.');
-          }
+          const titleByCode: Record<string, string> = {
+            TOO_FAR: `أنت بعيد عن ${placeLabel}`,
+            ALREADY_STAMPED_TODAY: 'ختمت زيارتك اليوم بالفعل',
+            INVALID_QR: 'رمز QR غير صحيح',
+            PLACE_NO_LOCATION: `${placeLabel} بدون موقع محدد`,
+            LOW_ACCURACY: 'إشارة الموقع غير دقيقة',
+          };
+          setErrorTitle(
+            (result.code && titleByCode[result.code]) || 'تعذّر إتمام ختم الزيارة'
+          );
+          setErrorBody(result.error || 'لم نستطع التحقق من موقعك حالياً.');
           return;
         }
 
@@ -331,17 +333,16 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
               </p>
               <ul className="space-y-1 list-disc list-inside text-[11px] leading-relaxed">
                 <li>
-                  يجب أن تكون داخل مسافة <strong>{VISIT_MAX_DISTANCE_METERS} متراً</strong> من{' '}
-                  {placeLabel} وبدقة GPS <strong>{VISIT_MAX_ACCURACY_METERS} متر أو أفضل</strong>.
+                  يجب أن تكون داخل مسافة <strong>{MAX_VISIT_DISTANCE_METERS} متراً</strong> من{' '}
+                  {placeLabel} وبدقة GPS <strong>{MAX_VISIT_ACCURACY_METERS} متر أو أفضل</strong>.
                 </li>
                 <li>
                   مسح <strong>رمز QR</strong> المطبوع داخل {placeLabel} يمنحك شارة{' '}
                   <strong>«زيارة مؤكدة»</strong>.
                 </li>
-                <li>يُسمح بختم واحد لكل مكان كل 12 ساعة، وتُحفظ كل زيارة بتاريخها.</li>
+                <li>يُسمح بختم واحد لكل مكان في اليوم الواحد (بتوقيت بغداد)، وتُحفظ كل زيارة بتاريخها.</li>
                 <li>
-                  <strong>الخصوصية:</strong> لا يتم حفظ موقعك الجغرافي أبداً — يُحفظ فقط نجاح
-                  التحقق.
+                  <strong>الخصوصية:</strong> لا تظهر إحداثياتك للزوار أبداً — تُستخدم للتحقق فقط.
                 </li>
               </ul>
             </div>
@@ -384,7 +385,7 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
               <span>
                 {status === 'locating'
                   ? 'جارٍ التقاط إشارة GPS عالية الدقة...'
-                  : 'جارٍ التحقق من موقعك على الخادم...'}
+                  : 'جارٍ التحقق وتسجيل الختم...'}
               </span>
             </div>
           )}
@@ -439,52 +440,39 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
           {/* Action Buttons */}
           {status !== 'success' && (
             <div className="space-y-2.5 pt-1">
-              {!available ? (
+              <button
+                type="button"
+                disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
+                onClick={() => void runGpsCheckIn()}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#8E1B1B] text-white text-sm font-bold hover:bg-[#6F1414] disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {status === 'error' ? (
+                  <>
+                    <RefreshCw className="w-4 h-4" />
+                    <span>إعادة المحاولة وختم الزيارة</span>
+                  </>
+                ) : (
+                  <>
+                    <MapPin className="w-4 h-4" />
+                    <span>
+                      {qrToken ? 'تأكيد الموقع وتوثيق «زيارة مؤكدة»' : 'اختم زيارتي بالموقع الحالي'}
+                    </span>
+                  </>
+                )}
+              </button>
+
+              {!scannerOpen && (
                 <button
                   type="button"
-                  disabled
-                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#E6D8C6] text-[#7A675C] text-sm font-bold cursor-not-allowed flex items-center justify-center gap-2"
+                  disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
+                  onClick={() => void startQrScanner()}
+                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] text-xs font-bold hover:bg-[#F6E6C2] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  <Stamp className="w-4 h-4" />
-                  <span>{VISIT_CHECKIN_UNAVAILABLE_MESSAGE}</span>
+                  {qrToken ? <Camera className="w-4 h-4 text-[#8E1B1B]" /> : <QrCode className="w-4 h-4 text-[#8E1B1B]" />}
+                  <span>
+                    {qrToken ? 'إعادة مسح رمز QR' : 'امسح رمز QR داخل المكان («زيارة مؤكدة»)'}
+                  </span>
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
-                    onClick={() => void runGpsCheckIn()}
-                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#8E1B1B] text-white text-sm font-bold hover:bg-[#6F1414] disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {status === 'error' ? (
-                      <>
-                        <RefreshCw className="w-4 h-4" />
-                        <span>إعادة المحاولة وختم الزيارة</span>
-                      </>
-                    ) : (
-                      <>
-                        <MapPin className="w-4 h-4" />
-                        <span>
-                          {qrToken ? 'تأكيد الموقع وتوثيق «زيارة مؤكدة»' : 'اختم زيارتي بالموقع الحالي'}
-                        </span>
-                      </>
-                    )}
-                  </button>
-
-                  {!scannerOpen && (
-                    <button
-                      type="button"
-                      disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
-                      onClick={() => void startQrScanner()}
-                      className="w-full min-h-[46px] px-4 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] text-xs font-bold hover:bg-[#F6E6C2] disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {qrToken ? <Camera className="w-4 h-4 text-[#8E1B1B]" /> : <QrCode className="w-4 h-4 text-[#8E1B1B]" />}
-                      <span>
-                        {qrToken ? 'إعادة مسح رمز QR' : 'امسح رمز QR داخل المكان («زيارة مؤكدة»)'}
-                      </span>
-                    </button>
-                  )}
-                </>
               )}
             </div>
           )}

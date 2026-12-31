@@ -25,7 +25,7 @@ import { useApp } from '../../context/AppContext';
 import { BREW_METHODS, CAFE_TYPES, IRAQI_GOVERNORATES, SUPPLIER_CATEGORIES } from '../../lib/constants';
 import { formatIQD, sortRoasteriesSponsorFirst } from '../../lib/coffeeLogic';
 import { formatBaghdadDateTime } from '../../lib/dateUtils';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { getEffectivePlaceOwnership, getPlaceOwnershipVisitorLabel } from '../../lib/ownershipLogic';
 import {
   BrewMethod,
@@ -251,6 +251,7 @@ export const AdminContentManager: React.FC = () => {
 
   // Active inline editor state (one item at a time for clarity)
   const [editingCafe, setEditingCafe] = useState<Cafe | null>(null);
+  const [cafePhotoUploading, setCafePhotoUploading] = useState(false);
   const [editingMarket, setEditingMarket] = useState<UsedListing | null>(null);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [editingRoastery, setEditingRoastery] = useState<Roastery | null>(null);
@@ -456,6 +457,8 @@ export const AdminContentManager: React.FC = () => {
                           parentCafeId: editingCafe.parentCafeId || '',
                           about: editingCafe.about.trim(),
                           instagram: editingCafe.instagram?.trim() || '',
+                          photo: editingCafe.photo || '',
+                          photoThumb: editingCafe.photoThumb || '',
                           status: editingCafe.status || 'approved',
                           ...(adminProfile.isSuperAdmin
                             ? { plan: editingCafe.plan || 'free' }
@@ -604,6 +607,70 @@ export const AdminContentManager: React.FC = () => {
                         placeholder="نبذة عن الكافيه"
                         className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
                       />
+
+                      {/* Rule ب.11: Cafe photo upload / preview / remove in Admin Cafe Edit Form */}
+                      <div className="p-3 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
+                        <span className="block text-[11px] font-bold text-[#2A1A14]">صورة الكافيه</span>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <label className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[#C49A3F]">
+                            <ImagePlus className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                            <span>
+                              {cafePhotoUploading
+                                ? 'جاري رفع الصورة...'
+                                : editingCafe.photo
+                                ? 'تغيير الصورة'
+                                : 'رفع صورة الكافيه'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={cafePhotoUploading}
+                              className="hidden"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                setCafePhotoUploading(true);
+                                try {
+                                  const uploaded = await uploadImageToBlob(f, {
+                                    entityType: 'cafe',
+                                    entityId: editingCafe.id,
+                                  });
+                                  setEditingCafe((prev) =>
+                                    prev
+                                      ? { ...prev, photo: uploaded.url, photoThumb: uploaded.thumbUrl }
+                                      : prev
+                                  );
+                                } catch (err) {
+                                  console.error('Admin cafe photo upload failed:', err);
+                                } finally {
+                                  setCafePhotoUploading(false);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+                          {editingCafe.photo && (
+                            <>
+                              <img
+                                src={editingCafe.photoThumb || editingCafe.photo}
+                                alt={`معاينة صورة ${editingCafe.name}`}
+                                className="w-16 h-12 rounded-lg object-cover border border-[#E6D8C6]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingCafe({ ...editingCafe, photo: '', photoThumb: '' })
+                                }
+                                className="min-h-[34px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>إزالة</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
                       <MapLocationPicker
                         entityType="cafe"
                         governorate={editingCafe.governorate}
@@ -618,7 +685,7 @@ export const AdminContentManager: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"
-                          disabled={busyId === cafe.id}
+                          disabled={busyId === cafe.id || cafePhotoUploading}
                           className="min-h-[40px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -1252,12 +1319,14 @@ export const AdminContentManager: React.FC = () => {
                                     if (!f) return;
                                     setRoasteryUploading('logo');
                                     try {
-                                      const img = await compressImageFile(f, {
-                                        maxWidth: 256,
-                                        maxHeight: 256,
-                                        quality: 0.8,
+                                      const uploaded = await uploadImageToBlob(f, {
+                                        entityType: 'roastery',
+                                        entityId: editingRoastery.id,
+                                        maxDimension: 600,
                                       });
-                                      setEditingRoastery((prev) => (prev ? { ...prev, logoImage: img } : prev));
+                                      setEditingRoastery((prev) =>
+                                        prev ? { ...prev, logoImage: uploaded.url } : prev
+                                      );
                                     } finally {
                                       setRoasteryUploading(null);
                                       e.target.value = '';
@@ -1305,11 +1374,13 @@ export const AdminContentManager: React.FC = () => {
                                     if (!f) return;
                                     setRoasteryUploading('cover');
                                     try {
-                                      const img = await compressImageFile(f, {
-                                        maxWidth: 1080,
-                                        quality: 0.76,
+                                      const uploaded = await uploadImageToBlob(f, {
+                                        entityType: 'roastery',
+                                        entityId: editingRoastery.id,
                                       });
-                                      setEditingRoastery((prev) => (prev ? { ...prev, coverImage: img } : prev));
+                                      setEditingRoastery((prev) =>
+                                        prev ? { ...prev, coverImage: uploaded.url } : prev
+                                      );
                                     } finally {
                                       setRoasteryUploading(null);
                                       e.target.value = '';
@@ -1546,8 +1617,13 @@ export const AdminContentManager: React.FC = () => {
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <div className="text-sm font-bold text-[#2A1A14]">
-                            {crop.name}
+                          <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-[#2A1A14]">
+                            <span>{crop.name}</span>
+                            {crop.status === 'draft' && (
+                              <span className="px-2 py-0.5 rounded-lg border border-[#C49A3F] bg-[#FDF6E7] text-[#8E5B00] text-[10px] font-bold">
+                                مسودة — مخفي عن الزوار
+                              </span>
+                            )}
                             {crop.priceIQD !== undefined && (
                               <>
                                 {' '}·{' '}
@@ -1557,7 +1633,22 @@ export const AdminContentManager: React.FC = () => {
                           </div>
                           <div className="text-xs text-[#7A675C]">{summaryParts.join(' · ')}</div>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {crop.status === 'draft' && (
+                            <button
+                              type="button"
+                              disabled={busyId === crop.id}
+                              onClick={async () => {
+                                setBusyId(crop.id);
+                                await updateCrop(crop.id, { status: 'published' });
+                                setBusyId(null);
+                              }}
+                              className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>نشر</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             aria-label={`تعديل ${crop.name}`}

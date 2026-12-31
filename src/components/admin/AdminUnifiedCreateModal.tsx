@@ -10,7 +10,7 @@ import {
   SUPPLIER_CATEGORIES,
 } from '../../lib/constants';
 import { getBaghdadDateIso } from '../../lib/dateUtils';
-import { uploadImageToStorage } from '../../lib/imageUpload';
+import { uploadImageToBlob, type PublicImageEntityType } from '../../lib/imageUpload';
 import {
   BrewMethod,
   CafeType,
@@ -177,18 +177,32 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const folder =
-      kind === 'crop'
-        ? `crops/${roasteryId || 'general'}`
-        : kind === 'roastery'
-        ? 'roasteries/new'
-        : `places/${kind}/new`;
-    const uploaded = await uploadImageToStorage(file, folder, {
-      maxWidth: 1000,
-      maxHeight: 1000,
-      quality: 0.82,
-    });
-    setter(uploaded);
+    const entityTypeMap: Record<AdminCreateEntityKind, PublicImageEntityType> = {
+      cafe: 'cafe',
+      supplier: 'supplier',
+      roastery: 'roastery',
+      crop: 'crop',
+      recipe: 'recipe',
+      grinder: 'recipe',
+      lesson: 'post',
+      event: 'post',
+      contest: 'contest',
+      job: 'post',
+      offer: 'cafe',
+      market: 'market',
+    };
+    const entityType = entityTypeMap[kind] || 'cafe';
+    const entityId = kind === 'crop' ? roasteryId : '';
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType,
+        entityId,
+        isNewSubmission: kind !== 'crop',
+      });
+      setter(uploaded.url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر رفع الصورة.', 'error');
+    }
   };
 
   const parseCoords = (): { lat?: number; lng?: number; invalid?: boolean } => {

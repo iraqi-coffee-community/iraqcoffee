@@ -61,7 +61,7 @@ import {
   formatRelativeBaghdadTime,
   getBaghdadDateIso,
 } from '../../lib/dateUtils';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { BrewMethod, Cafe, CafeType, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import {
@@ -98,7 +98,6 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     hasAdminPerm,
     applyCafe,
     updateManagedPlace,
-    proposeCafeLocation,
     addCafeOffer,
     renewCafeOffer,
     deleteCafeOffer,
@@ -108,7 +107,6 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     adminToggleHideCafeRating,
     addJournalEntry,
     addJob,
-    visitCheckInAvailable,
     verifyVisitStamp,
     getOrCreatePlaceQrCode,
     rotatePlaceQrCode,
@@ -374,11 +372,20 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     }
   }, [selectedCafeId, existingMyRating?.id, existingMyRating?.coffee, existingMyRating?.service, existingMyRating?.place, existingMyRating?.note]);
 
+  const [visibleCafesCount, setVisibleCafesCount] = useState(20);
+
   const handleCafePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 960, quality: 0.74 });
-    setRegPhoto(compressed);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'cafe',
+        entityId: selectedCafeId || 'new-cafe',
+      });
+      setRegPhoto(uploaded.url);
+    } catch (err) {
+      console.error('Cafe photo upload failed:', err);
+    }
   };
 
   // ================= CAFE DETAIL PAGE =================
@@ -599,9 +606,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               </div>
               <button
                 type="button"
-                disabled={!visitCheckInAvailable}
                 onClick={() => {
-                  if (!visitCheckInAvailable) return;
                   if (!currentMember || !firebaseUser) {
                     setAuthModalOpen(true);
                     return;
@@ -609,14 +614,10 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                   setInitialQrToken(null);
                   setCheckInModalOpen(true);
                 }}
-                className={`min-h-[44px] px-4 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
-                  visitCheckInAvailable
-                    ? 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
-                    : 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
-                }`}
+                className="min-h-[44px] px-4 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]"
               >
                 <Stamp className="w-4 h-4" />
-                <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
+                <span>اختم زيارتي</span>
               </button>
             </div>
           </div>
@@ -838,8 +839,17 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                       onChange={async (ev) => {
                         const f = ev.target.files?.[0];
                         if (!f) return;
-                        const c = await compressImageFile(f, { maxWidth: 960, quality: 0.74 });
-                        setEditPhoto(c);
+                        try {
+                          const uploaded = await uploadImageToBlob(f, {
+                            entityType: 'cafe',
+                            entityId: selectedCafe.id,
+                          });
+                          setEditPhoto(uploaded.url);
+                        } catch (err) {
+                          console.error('Cafe edit photo upload failed:', err);
+                        } finally {
+                          ev.target.value = '';
+                        }
                       }}
                     />
                   </label>
@@ -968,18 +978,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#FFFDF9] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#F6EDE0]"
               >
                 <MapPin className="w-4 h-4 text-[#8E1B1B]" />
-                <span>اقتراح تعديل الموقع</span>
+                <span>تعديل الموقع على الخريطة</span>
               </button>
             </div>
-
-            {isValidIraqCoords(selectedCafe.proposedLat, selectedCafe.proposedLng) && (
-              <div className="p-2.5 rounded-xl bg-[#FFF5DC] border border-[#C49A3F]/60 text-xs text-[#6F4F0F] flex items-center justify-between gap-2">
-                <span>يوجد اقتراح تعديل موقع بانتظار موافقة الإدارة.</span>
-                <span dir="ltr" className="font-mono font-bold tabular-nums">
-                  {(selectedCafe.proposedLat as number).toFixed(4)}, {(selectedCafe.proposedLng as number).toFixed(4)}
-                </span>
-              </div>
-            )}
 
             {showLocationProposal && (
               <form
@@ -987,28 +988,31 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                   e.preventDefault();
                   if (!proposedCoords || !isValidIraqCoords(proposedCoords.lat, proposedCoords.lng)) return;
                   setSubmittingProposal(true);
-                  const ok = await proposeCafeLocation(selectedCafe.id, proposedCoords.lat, proposedCoords.lng);
+                  const ok = await updateManagedPlace('cafe', selectedCafe.id, {
+                    lat: proposedCoords.lat,
+                    lng: proposedCoords.lng,
+                  });
                   setSubmittingProposal(false);
                   if (ok) setShowLocationProposal(false);
                 }}
                 className="bg-white border border-[#E6D8C6] rounded-xl p-3.5 space-y-3"
               >
                 <div className="text-xs font-bold text-[#8E1B1B]">
-                  اقتراح موقع جديد للكافيه (يُعتمد بعد مراجعة الإدارة)
+                  تعديل موقع الكافيه على الخريطة (يُحفظ مباشرة)
                 </div>
                 <MapLocationPicker
                   entityType="cafe"
                   governorate={selectedCafe.governorate}
                   value={proposedCoords}
                   onChange={setProposedCoords}
-                  label="حدد الموقع المقترح الجديد"
+                  label="حدد الموقع الدقيق للكافيه"
                 />
                 <button
                   type="submit"
                   disabled={!proposedCoords || submittingProposal}
                   className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold disabled:opacity-50"
                 >
-                  {submittingProposal ? 'جارٍ الإرسال...' : 'إرسال اقتراح تعديل الموقع للإدارة'}
+                  {submittingProposal ? 'جارٍ الحفظ...' : 'حفظ الموقع'}
                 </button>
               </form>
             )}
@@ -1445,9 +1449,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </div>
             <button
               type="button"
-              disabled={!visitCheckInAvailable}
               onClick={() => {
-                if (!visitCheckInAvailable) return;
                 if (!currentMember || !firebaseUser) {
                   setAuthModalOpen(true);
                   return;
@@ -1455,14 +1457,10 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 setInitialQrToken(null);
                 setCheckInModalOpen(true);
               }}
-              className={`min-h-[42px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 ${
-                visitCheckInAvailable
-                  ? 'bg-[#8E1B1B] text-white hover:bg-[#6F1414]'
-                  : 'bg-[#E6D8C6] text-[#7A675C] cursor-not-allowed'
-              }`}
+              className="min-h-[42px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 bg-[#8E1B1B] text-white hover:bg-[#6F1414]"
             >
               <Stamp className="w-4 h-4" />
-              <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
+              <span>اختم زيارتي</span>
             </button>
           </div>
         ) : (
@@ -1956,7 +1954,6 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         {checkInModalOpen && (
           <VisitCheckInModal
             open={checkInModalOpen}
-            available={visitCheckInAvailable}
             targetType="cafe"
             targetId={selectedCafe.id}
             targetName={selectedCafe.name}
@@ -2673,97 +2670,112 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             />
           ) : (
             <div className="space-y-3">
-              {proximityData.items.map(({ item: { cafe, stats, tried }, hasValidLocation, distanceLabel }, idx) => {
-                const offersCount = getActiveCafeOffers(cafe.offers).length;
-                return (
-                  <div
-                    key={cafe.id}
-                    className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 hover:border-[#C49A3F] transition-colors space-y-2.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openCafe(cafe.id)}
-                      className="w-full text-start flex items-center gap-3.5"
+              {proximityData.items
+                .slice(0, visibleCafesCount)
+                .map(({ item: { cafe, stats, tried }, hasValidLocation, distanceLabel }, idx) => {
+                  const offersCount = getActiveCafeOffers(cafe.offers).length;
+                  return (
+                    <div
+                      key={cafe.id}
+                      className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 hover:border-[#C49A3F] transition-colors space-y-2.5"
                     >
-                      <div className="w-9 h-9 rounded-xl bg-[#8E1B1B] text-[#E8CFA0] font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
-                        #{idx + 1}
-                      </div>
-                      {hasRealCafePhoto(cafe.photo) ? (
-                        <AppImage src={cafe.photo} alt={cafe.name} className="w-16 h-16 rounded-xl object-cover shrink-0" />
-                      ) : (
-                        <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#2A1A14] to-[#8E1B1B] text-[#F6EDE0] flex flex-col items-center justify-center shrink-0 px-1 text-center">
-                          <Store className="w-4 h-4 text-[#E8CFA0]/80" aria-hidden="true" />
-                          <span className="text-[9px] leading-tight mt-0.5 text-[#F6EDE0]/90">لا توجد صورة</span>
+                      <button
+                        type="button"
+                        onClick={() => openCafe(cafe.id)}
+                        className="w-full text-start flex items-center gap-3.5"
+                      >
+                        <div className="w-9 h-9 rounded-xl bg-[#8E1B1B] text-[#E8CFA0] font-heading font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
+                          #{idx + 1}
+                        </div>
+                        {hasRealCafePhoto(cafe.photo) ? (
+                          <AppImage
+                            src={cafe.photoThumb || cafe.photo}
+                            alt={cafe.name}
+                            className="w-16 h-16 rounded-xl object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#2A1A14] to-[#8E1B1B] text-[#F6EDE0] flex flex-col items-center justify-center shrink-0 px-1 text-center">
+                            <Store className="w-4 h-4 text-[#E8CFA0]/80" aria-hidden="true" />
+                            <span className="text-[9px] leading-tight mt-0.5 text-[#F6EDE0]/90">لا توجد صورة</span>
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{cafe.name}</h4>
+                            {getEffectivePlaceOwnership(cafe) === 'claimed' && (
+                              <BadgeCheck className="w-3.5 h-3.5 text-[#8E1B1B] shrink-0" aria-label="يديرها المالك" />
+                            )}
+                          </div>
+                          <p className="text-xs text-[#7A675C]">
+                            {cafe.governorate}
+                            {cafe.neighborhood ? ` · ${cafe.neighborhood}` : ''}
+                            {cafe.cafeType ? ` · ${cafe.cafeType}` : ''}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {distanceLabel && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold tabular-nums">
+                                <MapPin className="w-3 h-3" />
+                                يبعد {distanceLabel}
+                              </span>
+                            )}
+                            {!hasValidLocation && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F6EDE0] text-[#7A675C] text-[10px] font-semibold">
+                                الموقع غير محدد
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A675C] tabular-nums">
+                              <Users className="w-3 h-3 text-[#8E1B1B]" />
+                              {tried.uniqueMembersCount} عضو جرّبه
+                            </span>
+                            {offersCount > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
+                                <Gift className="w-3 h-3" />
+                                {offersCount} {offersCount === 1 ? 'عرض' : 'عروض'} للأعضاء
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-end shrink-0">
+                          <div className="text-sm font-bold text-[#8E1B1B] flex items-center justify-end gap-0.5 tabular-nums">
+                            <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
+                            {stats.weightedScore || 'جديد'}
+                          </div>
+                          <span className="text-[10px] text-[#7A675C] tabular-nums">{stats.count} تقييم</span>
+                        </div>
+                      </button>
+
+                      {hasValidLocation && (
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E6D8C6]/60">
+                          <button
+                            type="button"
+                            onClick={() => openCafe(cafe.id)}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414]"
+                          >
+                            فتح الصفحة
+                          </button>
+                          <a
+                            href={buildGoogleDirectionsUrl({ lat: cafe.lat as number, lng: cafe.lng as number })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[36px] px-3 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1 hover:bg-[#efe1cc]"
+                          >
+                            <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                            <span>الاتجاهات</span>
+                          </a>
                         </div>
                       )}
-                      <div className="flex-1 min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <h4 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{cafe.name}</h4>
-                          {getEffectivePlaceOwnership(cafe) === 'claimed' && (
-                            <BadgeCheck className="w-3.5 h-3.5 text-[#8E1B1B] shrink-0" aria-label="يديرها المالك" />
-                          )}
-                        </div>
-                        <p className="text-xs text-[#7A675C]">
-                          {cafe.governorate}
-                          {cafe.neighborhood ? ` · ${cafe.neighborhood}` : ''}
-                          {cafe.cafeType ? ` · ${cafe.cafeType}` : ''}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          {distanceLabel && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B] text-[10px] font-bold tabular-nums">
-                              <MapPin className="w-3 h-3" />
-                              يبعد {distanceLabel}
-                            </span>
-                          )}
-                          {!hasValidLocation && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F6EDE0] text-[#7A675C] text-[10px] font-semibold">
-                              الموقع غير محدد
-                            </span>
-                          )}
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A675C] tabular-nums">
-                            <Users className="w-3 h-3 text-[#8E1B1B]" />
-                            {tried.uniqueMembersCount} عضو جرّبه
-                          </span>
-                          {offersCount > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F] text-[10px] font-bold">
-                              <Gift className="w-3 h-3" />
-                              {offersCount} {offersCount === 1 ? 'عرض' : 'عروض'} للأعضاء
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="text-end shrink-0">
-                        <div className="text-sm font-bold text-[#8E1B1B] flex items-center justify-end gap-0.5 tabular-nums">
-                          <Star className="w-3.5 h-3.5 fill-[#C49A3F] text-[#C49A3F]" />
-                          {stats.weightedScore || 'جديد'}
-                        </div>
-                        <span className="text-[10px] text-[#7A675C] tabular-nums">{stats.count} تقييم</span>
-                      </div>
-                    </button>
-
-                    {hasValidLocation && (
-                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E6D8C6]/60">
-                        <button
-                          type="button"
-                          onClick={() => openCafe(cafe.id)}
-                          className="min-h-[36px] px-3 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414]"
-                        >
-                          فتح الصفحة
-                        </button>
-                        <a
-                          href={buildGoogleDirectionsUrl({ lat: cafe.lat as number, lng: cafe.lng as number })}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[36px] px-3 rounded-lg bg-[#F6EDE0] border border-[#C49A3F] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1 hover:bg-[#efe1cc]"
-                        >
-                          <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                          <span>الاتجاهات</span>
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                    </div>
+                  );
+                })}
+              {proximityData.items.length > visibleCafesCount && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCafesCount((c) => c + 20)}
+                  className="w-full min-h-[44px] rounded-xl border border-[#C49A3F] bg-[#FFFDF9] text-[#2A1A14] text-xs font-bold hover:bg-[#F6EDE0]"
+                >
+                  عرض المزيد ({proximityData.items.length - visibleCafesCount} كافيه متبقي)
+                </button>
+              )}
             </div>
           )}
         </section>

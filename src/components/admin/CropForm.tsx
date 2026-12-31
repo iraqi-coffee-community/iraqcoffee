@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Plus, Save, Trash2 } from 'lucide-react';
+import { FileEdit, ImagePlus, Link2, Plus, Save, Send, Trash2 } from 'lucide-react';
 import {
   buildCleanCropPayload,
   CROP_ROAST_LEVELS,
   CROP_SUITABLE_FOR_OPTIONS,
   CropFormDraft,
   hasRealCropPhoto,
+  isValidHttpsUrl,
 } from '../../lib/coffeeLogic';
-import { uploadImageToStorage } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { Crop, CropRoastLevel, CropSuitableFor } from '../../types';
 
 export function createEmptyCropDraft(): CropFormDraft {
@@ -25,6 +26,9 @@ export function createEmptyCropDraft(): CropFormDraft {
     priceIQD: '',
     description: '',
     photo: '',
+    photoThumb: '',
+    purchaseUrl: '',
+    status: 'published',
     available: true,
   };
 }
@@ -44,6 +48,9 @@ export function cropToDraft(crop: Crop): CropFormDraft {
     priceIQD: crop.priceIQD !== undefined ? String(crop.priceIQD) : '',
     description: crop.description || '',
     photo: hasRealCropPhoto(crop.photo) ? crop.photo! : '',
+    photoThumb: crop.photoThumb || '',
+    purchaseUrl: crop.purchaseUrl || '',
+    status: crop.status === 'draft' ? 'draft' : 'published',
     available: crop.available !== false,
   };
 }
@@ -85,22 +92,28 @@ export const CropForm: React.FC<CropFormProps> = ({
     setUploadingPhoto(true);
     setError('');
     try {
-      const uploadedUrl = await uploadImageToStorage(file, `crops/${roasteryId}`, {
-        maxWidth: 900,
-        maxHeight: 900,
-        quality: 0.84,
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'crop',
+        entityId: roasteryId,
       });
-      setDraft((prev) => ({ ...prev, photo: uploadedUrl }));
-    } catch {
-      setError('تعذّر رفع أو معالجة الصورة، يرجى اختيار صورة أخرى.');
+      setDraft((prev) => ({
+        ...prev,
+        photo: uploaded.url,
+        photoThumb: uploaded.thumbUrl,
+      }));
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذّر رفع أو معالجة الصورة، يرجى اختيار صورة أخرى.'
+      );
     } finally {
       setUploadingPhoto(false);
       if (fileRef.current) fileRef.current.value = '';
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitWithStatus = async (targetStatus: 'draft' | 'published') => {
     setError('');
     if (draft.name.trim().length < 2) {
       setError('يرجى إدخال اسم المحصول (حرفين على الأقل).');
@@ -120,8 +133,17 @@ export const CropForm: React.FC<CropFormProps> = ({
         return;
       }
     }
+    const cleanPurchaseUrl = (draft.purchaseUrl || '').trim();
+    if (cleanPurchaseUrl && !isValidHttpsUrl(cleanPurchaseUrl)) {
+      setError('رابط الشراء يجب أن يبدأ بـ https:// فقط.');
+      return;
+    }
 
-    const payload = buildCleanCropPayload(roasteryId, draft);
+    const payload = buildCleanCropPayload(roasteryId, {
+      ...draft,
+      purchaseUrl: cleanPurchaseUrl,
+      status: targetStatus,
+    });
     setSubmitting(true);
     try {
       const ok = await onSubmit(payload);
@@ -131,6 +153,11 @@ export const CropForm: React.FC<CropFormProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitWithStatus('published');
   };
 
   const isDisabled = busy || submitting || uploadingPhoto;
@@ -328,6 +355,27 @@ export const CropForm: React.FC<CropFormProps> = ({
         />
       </div>
 
+      {/* Rule د.3: Optional purchaseUrl (https:// only) */}
+      <div>
+        <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1 flex items-center gap-1">
+          <Link2 className="w-3.5 h-3.5 text-[#8E1B1B]" />
+          <span>رابط الشراء (اختياري — https:// فقط)</span>
+        </label>
+        <input
+          aria-label="رابط الشراء"
+          type="url"
+          dir="ltr"
+          maxLength={500}
+          value={draft.purchaseUrl || ''}
+          onChange={(e) => setDraft({ ...draft, purchaseUrl: e.target.value })}
+          placeholder="https://example.com/product/coffee"
+          className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left"
+        />
+        <p className="text-[10px] text-[#7A675C] mt-1">
+          عند إضافة رابط شراء صالح سيظهر للزوار زر «اطلب من المحمصة» في صفحة المحصول.
+        </p>
+      </div>
+
       {/* Photo Upload */}
       <div className="space-y-2">
         <span className="block text-[11px] font-semibold text-[#2A1A14]">صورة المحصول</span>
@@ -346,18 +394,18 @@ export const CropForm: React.FC<CropFormProps> = ({
             className="min-h-[40px] px-3 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#2A1A14] inline-flex items-center gap-1.5 hover:border-[#C49A3F]"
           >
             <ImagePlus className="w-4 h-4 text-[#8E1B1B]" />
-            <span>{uploadingPhoto ? 'جاري معالجة الصورة...' : draft.photo ? 'تغيير الصورة' : 'رفع صورة'}</span>
+            <span>{uploadingPhoto ? 'جاري رفع الصورة...' : draft.photo ? 'تغيير الصورة' : 'رفع صورة'}</span>
           </button>
           {draft.photo && (
             <>
               <img
-                src={draft.photo}
+                src={draft.photoThumb || draft.photo}
                 alt="معاينة صورة المحصول"
                 className="w-16 h-16 aspect-square rounded-xl object-cover border border-[#E6D8C6]"
               />
               <button
                 type="button"
-                onClick={() => setDraft({ ...draft, photo: '' })}
+                onClick={() => setDraft({ ...draft, photo: '', photoThumb: '' })}
                 className="min-h-[36px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-xs text-[#8E1B1B] inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -395,15 +443,39 @@ export const CropForm: React.FC<CropFormProps> = ({
 
       {error && <p className="text-xs font-semibold text-[#8E1B1B]">{error}</p>}
 
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="submit"
           disabled={isDisabled}
           className="min-h-[42px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#6F1414] disabled:opacity-50"
         >
-          {mode === 'add' ? <Plus className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-          <span>{mode === 'add' ? 'إضافة المحصول' : 'حفظ التعديلات'}</span>
+          {mode === 'add' ? (
+            <Plus className="w-4 h-4" />
+          ) : initialCrop?.status === 'draft' ? (
+            <Send className="w-4 h-4" />
+          ) : (
+            <Save className="w-4 h-4" />
+          )}
+          <span>
+            {mode === 'add'
+              ? 'نشر المحصول'
+              : initialCrop?.status === 'draft'
+              ? 'نشر المحصول للزوار'
+              : 'حفظ التعديلات'}
+          </span>
         </button>
+
+        {/* Rule د.2: Save as Draft (private to author, roastery owner/manager, and admin) */}
+        <button
+          type="button"
+          disabled={isDisabled}
+          onClick={() => void submitWithStatus('draft')}
+          className="min-h-[42px] px-3.5 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#F6E6C2] disabled:opacity-50"
+        >
+          <FileEdit className="w-4 h-4 text-[#8E1B1B]" />
+          <span>حفظ كمسودة</span>
+        </button>
+
         {onCancel && (
           <button
             type="button"

@@ -1,7 +1,13 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import verifyVisitHandler from './api/verify-visit';
+import uploadImageHandler from './api/upload-image';
+import publicCafesHandler from './api/public/cafes';
+import publicRoasteriesHandler from './api/public/roasteries';
+import publicCropsHandler from './api/public/crops';
+import publicSuppliersHandler from './api/public/suppliers';
+import publicRecipesHandler from './api/public/recipes';
+import publicGrindersHandler from './api/public/grinders';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,11 +17,31 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  // Allow up to 6mb JSON wire payload so /api/upload-image enforces its exact 4MB binary cap with Arabic 413 response
+  app.use(express.json({ limit: '6mb' }));
 
-  // Mount Vercel API route identically for local/preview runtime
-  app.all('/api/verify-visit', async (req, res) => {
-    await verifyVisitHandler(req, res);
+  // Mount Vercel API routes identically for local/preview runtime
+  app.all('/api/upload-image', async (req, res) => {
+    await uploadImageHandler(req, res);
+  });
+
+  app.get('/api/public/cafes', async (req, res) => {
+    await publicCafesHandler(req, res);
+  });
+  app.get('/api/public/roasteries', async (req, res) => {
+    await publicRoasteriesHandler(req, res);
+  });
+  app.get('/api/public/crops', async (req, res) => {
+    await publicCropsHandler(req, res);
+  });
+  app.get('/api/public/suppliers', async (req, res) => {
+    await publicSuppliersHandler(req, res);
+  });
+  app.get('/api/public/recipes', async (req, res) => {
+    await publicRecipesHandler(req, res);
+  });
+  app.get('/api/public/grinders', async (req, res) => {
+    await publicGrindersHandler(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {

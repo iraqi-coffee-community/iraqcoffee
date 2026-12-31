@@ -43,7 +43,7 @@ import {
 } from '../../lib/coffeeLogic';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { exportTemplatePdf } from '../../lib/canvasExport';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { BrewMethod, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
@@ -248,7 +248,7 @@ export const EventsScreen: React.FC = () => {
 
 /* ================= CONTESTS ================= */
 export const ContestsScreen: React.FC = () => {
-  const { contests, members, currentMember, submitContestEntry, toggleContestVote, setAuthModalOpen, t } = useApp();
+  const { contests, members, currentMember, submitContestEntry, toggleContestVote, setAuthModalOpen, showToast, t } = useApp();
   const [entryTitle, setEntryTitle] = useState('');
   const [entryNote, setEntryNote] = useState('');
   const [entryPhoto, setEntryPhoto] = useState<string>(ASSETS.latteContest);
@@ -257,8 +257,15 @@ export const ContestsScreen: React.FC = () => {
   const handleEntryPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 900, quality: 0.74 });
-    setEntryPhoto(compressed);
+    try {
+      const uploaded = await uploadImageToBlob(file, {
+        entityType: 'contest_entry',
+        entityId: activeFormId || 'contest-entry',
+      });
+      setEntryPhoto(uploaded.url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر رفع صورة المشاركة.', 'error');
+    }
   };
 
   if (contests.length === 0) {
@@ -682,7 +689,6 @@ export const PassportScreen: React.FC = () => {
     cafes,
     roasteries,
     passportStamps,
-    visitCheckInAvailable,
     verifyVisitStamp,
     setAuthModalOpen,
     navigate,
@@ -786,9 +792,7 @@ export const PassportScreen: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={!visitCheckInAvailable}
                       onClick={() => {
-                        if (!visitCheckInAvailable) return;
                         if (!currentMember || !firebaseUser) {
                           setAuthModalOpen(true);
                           return;
@@ -803,15 +807,13 @@ export const PassportScreen: React.FC = () => {
                         });
                       }}
                       className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 ${
-                        !visitCheckInAvailable
-                          ? 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
-                          : stamped
+                        stamped
                           ? 'bg-white text-[#8E1B1B] border-[#C49A3F]'
                           : 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
                       }`}
                     >
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
+                      <span>اختم زيارتي</span>
                     </button>
                   </div>
                 );
@@ -865,9 +867,7 @@ export const PassportScreen: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={!visitCheckInAvailable}
                       onClick={() => {
-                        if (!visitCheckInAvailable) return;
                         if (!currentMember || !firebaseUser) {
                           setAuthModalOpen(true);
                           return;
@@ -882,15 +882,13 @@ export const PassportScreen: React.FC = () => {
                         });
                       }}
                       className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 ${
-                        !visitCheckInAvailable
-                          ? 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
-                          : stamped
+                        stamped
                           ? 'bg-white text-[#8E1B1B] border-[#C49A3F]'
                           : 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
                       }`}
                     >
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
+                      <span>اختم زيارتي</span>
                     </button>
                   </div>
                 );
@@ -902,7 +900,6 @@ export const PassportScreen: React.FC = () => {
       {checkInTarget && (
         <VisitCheckInModal
           open={true}
-          available={visitCheckInAvailable}
           targetType={checkInTarget.entityType}
           targetId={checkInTarget.entityId}
           targetName={checkInTarget.placeName}

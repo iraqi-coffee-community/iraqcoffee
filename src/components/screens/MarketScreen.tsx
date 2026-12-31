@@ -13,7 +13,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { ASSETS, IRAQI_GOVERNORATES } from '../../lib/constants';
 import { filterVisibleMarketListings, formatIQD, validateIraqiPhone } from '../../lib/coffeeLogic';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { IraqiGovernorate, UsedListing } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState } from '../ui/StateViews';
@@ -99,8 +99,15 @@ export const MarketScreen: React.FC = () => {
     const remaining = 6 - photos.length;
     const selected = Array.from(files).slice(0, remaining);
     for (const file of selected) {
-      const compressed = await compressImageFile(file, { maxWidth: 900, quality: 0.72 });
-      setPhotos((prev) => [...prev.slice(0, 5), compressed]);
+      try {
+        const uploaded = await uploadImageToBlob(file, {
+          entityType: 'market',
+          entityId: editingItem?.id || 'new',
+        });
+        setPhotos((prev) => [...prev.slice(0, 5), uploaded.url]);
+      } catch (err) {
+        setFormError(err instanceof Error ? err.message : 'تعذّر رفع صورة الإعلان.');
+      }
     }
   };
 

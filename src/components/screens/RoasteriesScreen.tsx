@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Coffee,
   Edit3,
+  ExternalLink,
   ImagePlus,
   Instagram,
   List,
@@ -13,6 +14,7 @@ import {
   MapPin,
   Phone,
   Plus,
+  Send,
   Settings2,
   Stamp,
   X,
@@ -26,12 +28,13 @@ import {
   getRoasterySubscriptionInfo,
   hasRealCropPhoto,
   hasRealRoasteryCover,
+  isValidHttpsUrl,
   sortRoasteriesSponsorFirst,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
-import { uploadImageToStorage } from '../../lib/imageUpload';
+import { uploadImageToBlob } from '../../lib/imageUpload';
 import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
-import { buildVisitVerificationDocId, VISIT_CHECKIN_UNAVAILABLE_MESSAGE } from '../../lib/visitCheckInLogic';
+import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { Crop, IraqiGovernorate, Roastery } from '../../types';
 import { CropForm } from '../admin/CropForm';
@@ -57,7 +60,6 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     hasAdminPerm,
     passportStamps,
     visitVerifications,
-    visitCheckInAvailable,
     verifyVisitStamp,
     getOrCreatePlaceQrCode,
     rotatePlaceQrCode,
@@ -112,10 +114,15 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const [editErr, setEditErr] = useState('');
   const [showAddCropForm, setShowAddCropForm] = useState(false);
   const [editingCropInline, setEditingCropInline] = useState(false);
+  const [visibleCropsCount, setVisibleCropsCount] = useState(12);
 
   useEffect(() => {
     setEditingCropInline(false);
   }, [selectedCropId]);
+
+  useEffect(() => {
+    setVisibleCropsCount(12);
+  }, [selectedRoasteryId]);
 
   useModalBackHandler(Boolean(editingRoastery), () => setEditingRoastery(null), 'edit-roastery-modal');
 
@@ -153,7 +160,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const roasteryMapPlaces: RegisteredMapPlace[] = useMemo(
     () =>
       approvedRoasteries.map((r) => {
-        const cropCount = crops.filter((c) => c.roasteryId === r.id).length;
+        const cropCount = crops.filter((c) => c.roasteryId === r.id && c.status !== 'draft').length;
         return {
           id: r.id,
           name: r.name,
@@ -319,7 +326,14 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
           <div className="p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedCrop.name}</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-heading text-xl font-bold text-[#2A1A14]">{selectedCrop.name}</h2>
+                  {selectedCrop.status === 'draft' && (
+                    <span className="px-2 py-0.5 rounded-lg border border-[#C49A3F] bg-[#FDF6E7] text-[#8E5B00] text-[11px] font-bold">
+                      مسودة — غير ظاهرة للزوار
+                    </span>
+                  )}
+                </div>
                 {locationLine && <p className="text-xs text-[#7A675C] mt-0.5">{locationLine}</p>}
               </div>
               {(selectedCrop.priceIQD !== undefined || selectedCrop.weightGrams !== undefined) && (
@@ -335,6 +349,36 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                 </div>
               )}
             </div>
+
+            {selectedCrop.status === 'draft' && canManageSelectedCrop && (
+              <div className="p-3 rounded-xl bg-[#FDF6E7] border border-[#C49A3F] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#5A463B]">
+                  هذا المحصول محفوظ كمسودة ولا يظهر للزوار بعد.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void updateCrop(selectedCrop.id, { status: 'published' })}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#1E6B3A] text-white font-bold inline-flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>نشر المحصول الآن</span>
+                </button>
+              </div>
+            )}
+
+            {/* Rule د.3: "اطلب من المحمصة" button shown ONLY when valid https:// purchaseUrl is set */}
+            {isValidHttpsUrl(selectedCrop.purchaseUrl) && (
+              <a
+                href={selectedCrop.purchaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="crop-purchase-cta"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#2A1A14] text-white text-sm font-bold hover:bg-[#3e2920] flex items-center justify-center gap-2 transition-colors"
+              >
+                <ExternalLink className="w-4 h-4 text-[#E8CFA0]" />
+                <span>اطلب من المحمصة</span>
+              </a>
+            )}
 
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               {selectedCrop.available ? (
@@ -440,8 +484,17 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
 
   // ROASTERY DETAIL VIEW
   if (selectedRoastery) {
-    const roasteryCrops = crops.filter((c) => c.roasteryId === selectedRoastery.id);
     const uid = firebaseUser?.uid || null;
+    const canManageRoasteryEarly = canManagePlace(
+      selectedRoastery,
+      uid || currentMember?.id,
+      hasAdminPerm('manage_roasteries')
+    );
+    const roasteryCrops = crops.filter(
+      (c) =>
+        c.roasteryId === selectedRoastery.id &&
+        (c.status !== 'draft' || canManageRoasteryEarly || (uid && c.authorId === uid))
+    );
     const myRoasteryVerification = uid
       ? visitVerifications.find(
           (v) => v.id === buildVisitVerificationDocId('roastery', selectedRoastery.id, uid)
@@ -538,9 +591,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
               <div className="flex flex-col items-end gap-1 shrink-0">
                 <button
                   type="button"
-                  disabled={!visitCheckInAvailable}
                   onClick={() => {
-                    if (!visitCheckInAvailable) return;
                     if (!currentMember || !firebaseUser) {
                       setAuthModalOpen(true);
                       return;
@@ -548,14 +599,10 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                     setInitialQrToken(null);
                     setCheckInModalOpen(true);
                   }}
-                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${
-                    visitCheckInAvailable
-                      ? 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
-                      : 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
-                  }`}
+                  className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]"
                 >
                   <Stamp className="w-4 h-4" />
-                  <span>{visitCheckInAvailable ? 'اختم زيارتي' : VISIT_CHECKIN_UNAVAILABLE_MESSAGE}</span>
+                  <span>اختم زيارتي</span>
                 </button>
                 {hasStamp && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FDF6E7] border border-[#C49A3F] text-[10px] font-bold text-[#6F4F0F]">
@@ -794,12 +841,14 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                           if (!f) return;
                           setEditUploading('logo');
                           try {
-                            const img = await uploadImageToStorage(f, `roasteries/${editingRoastery.id}`, {
-                              maxWidth: 400,
-                              maxHeight: 400,
-                              quality: 0.85,
+                            const uploaded = await uploadImageToBlob(f, {
+                              entityType: 'roastery',
+                              entityId: editingRoastery.id,
+                              maxDimension: 600,
                             });
-                            setEditLogoImage(img);
+                            setEditLogoImage(uploaded.url);
+                          } catch (err) {
+                            setEditErr(err instanceof Error ? err.message : 'تعذّر رفع الشعار.');
                           } finally {
                             setEditUploading(null);
                             e.target.value = '';
@@ -834,12 +883,13 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                           if (!f) return;
                           setEditUploading('cover');
                           try {
-                            const img = await uploadImageToStorage(f, `roasteries/${editingRoastery.id}`, {
-                              maxWidth: 1080,
-                              maxHeight: 720,
-                              quality: 0.8,
+                            const uploaded = await uploadImageToBlob(f, {
+                              entityType: 'roastery',
+                              entityId: editingRoastery.id,
                             });
-                            setEditCoverImage(img);
+                            setEditCoverImage(uploaded.url);
+                          } catch (err) {
+                            setEditErr(err instanceof Error ? err.message : 'تعذّر رفع الغلاف.');
                           } finally {
                             setEditUploading(null);
                             e.target.value = '';
@@ -937,76 +987,95 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
           {roasteryCrops.length === 0 ? (
             <EmptyState title="لا توجد محاصيل مضافة بعد" />
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {roasteryCrops.map((crop) => {
-                const metaLine = [crop.origin, crop.process, crop.roastLevel, crop.suitableFor]
-                  .filter(Boolean)
-                  .join(' · ');
-                return (
-                  <button
-                    key={crop.id}
-                    type="button"
-                    onClick={() =>
-                      navigate({ name: 'roasteries', roasteryId: selectedRoastery.id, cropId: crop.id })
-                    }
-                    className="text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden hover:border-[#C49A3F] transition-colors flex flex-col"
-                  >
-                    <div className="w-full aspect-square overflow-hidden border-b border-[#E6D8C6]/60 bg-[#F6EDE0]/50">
-                      {hasRealCropPhoto(crop.photo) ? (
-                        <AppImage src={crop.photo} alt={crop.name} className="w-full h-full object-cover" />
-                      ) : selectedRoastery.logoImage ? (
-                        <div className="w-full h-full bg-white p-6 flex items-center justify-center">
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {roasteryCrops.slice(0, visibleCropsCount).map((crop) => {
+                  const metaLine = [crop.origin, crop.process, crop.roastLevel, crop.suitableFor]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <button
+                      key={crop.id}
+                      type="button"
+                      onClick={() =>
+                        navigate({ name: 'roasteries', roasteryId: selectedRoastery.id, cropId: crop.id })
+                      }
+                      className="text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden hover:border-[#C49A3F] transition-colors flex flex-col"
+                    >
+                      <div className="w-full aspect-square overflow-hidden border-b border-[#E6D8C6]/60 bg-[#F6EDE0]/50 relative">
+                        {crop.status === 'draft' && (
+                          <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-lg bg-[#FDF6E7] border border-[#C49A3F] text-[#8E5B00] text-[10px] font-bold">
+                            مسودة
+                          </span>
+                        )}
+                        {hasRealCropPhoto(crop.photo) ? (
                           <AppImage
-                            src={selectedRoastery.logoImage}
-                            alt={`شعار ${selectedRoastery.name}`}
-                            className="w-full h-full object-contain"
+                            src={crop.photoThumb || crop.photo}
+                            alt={crop.name}
+                            className="w-full h-full object-cover"
                           />
-                        </div>
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center text-[#7A675C] p-4 text-center">
-                          <Coffee className="w-7 h-7 text-[#8E1B1B]/45 mb-1.5" aria-hidden="true" />
-                          <span className="text-[11px] font-semibold">لا توجد صورة بعد</span>
-                        </div>
-                      )}
-                    </div>
-                    <div className="p-4 flex-1 flex flex-col justify-between gap-2">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="font-heading text-base font-bold text-[#2A1A14]">{crop.name}</h4>
-                          {crop.priceIQD !== undefined && (
-                            <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">
-                              {formatIQD(crop.priceIQD)}
-                            </span>
+                        ) : selectedRoastery.logoImage ? (
+                          <div className="w-full h-full bg-white p-6 flex items-center justify-center">
+                            <AppImage
+                              src={selectedRoastery.logoImage}
+                              alt={`شعار ${selectedRoastery.name}`}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-[#7A675C] p-4 text-center">
+                            <Coffee className="w-7 h-7 text-[#8E1B1B]/45 mb-1.5" aria-hidden="true" />
+                            <span className="text-[11px] font-semibold">لا توجد صورة بعد</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="font-heading text-base font-bold text-[#2A1A14]">{crop.name}</h4>
+                            {crop.priceIQD !== undefined && (
+                              <span className="text-xs font-bold text-[#8E1B1B] tabular-nums">
+                                {formatIQD(crop.priceIQD)}
+                              </span>
+                            )}
+                          </div>
+                          {metaLine && <p className="text-xs text-[#7A675C] mt-0.5">{metaLine}</p>}
+                          {crop.tastingNotes && crop.tastingNotes.length > 0 && (
+                            <p className="text-xs text-[#2A1A14]/85 mt-1.5 line-clamp-1">
+                              {crop.tastingNotes.join(' · ')}
+                            </p>
                           )}
                         </div>
-                        {metaLine && <p className="text-xs text-[#7A675C] mt-0.5">{metaLine}</p>}
-                        {crop.tastingNotes && crop.tastingNotes.length > 0 && (
-                          <p className="text-xs text-[#2A1A14]/85 mt-1.5 line-clamp-1">
-                            {crop.tastingNotes.join(' · ')}
-                          </p>
-                        )}
+                        <div className="flex items-center justify-between text-[11px] pt-2 border-t border-[#E6D8C6]/60">
+                          <span className={crop.available ? 'text-[#8E1B1B] font-semibold' : 'text-[#7A675C]'}>
+                            {crop.available ? 'متوفر' : 'نفد'}
+                          </span>
+                          {crop.weightGrams !== undefined && (
+                            <span className="text-[#7A675C] tabular-nums">{crop.weightGrams}g</span>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] pt-2 border-t border-[#E6D8C6]/60">
-                        <span className={crop.available ? 'text-[#8E1B1B] font-semibold' : 'text-[#7A675C]'}>
-                          {crop.available ? 'متوفر' : 'نفد'}
-                        </span>
-                        {crop.weightGrams !== undefined && (
-                          <span className="text-[#7A675C] tabular-nums">{crop.weightGrams}g</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
+              {roasteryCrops.length > visibleCropsCount && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCropsCount((c) => c + 12)}
+                  className="w-full min-h-[44px] rounded-xl border border-[#C49A3F] bg-[#FFFDF9] text-[#2A1A14] text-xs font-bold hover:bg-[#F6EDE0]"
+                >
+                  عرض المزيد ({roasteryCrops.length - visibleCropsCount} متبقي)
+                </button>
+              )}
             </div>
           )}
         </section>
 
-        {/* GPS + QR Visit Check-In Modal for Roastery (11.و) */}
+        {/* GPS + QR Visit Check-In Modal for Roastery */}
         {checkInModalOpen && (
           <VisitCheckInModal
             open={checkInModalOpen}
-            available={visitCheckInAvailable}
             targetType="roastery"
             targetId={selectedRoastery.id}
             targetName={selectedRoastery.name}

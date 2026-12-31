@@ -1,0 +1,377 @@
+import { decodeFirestoreDocument, getFirestoreRestBaseUrl } from './firebaseAuthRest';
+
+export const PUBLIC_API_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=86400';
+
+export interface PublicApiResponse {
+  status: (code: number) => PublicApiResponse;
+  json: (data: unknown) => void;
+  setHeader?: (name: string, value: string) => void;
+}
+
+export interface PublicApiRequest {
+  method?: string;
+}
+
+interface FirestoreFieldFilter {
+  field: { fieldPath: string };
+  op: 'EQUAL' | 'GREATER_THAN' | 'GREATER_THAN_OR_EQUAL' | 'IN';
+  value: Record<string, unknown>;
+}
+
+/**
+ * Executes an anonymous public Firestore REST `runQuery` matching `firestore.rules` `allow list` constraints.
+ * ZERO Admin SDK, ZERO secrets, ZERO private collections.
+ */
+export async function runPublicFirestoreQuery(
+  collectionId: string,
+  fieldFilter: FirestoreFieldFilter,
+  limit = 500,
+  fetchImpl: typeof fetch = fetch
+): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  const url = `${getFirestoreRestBaseUrl()}:runQuery`;
+  const resp = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId }],
+        where: { fieldFilter },
+        limit,
+      },
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`FIRESTORE_REST_${resp.status}`);
+  }
+
+  const rows = (await resp.json()) as Array<{
+    document?: { name?: string; fields?: Record<string, unknown> };
+  }>;
+
+  const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  for (const row of rows) {
+    if (row.document) {
+      const decoded = decodeFirestoreDocument(row.document);
+      if (decoded && decoded.id) docs.push(decoded);
+    }
+  }
+  return docs;
+}
+
+function asOptionalString(val: unknown): string | undefined {
+  return typeof val === 'string' && val.trim().length > 0 ? val : undefined;
+}
+
+function asString(val: unknown, fallback = ''): string {
+  return typeof val === 'string' ? val : fallback;
+}
+
+function asOptionalNumber(val: unknown): number | undefined {
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+function asDateIso(val: unknown): string {
+  if (typeof val === 'string' && val.length >= 10) return val.slice(0, 10);
+  return '';
+}
+
+function asOwnership(val: unknown): 'unclaimed' | 'claim_pending' | 'claimed' {
+  if (val === 'unclaimed' || val === 'claim_pending' || val === 'claimed') return val;
+  return 'claimed';
+}
+
+/**
+ * STRICT PUBLIC ALLOWLIST SERIALIZERS
+ * Every serializer explicitly enumerates ONLY safe public fields.
+ * Private fields (`ownerPhone`, `email`, `proofImage`, `qrToken`, `ownerUid`, `managers`,
+ * `addedByAdminUid`, `userLat`, `userLng`, `reminder14SentFor`, `reminder3SentFor`, etc.)
+ * are NEVER emitted.
+ */
+
+export function serializePublicCafe(
+  id: string,
+  d: Record<string, unknown>,
+  ratings: Array<Record<string, unknown>> = [],
+  offers: Array<Record<string, unknown>> = []
+): Record<string, unknown> | null {
+  if (d.status !== 'approved') return null;
+  const out: Record<string, unknown> = {
+    id,
+    name: asString(d.name),
+    governorate: asString(d.governorate),
+    neighborhood: asString(d.neighborhood),
+    about: asString(d.about),
+    specialty: asString(d.specialty),
+    ownership: asOwnership(d.ownership),
+    status: 'approved',
+    ratings,
+    offers,
+  };
+  const cafeType = asOptionalString(d.cafeType);
+  if (cafeType) out.cafeType = cafeType;
+  const publicPhone = asOptionalString(d.publicPhone);
+  if (publicPhone) out.publicPhone = publicPhone;
+  const parentCafeId = asOptionalString(d.parentCafeId);
+  if (parentCafeId) out.parentCafeId = parentCafeId;
+  const photo = asOptionalString(d.photo);
+  if (photo) out.photo = photo;
+  const photoThumb = asOptionalString(d.photoThumb);
+  if (photoThumb) out.photoThumb = photoThumb;
+  const instagram = asOptionalString(d.instagram);
+  if (instagram) out.instagram = instagram;
+  const lat = asOptionalNumber(d.lat);
+  const lng = asOptionalNumber(d.lng);
+  if (lat !== undefined && lng !== undefined) {
+    out.lat = lat;
+    out.lng = lng;
+  }
+  const createdAt = asDateIso(d.createdAt);
+  if (createdAt) out.createdAt = createdAt;
+  return out;
+}
+
+export function serializePublicCafeRating(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  if (d.hidden === true) return null;
+  const cafeId = asOptionalString(d.cafeId);
+  if (!cafeId) return null;
+  const out: Record<string, unknown> = {
+    id,
+    cafeId,
+    memberId: asString(d.memberUid),
+    coffee: Number(d.coffee) || 0,
+    service: Number(d.service) || 0,
+    place: Number(d.place) || 0,
+    hasVisitStamp: d.hasVisitStamp === true,
+    verifiedVisit: d.verifiedVisit === true,
+    createdAt: asDateIso(d.createdAt),
+  };
+  const authorName = asOptionalString(d.authorName);
+  if (authorName) out.authorName = authorName;
+  const authorGovernorate = asOptionalString(d.authorGovernorate);
+  if (authorGovernorate) out.authorGovernorate = authorGovernorate;
+  const note = asOptionalString(d.note);
+  if (note) out.note = note;
+  const ownerReply = asOptionalString(d.ownerReply);
+  if (ownerReply) out.ownerReply = ownerReply;
+  const ownerReplyAt = asOptionalString(d.ownerReplyAt);
+  if (ownerReplyAt) out.ownerReplyAt = ownerReplyAt;
+  const updatedAt = asDateIso(d.updatedAt);
+  if (updatedAt) out.updatedAt = updatedAt;
+  return out;
+}
+
+export function serializePublicCafeOffer(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  const cafeId = asOptionalString(d.cafeId);
+  const title = asOptionalString(d.title);
+  if (!cafeId || !title) return null;
+  const out: Record<string, unknown> = {
+    id,
+    cafeId,
+    title,
+    details: asString(d.details),
+    memberCardRequired: d.memberCardRequired === true,
+    validUntil: asString(d.validUntil),
+    createdAt: asDateIso(d.createdAt),
+  };
+  const discountLabel = asOptionalString(d.discountLabel);
+  if (discountLabel) out.discountLabel = discountLabel;
+  return out;
+}
+
+export function serializePublicRoastery(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  if (d.status !== 'approved') return null;
+  const out: Record<string, unknown> = {
+    id,
+    name: asString(d.name),
+    city: asString(d.city),
+    about: asString(d.about),
+    phone: asString(d.phone),
+    instagram: asString(d.instagram),
+    address: asString(d.address),
+    logoText: asString(d.logoText),
+    isOfficialSponsor: d.isOfficialSponsor === true,
+    ownership: asOwnership(d.ownership),
+    status: 'approved',
+    createdAt: asDateIso(d.createdAt),
+  };
+  const logoImage = asOptionalString(d.logoImage);
+  if (logoImage) out.logoImage = logoImage;
+  const coverImage = asOptionalString(d.coverImage);
+  if (coverImage) out.coverImage = coverImage;
+  const lat = asOptionalNumber(d.lat);
+  const lng = asOptionalNumber(d.lng);
+  if (lat !== undefined && lng !== undefined) {
+    out.lat = lat;
+    out.lng = lng;
+  }
+  return out;
+}
+
+export function serializePublicCrop(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  // Never leak draft crops publicly
+  if (d.status === 'draft') return null;
+  const roasteryId = asOptionalString(d.roasteryId);
+  const name = asOptionalString(d.name);
+  if (!roasteryId || !name) return null;
+
+  const out: Record<string, unknown> = {
+    id,
+    roasteryId,
+    name,
+    available: d.available !== false,
+    status: 'published',
+  };
+  const optionalStrings = [
+    'origin',
+    'region',
+    'process',
+    'variety',
+    'roastLevel',
+    'suitableFor',
+    'description',
+    'photo',
+    'photoThumb',
+  ] as const;
+  for (const key of optionalStrings) {
+    const v = asOptionalString(d[key]);
+    if (v) out[key] = v;
+  }
+  if (typeof d.altitude === 'string' && d.altitude.trim()) {
+    out.altitude = d.altitude.trim();
+  } else if (typeof d.altitude === 'number' && Number.isFinite(d.altitude)) {
+    out.altitude = String(d.altitude);
+  }
+  if (Array.isArray(d.tastingNotes)) {
+    const notes = d.tastingNotes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0);
+    if (notes.length > 0) out.tastingNotes = notes;
+  }
+  const priceIQD = asOptionalNumber(d.priceIQD);
+  if (priceIQD !== undefined) out.priceIQD = priceIQD;
+  const weightGrams = asOptionalNumber(d.weightGrams);
+  if (weightGrams !== undefined) out.weightGrams = weightGrams;
+  const purchaseUrl = asOptionalString(d.purchaseUrl);
+  if (purchaseUrl && /^https:\/\/.+/i.test(purchaseUrl)) {
+    out.purchaseUrl = purchaseUrl;
+  }
+  return out;
+}
+
+export function serializePublicSupplier(
+  id: string,
+  d: Record<string, unknown>,
+  posts: Array<Record<string, unknown>> = []
+): Record<string, unknown> | null {
+  if (d.status !== 'approved') return null;
+  const out: Record<string, unknown> = {
+    id,
+    name: asString(d.name),
+    category: asString(d.category),
+    governorate: asString(d.governorate),
+    about: asString(d.about),
+    contact: asString(d.contact),
+    ownership: asOwnership(d.ownership),
+    monthlyPlanIQD: Number(d.monthlyPlanIQD) || 0,
+    status: 'approved',
+    posts,
+    createdAt: asDateIso(d.createdAt),
+  };
+  const address = asOptionalString(d.address);
+  if (address) out.address = address;
+  const lat = asOptionalNumber(d.lat);
+  const lng = asOptionalNumber(d.lng);
+  if (lat !== undefined && lng !== undefined) {
+    out.lat = lat;
+    out.lng = lng;
+  }
+  return out;
+}
+
+export function serializePublicSupplierPost(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  const supplierId = asOptionalString(d.supplierId);
+  const title = asOptionalString(d.title);
+  if (!supplierId || !title) return null;
+  const out: Record<string, unknown> = {
+    id,
+    supplierId,
+    type: asString(d.type, 'عرض خاص'),
+    title,
+    details: asString(d.details),
+    createdAt: asDateIso(d.createdAt),
+  };
+  const priceIQD = asOptionalNumber(d.priceIQD);
+  if (priceIQD !== undefined) out.priceIQD = priceIQD;
+  return out;
+}
+
+export function serializePublicRecipe(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  const title = asOptionalString(d.title);
+  if (!title) return null;
+  const out: Record<string, unknown> = {
+    id,
+    authorId: asString(d.authorUid),
+    authorName: asString(d.authorName),
+    title,
+    method: asString(d.method),
+    doseGrams: Number(d.doseGrams) || 0,
+    waterMl: Number(d.waterMl) || 0,
+    tempC: Number(d.tempC) || 0,
+    timeDisplay: asString(d.timeDisplay),
+    grinderId: asString(d.grinderId),
+    grindSetting: asString(d.grindSetting),
+    steps: Array.isArray(d.steps)
+      ? d.steps.filter((s): s is string => typeof s === 'string')
+      : [],
+    createdAt: asDateIso(d.createdAt),
+  };
+  const cropId = asOptionalString(d.cropId);
+  if (cropId) out.cropId = cropId;
+  const customCoffeeName = asOptionalString(d.customCoffeeName);
+  if (customCoffeeName) out.customCoffeeName = customCoffeeName;
+  const customGrinderName = asOptionalString(d.customGrinderName);
+  if (customGrinderName) out.customGrinderName = customGrinderName;
+  const yieldGrams = asOptionalNumber(d.yieldGrams);
+  if (yieldGrams !== undefined) out.yieldGrams = yieldGrams;
+  const photo = asOptionalString(d.photo);
+  if (photo) out.photo = photo;
+  const photoThumb = asOptionalString(d.photoThumb);
+  if (photoThumb) out.photoThumb = photoThumb;
+  return out;
+}
+
+export function serializePublicGrinder(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  const name = asOptionalString(d.name);
+  const brand = asOptionalString(d.brand);
+  if (!name || !brand) return null;
+  const out: Record<string, unknown> = {
+    id,
+    name,
+    brand,
+    type: asString(d.type),
+    addedByMemberId: asString(d.addedByMemberId),
+  };
+  const photo = asOptionalString(d.photo);
+  if (photo) out.photo = photo;
+  return out;
+}

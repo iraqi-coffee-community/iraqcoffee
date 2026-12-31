@@ -1,36 +1,87 @@
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { storage } from '../firebase';
+import { auth } from '../firebase';
 
 /**
- * Client-side canvas image compressor + Firebase Storage uploader.
- * - Compresses uploaded images to WebP (or JPEG fallback).
- * - When uploading to Firebase Storage, stores the compressed Blob and returns
- *   its permanent HTTPS download URL (busting stale caches automatically via unique path + token).
- * - If Storage isn't enabled/authorized yet or offline, safely falls back to a
- *   guaranteed-under-limit data URL (iteratively resizing dimensions so it NEVER
- *   gets truncated by Firestore's 210k character guard).
+ * Client-side WebP dual-size compressor (400px thumb + 1400px full) & Vercel Blob uploader.
+ * - ZERO Firebase Storage usage (Firebase remains strictly on Spark free plan).
+ * - Compresses every public image in the browser into WebP (400px thumbnail & 1400px full).
+ * - Sends to `/api/upload-image` with the signed-in user's Firebase ID token.
+ * - `compressImageFile` is retained EXCLUSIVELY for private `ownership_claims.proofImage`
+ *   which MUST stay inside private Firestore docs and NEVER be uploaded to the public Blob store.
  */
-const MAX_DATA_URL_CHARS = 185_000;
-const MAX_UPLOAD_BYTES = 135 * 1024;
+
+export const PUBLIC_IMAGE_FULL_MAX_PX = 1400;
+export const PUBLIC_IMAGE_THUMB_MAX_PX = 400;
+export const MAX_CLIENT_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB
+export const BLOB_NOT_CONFIGURED_MESSAGE = 'مخزن الصور غير مربوط';
+
+const MAX_PRIVATE_DATA_URL_CHARS = 185_000;
+const MAX_PRIVATE_UPLOAD_BYTES = 135 * 1024;
+
+export type PublicImageEntityType =
+  | 'cafe'
+  | 'roastery'
+  | 'supplier'
+  | 'crop'
+  | 'recipe'
+  | 'post'
+  | 'market'
+  | 'member'
+  | 'contest'
+  | 'contest_entry';
+
+export type UploadImageEntityType = PublicImageEntityType;
+
+export interface UploadedBlobResult {
+  url: string;
+  thumbUrl: string;
+}
+
+export interface CompressedWebpPair {
+  fullDataUrl: string;
+  thumbDataUrl: string;
+  fullBytes: number;
+  thumbBytes: number;
+  mime: string;
+}
 
 function estimateDataUrlBytes(dataUrl: string): number {
   const base64 = dataUrl.split(',')[1] || '';
   return Math.ceil((base64.length * 3) / 4);
 }
 
+function isSvgFile(file: File): boolean {
+  const name = (file.name || '').toLowerCase();
+  const type = (file.type || '').toLowerCase();
+  return type.includes('svg') || name.endsWith('.svg') || name.endsWith('.svgz');
+}
+
+function loadImageFromDataUrl(rawDataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    if (!rawDataUrl.startsWith('data:image/') || rawDataUrl.startsWith('data:image/svg')) {
+      reject(new Error('يرجى اختيار صورة صالحة (WebP أو JPEG أو PNG). ملفات SVG غير مسموحة.'));
+      return;
+    }
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('تعذّر قراءة الصورة المختارة.'));
+    img.src = rawDataUrl;
+  });
+}
+
 function loadImageFromFile(file: File): Promise<{ img: HTMLImageElement; rawDataUrl: string }> {
+  if (isSvgFile(file)) {
+    return Promise.reject(new Error('ملفات SVG غير مسموحة. يرجى اختيار صورة WebP أو JPEG أو PNG.'));
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      const rawDataUrl = String(reader.result || '');
-      if (!rawDataUrl.startsWith('data:image/')) {
-        reject(new Error('الملف المختار ليس صورة صالحة.'));
-        return;
+    reader.onload = async () => {
+      try {
+        const rawDataUrl = String(reader.result || '');
+        const img = await loadImageFromDataUrl(rawDataUrl);
+        resolve({ img, rawDataUrl });
+      } catch (err) {
+        reject(err);
       }
-      const img = new Image();
-      img.onload = () => resolve({ img, rawDataUrl });
-      img.onerror = () => reject(new Error('تعذّر قراءة الصورة المختارة.'));
-      img.src = rawDataUrl;
     };
     reader.onerror = () => reject(new Error('تعذّر قراءة ملف الصورة.'));
     reader.readAsDataURL(file);
@@ -39,10 +90,16 @@ function loadImageFromFile(file: File): Promise<{ img: HTMLImageElement; rawData
 
 function renderToCanvas(
   img: HTMLImageElement,
-  width: number,
-  height: number,
+  maxWidth: number,
+  maxHeight: number,
   backgroundColor: string
 ): HTMLCanvasElement {
+  const natW = img.naturalWidth || img.width || 1;
+  const natH = img.naturalHeight || img.height || 1;
+  const ratio = Math.min(1, maxWidth / natW, maxHeight / natH);
+  const width = Math.max(1, Math.round(natW * ratio));
+  const height = Math.max(1, Math.round(natH * ratio));
+
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -55,12 +112,189 @@ function renderToCanvas(
   return canvas;
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number): Promise<Blob | null> {
+function encodeCanvasPreferWebp(
+  canvas: HTMLCanvasElement,
+  quality: number
+): { dataUrl: string; mime: string } {
+  const webp = canvas.toDataURL('image/webp', quality);
+  if (webp.startsWith('data:image/webp')) {
+    return { dataUrl: webp, mime: 'image/webp' };
+  }
+  return { dataUrl: canvas.toDataURL('image/jpeg', quality), mime: 'image/jpeg' };
+}
+
+/**
+ * Compresses a File or legacy `data:image/` string in the browser into TWO WebP sizes:
+ * - Full: max 1400px
+ * - Thumbnail: max 400px
+ */
+export async function compressImageToWebpPair(
+  source: File | string,
+  options: {
+    fullMaxPx?: number;
+    thumbMaxPx?: number;
+    quality?: number;
+    backgroundColor?: string;
+  } = {}
+): Promise<CompressedWebpPair> {
+  const fullMaxPx = options.fullMaxPx ?? PUBLIC_IMAGE_FULL_MAX_PX;
+  const thumbMaxPx = options.thumbMaxPx ?? PUBLIC_IMAGE_THUMB_MAX_PX;
+  const initialQuality = options.quality ?? 0.82;
+  const backgroundColor = options.backgroundColor ?? '#FFFFFF';
+
+  if (typeof document === 'undefined') {
+    throw new Error('ضغط الصور يتطلب بيئة المتصفح.');
+  }
+
+  const img =
+    typeof source === 'string'
+      ? await loadImageFromDataUrl(source)
+      : (await loadImageFromFile(source)).img;
+
+  const fullCanvas = renderToCanvas(img, fullMaxPx, fullMaxPx, backgroundColor);
+  const thumbCanvas = renderToCanvas(img, thumbMaxPx, thumbMaxPx, backgroundColor);
+
+  let q = initialQuality;
+  let fullEncoded = encodeCanvasPreferWebp(fullCanvas, q);
+  const thumbEncoded = encodeCanvasPreferWebp(thumbCanvas, 0.78);
+
+  // Ensure total stays comfortably under the 4MB server cap
+  while (
+    estimateDataUrlBytes(fullEncoded.dataUrl) + estimateDataUrlBytes(thumbEncoded.dataUrl) >
+      MAX_CLIENT_UPLOAD_BYTES - 128 * 1024 &&
+    q > 0.45
+  ) {
+    q = Number((q - 0.08).toFixed(2));
+    fullEncoded = encodeCanvasPreferWebp(fullCanvas, q);
+  }
+
+  const fullBytes = estimateDataUrlBytes(fullEncoded.dataUrl);
+  const thumbBytes = estimateDataUrlBytes(thumbEncoded.dataUrl);
+  if (fullBytes + thumbBytes > MAX_CLIENT_UPLOAD_BYTES) {
+    throw new Error('حجم الصورة يتجاوز الحد الأقصى المسموح به (4 ميغابايت).');
+  }
+
+  return {
+    fullDataUrl: fullEncoded.dataUrl,
+    thumbDataUrl: thumbEncoded.dataUrl,
+    fullBytes,
+    thumbBytes,
+    mime: fullEncoded.mime,
+  };
+}
+
+/**
+ * Uploads a public image to Vercel Blob via `/api/upload-image` (WebP 1400px + 400px).
+ * NEVER use this for ownership proof documents (`ownership_claims.proofImage`).
+ */
+export async function uploadImageToBlob(
+  source: File | string,
+  target: {
+    entityType: PublicImageEntityType;
+    entityId?: string;
+    isNewSubmission?: boolean;
+    backgroundColor?: string;
+    maxDimension?: number;
+  }
+): Promise<UploadedBlobResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('يجب تسجيل الدخول أولاً لرفع الصور.');
+  }
+
+  const compressed = await compressImageToWebpPair(source, {
+    fullMaxPx: target.maxDimension ?? PUBLIC_IMAGE_FULL_MAX_PX,
+    thumbMaxPx: PUBLIC_IMAGE_THUMB_MAX_PX,
+    quality: 0.82,
+    backgroundColor: target.backgroundColor ?? '#FFFFFF',
+  });
+
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch('/api/upload-image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      entityType: target.entityType,
+      entityId: target.entityId || '',
+      isNewSubmission: target.isNewSubmission === true,
+      fullBase64: compressed.fullDataUrl,
+      thumbBase64: compressed.thumbDataUrl,
+    }),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    url?: string;
+    thumbUrl?: string;
+    error?: string;
+    code?: string;
+  };
+
+  if (!resp.ok || !data.ok || !data.url) {
+    throw new Error(data.error || 'تعذّر رفع الصورة حالياً. حاول مجدداً.');
+  }
+
+  return {
+    url: data.url,
+    thumbUrl: data.thumbUrl || data.url,
+  };
+}
+
+/**
+ * Checks whether Vercel Blob (`BLOB_STORE_ID`) is bound on the server (for Admin status banner).
+ */
+export async function checkBlobStorageStatus(): Promise<{ configured: boolean; message: string }> {
+  try {
+    const resp = await fetch('/api/upload-image', { method: 'GET', cache: 'no-store' });
+    const data = (await resp.json().catch(() => ({}))) as {
+      configured?: boolean;
+      message?: string;
+    };
+    if (typeof data.configured === 'boolean') {
+      return {
+        configured: data.configured,
+        message: data.message || (data.configured ? 'مخزن الصور مربوط' : BLOB_NOT_CONFIGURED_MESSAGE),
+      };
+    }
+    return { configured: false, message: BLOB_NOT_CONFIGURED_MESSAGE };
+  } catch {
+    return { configured: false, message: BLOB_NOT_CONFIGURED_MESSAGE };
+  }
+}
+
+/**
+ * Verifies that a newly uploaded Blob URL actually opens and renders an image
+ * before overwriting/removing legacy base64 in Firestore (Rule ب.8).
+ */
+export function verifyImageUrlOpens(url: string, timeoutMs = 10_000): Promise<boolean> {
+  if (!url || !/^https?:\/\//i.test(url)) return Promise.resolve(false);
+  if (typeof Image === 'undefined') return Promise.resolve(true);
+
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), mime, quality);
+    const img = new Image();
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    img.onload = () => done((img.naturalWidth || img.width) > 0);
+    img.onerror = () => done(false);
+    img.src = url;
   });
 }
 
+/**
+ * PRIVATE-ONLY compressed data URL helper.
+ * Used EXCLUSIVELY for `ownership_claims.proofImage` so sensitive verification documents
+ * stay strictly inside private Firestore docs (readable ONLY by applicant & admins)
+ * and NEVER touch the public Vercel Blob store.
+ */
 export async function compressImageFile(
   file: File,
   options: { maxWidth?: number; maxHeight?: number; quality?: number; backgroundColor?: string } = {}
@@ -69,6 +303,10 @@ export async function compressImageFile(
   const maxHeight = options.maxHeight ?? 900;
   const initialQuality = options.quality ?? 0.78;
   const backgroundColor = options.backgroundColor ?? '#FFFFFF';
+
+  if (isSvgFile(file)) {
+    throw new Error('ملفات SVG غير مسموحة. يرجى اختيار صورة WebP أو JPEG أو PNG.');
+  }
 
   if (typeof document === 'undefined') {
     return new Promise<string>((resolve, reject) => {
@@ -84,9 +322,8 @@ export async function compressImageFile(
   const natH = img.naturalHeight || img.height;
   if (!natW || !natH) return rawDataUrl;
 
-  const initialRatio = Math.min(1, maxWidth / natW, maxHeight / natH);
-  let width = Math.max(1, Math.round(natW * initialRatio));
-  let height = Math.max(1, Math.round(natH * initialRatio));
+  let width = Math.max(1, Math.round(natW * Math.min(1, maxWidth / natW, maxHeight / natH)));
+  let height = Math.max(1, Math.round(natH * Math.min(1, maxWidth / natW, maxHeight / natH)));
 
   let canvas = renderToCanvas(img, width, height, backgroundColor);
   const supportsWebp = canvas.toDataURL('image/webp', 0.7).startsWith('data:image/webp');
@@ -95,16 +332,14 @@ export async function compressImageFile(
   let q = initialQuality;
   let out = canvas.toDataURL(mime, q);
 
-  // First lower quality down to 0.45
-  while ((estimateDataUrlBytes(out) > MAX_UPLOAD_BYTES || out.length > MAX_DATA_URL_CHARS) && q > 0.45) {
+  while ((estimateDataUrlBytes(out) > MAX_PRIVATE_UPLOAD_BYTES || out.length > MAX_PRIVATE_DATA_URL_CHARS) && q > 0.45) {
     q = Number((q - 0.08).toFixed(2));
     out = canvas.toDataURL(mime, q);
   }
 
-  // If still too large for a Firestore field, iteratively downscale dimensions so it NEVER truncates
   let attempts = 0;
   while (
-    (estimateDataUrlBytes(out) > MAX_UPLOAD_BYTES || out.length > MAX_DATA_URL_CHARS) &&
+    (estimateDataUrlBytes(out) > MAX_PRIVATE_UPLOAD_BYTES || out.length > MAX_PRIVATE_DATA_URL_CHARS) &&
     width > 240 &&
     height > 240 &&
     attempts < 6
@@ -117,60 +352,4 @@ export async function compressImageFile(
   }
 
   return out;
-}
-
-export async function uploadImageToStorage(
-  file: File,
-  folderPath: string,
-  options: { maxWidth?: number; maxHeight?: number; quality?: number; backgroundColor?: string } = {}
-): Promise<string> {
-  const maxWidth = options.maxWidth ?? 900;
-  const maxHeight = options.maxHeight ?? 900;
-  const quality = options.quality ?? 0.84;
-  const backgroundColor = options.backgroundColor ?? '#FFFFFF';
-
-  const safeFolder = folderPath
-    .split('/')
-    .map((seg) => seg.replace(/[^a-zA-Z0-9_-]/g, ''))
-    .filter(Boolean)
-    .join('/');
-
-  if (typeof document !== 'undefined' && safeFolder) {
-    try {
-      const { img } = await loadImageFromFile(file);
-      const natW = img.naturalWidth || img.width;
-      const natH = img.naturalHeight || img.height;
-      const ratio = Math.min(1, maxWidth / Math.max(1, natW), maxHeight / Math.max(1, natH));
-      const width = Math.max(1, Math.round(natW * ratio));
-      const height = Math.max(1, Math.round(natH * ratio));
-      const canvas = renderToCanvas(img, width, height, backgroundColor);
-
-      const supportsWebp = canvas.toDataURL('image/webp', 0.7).startsWith('data:image/webp');
-      const mime = supportsWebp ? 'image/webp' : 'image/jpeg';
-      const ext = supportsWebp ? 'webp' : 'jpg';
-      const blob = await canvasToBlob(canvas, mime, quality);
-
-      if (blob && blob.size > 0) {
-        const uniqueName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const storageRef = ref(storage, `${safeFolder}/${uniqueName}`);
-        const uploadPromise = uploadBytes(storageRef, blob, {
-          contentType: mime,
-          cacheControl: 'public, max-age=31536000, immutable',
-        }).then((snap) => getDownloadURL(snap.ref));
-
-        // Time-box Storage upload (12s) so if bucket rules aren't deployed yet we seamlessly fall back
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('STORAGE_UPLOAD_TIMEOUT')), 12_000)
-        );
-        const downloadUrl = await Promise.race([uploadPromise, timeoutPromise]);
-        if (downloadUrl && downloadUrl.startsWith('http')) {
-          return downloadUrl;
-        }
-      }
-    } catch (err) {
-      console.warn('Firebase Storage upload unavailable, falling back to safe compressed data URL:', err);
-    }
-  }
-
-  return compressImageFile(file, { maxWidth, maxHeight, quality: 0.76, backgroundColor });
 }
