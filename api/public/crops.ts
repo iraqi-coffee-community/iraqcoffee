@@ -4,7 +4,7 @@ import {
   serializePublicCrop,
   type PublicApiRequest,
   type PublicApiResponse,
-} from '../_lib/firestoreRest';
+} from '../_lib/firestoreRest.js';
 
 export function createPublicCropsHandler(
   queryFn: typeof runPublicFirestoreQuery = runPublicFirestoreQuery

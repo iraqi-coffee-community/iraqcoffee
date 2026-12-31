@@ -4,7 +4,7 @@ import {
   verifyFirebaseIdTokenViaJwks,
   type UploadAuthorizationTarget,
   type VerifiedFirebaseUser,
-} from './_lib/firebaseAuthRest';
+} from './_lib/firebaseAuthRest.js';
 import {
   ALLOWED_PUBLIC_BLOB_ENTITY_TYPES,
   decodeBase64Payload,
@@ -12,7 +12,7 @@ import {
   FORBIDDEN_PUBLIC_BLOB_ENTITY_TYPES,
   MAX_UPLOAD_REQUEST_BYTES,
   sanitizePathSegment,
-} from './_lib/imageValidation';
+} from './_lib/imageValidation.js';
 
 export const BLOB_NOT_CONFIGURED_MESSAGE = 'مخزن الصور غير مربوط';
 

@@ -1755,7 +1755,9 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidCafePrivate(incoming(), cafeId)
         && incoming().ownerUid == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/cafes/$(cafeId))
+        && getAfter(/databases/$(database)/documents/cafes/$(cafeId)).data.ownerUid == request.auth.uid;
       allow update: if isValidId(cafeId)
         && hasAdminPerm('manage_cafes')
         && isValidCafePrivate(incoming(), cafeId)
@@ -1948,7 +1950,9 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidSupplierPrivate(incoming(), supplierId)
         && incoming().ownerUid == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/suppliers/$(supplierId))
+        && getAfter(/databases/$(database)/documents/suppliers/$(supplierId)).data.ownerUid == request.auth.uid;
       allow update: if isValidId(supplierId)
         && hasAdminPerm('manage_suppliers')
         && isValidSupplierPrivate(incoming(), supplierId)

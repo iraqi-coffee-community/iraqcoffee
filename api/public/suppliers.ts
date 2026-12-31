@@ -5,7 +5,7 @@ import {
   serializePublicSupplierPost,
   type PublicApiRequest,
   type PublicApiResponse,
-} from '../_lib/firestoreRest';
+} from '../_lib/firestoreRest.js';
 
 export function createPublicSuppliersHandler(
   queryFn: typeof runPublicFirestoreQuery = runPublicFirestoreQuery

@@ -4,7 +4,7 @@ import {
   serializePublicGrinder,
   type PublicApiRequest,
   type PublicApiResponse,
-} from '../_lib/firestoreRest';
+} from '../_lib/firestoreRest.js';
 
 export function createPublicGrindersHandler(
   queryFn: typeof runPublicFirestoreQuery = runPublicFirestoreQuery

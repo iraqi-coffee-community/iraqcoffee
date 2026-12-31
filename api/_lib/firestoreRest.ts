@@ -1,4 +1,4 @@
-import { decodeFirestoreDocument, getFirestoreRestBaseUrl } from './firebaseAuthRest';
+import { decodeFirestoreDocument, getFirestoreRestBaseUrl } from './firebaseAuthRest.js';
 
 export const PUBLIC_API_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=86400';
 

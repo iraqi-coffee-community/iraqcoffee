@@ -4,7 +4,7 @@ import {
   serializePublicRecipe,
   type PublicApiRequest,
   type PublicApiResponse,
-} from '../_lib/firestoreRest';
+} from '../_lib/firestoreRest.js';
 
 export function createPublicRecipesHandler(
   queryFn: typeof runPublicFirestoreQuery = runPublicFirestoreQuery
