@@ -268,3 +268,40 @@ export function buildVisitVerificationDocId(
 export function buildPlaceQrDocId(entityType: VisitTargetType, entityId: string): string {
   return `${entityType}_${entityId}`;
 }
+
+/**
+ * Rule 11ز: Required Vercel server environment variables for /api/verify-visit.
+ * Only variable names are ever exposed to admins — NEVER their values.
+ */
+export const REQUIRED_VERCEL_VISIT_ENV_VARS = [
+  'FIREBASE_PROJECT_ID',
+  'FIREBASE_DATABASE_ID',
+  'FIREBASE_CLIENT_EMAIL',
+  'FIREBASE_PRIVATE_KEY',
+] as const;
+
+export type RequiredVercelVisitEnvVar = (typeof REQUIRED_VERCEL_VISIT_ENV_VARS)[number];
+
+export const VISIT_CHECKIN_UNAVAILABLE_MESSAGE = 'الختم غير متاح حالياً';
+
+export interface VisitApiEnvStatus {
+  available: boolean;
+  missingVars: RequiredVercelVisitEnvVar[];
+}
+
+export function evaluateVisitApiEnv(
+  env: Record<string, string | undefined>
+): VisitApiEnvStatus {
+  const missingVars: RequiredVercelVisitEnvVar[] = [];
+  for (const name of REQUIRED_VERCEL_VISIT_ENV_VARS) {
+    const raw = (env[name] || '').trim();
+    if (!raw || (name === 'FIREBASE_PROJECT_ID' && raw === 'remixed-project-id')) {
+      missingVars.push(name);
+    }
+  }
+  return {
+    available: missingVars.length === 0,
+    missingVars,
+  };
+}
+

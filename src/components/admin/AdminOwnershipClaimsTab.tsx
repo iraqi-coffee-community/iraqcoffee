@@ -14,7 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { isTonBonPreservedOwnership } from '../../lib/ownershipLogic';
+import { isSubscriptionExemptPlace } from '../../lib/coffeeLogic';
 import { OwnershipClaim, PlaceEntityType } from '../../types';
 
 const ENTITY_LABEL: Record<PlaceEntityType, string> = {
@@ -83,7 +83,7 @@ export const AdminOwnershipClaimsTab: React.FC = () => {
 
     const cafesCount = cafes.filter((c) => needsUnclaim(c.ownerMemberId, c.ownership)).length;
     const suppliersCount = suppliers.filter((s) => {
-      if (isTonBonPreservedOwnership('supplier', s)) return false;
+      if (isSubscriptionExemptPlace('supplier', s)) return false;
       const unclaim = needsUnclaim(s.ownerMemberId, s.ownership);
       const resetTrial =
         (s.ownership === 'unclaimed' || !s.ownerMemberId) &&
@@ -92,7 +92,7 @@ export const AdminOwnershipClaimsTab: React.FC = () => {
       return unclaim || resetTrial;
     }).length;
     const roasteriesCount = roasteries.filter((r) => {
-      if (isTonBonPreservedOwnership('roastery', r)) return false;
+      if (isSubscriptionExemptPlace('roastery', r)) return false;
       return needsUnclaim(r.ownerUid, r.ownership);
     }).length;
 

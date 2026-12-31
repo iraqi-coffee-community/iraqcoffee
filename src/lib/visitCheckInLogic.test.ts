@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  REQUIRED_VERCEL_VISIT_ENV_VARS,
+  VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
   VISIT_COOLDOWN_MS,
   VISIT_MAX_ACCURACY_METERS,
   VISIT_MAX_DISTANCE_METERS,
@@ -9,6 +11,7 @@ import {
   buildVisitVerificationDocId,
   checkVisitCooldown,
   describeGeolocationErrorArabic,
+  evaluateVisitApiEnv,
   generateSecureQrToken,
   haversineDistanceMeters,
   parsePlaceQrPayload,
@@ -148,6 +151,32 @@ test('11.هـ: describeGeolocationErrorArabic explains permission denial and pri
   assert.ok(unavailable.title.length > 0);
   const timeout = describeGeolocationErrorArabic(3);
   assert.ok(timeout.title.length > 0);
+});
+
+test('11ز: evaluateVisitApiEnv lists missing Vercel env var names only and flags placeholder project ID', () => {
+  assert.equal(VISIT_CHECKIN_UNAVAILABLE_MESSAGE, 'الختم غير متاح حالياً');
+
+  const allMissing = evaluateVisitApiEnv({});
+  assert.equal(allMissing.available, false);
+  assert.deepEqual(allMissing.missingVars, [...REQUIRED_VERCEL_VISIT_ENV_VARS]);
+
+  const partial = evaluateVisitApiEnv({
+    FIREBASE_PROJECT_ID: 'remixed-project-id',
+    FIREBASE_DATABASE_ID: 'ai-studio-db',
+    FIREBASE_CLIENT_EMAIL: 'svc@proj.iam.gserviceaccount.com',
+    FIREBASE_PRIVATE_KEY: '   ',
+  });
+  assert.equal(partial.available, false);
+  assert.deepEqual(partial.missingVars, ['FIREBASE_PROJECT_ID', 'FIREBASE_PRIVATE_KEY']);
+
+  const complete = evaluateVisitApiEnv({
+    FIREBASE_PROJECT_ID: 'real-proj',
+    FIREBASE_DATABASE_ID: 'ai-studio-db',
+    FIREBASE_CLIENT_EMAIL: 'svc@proj.iam.gserviceaccount.com',
+    FIREBASE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----',
+  });
+  assert.equal(complete.available, true);
+  assert.deepEqual(complete.missingVars, []);
 });
 
 test('12.د: computeTop10Cafes counts ratings from visit-stamp holders ONLY and excludes unstamped or revoked stamps', () => {

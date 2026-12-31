@@ -141,6 +141,9 @@ export interface Roastery {
   subscriptionLabel?: string;
   reminder14SentFor?: string;
   reminder3SentFor?: string;
+  storedOwnership?: PlaceOwnershipStatus;
+  storedSubscriptionStatus?: PlaceSubscriptionStatus;
+  storedIsOfficialSponsor?: boolean;
   status: PlaceStatus;
   createdAt: string;
 }
@@ -401,6 +404,8 @@ export interface Supplier {
   subscriptionLabel?: string; // e.g. 'شهرياً' / 'ربع سنوي' / 'سنوياً'
   reminder14SentFor?: string;
   reminder3SentFor?: string;
+  storedOwnership?: PlaceOwnershipStatus;
+  storedSubscriptionStatus?: PlaceSubscriptionStatus;
   posts?: SupplierPost[];
   status: PlaceStatus;
   createdAt: string;

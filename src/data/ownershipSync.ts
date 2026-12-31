@@ -15,7 +15,6 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { calculateSupplierTrialEndDate, isSubscriptionExemptPlace } from '../lib/coffeeLogic';
 import { getBaghdadDateIso, toBaghdadTimestampIso } from '../lib/dateUtils';
-import { isTonBonPreservedOwnership } from '../lib/ownershipLogic';
 import {
   Cafe,
   ClaimApplicantRole,
@@ -246,8 +245,6 @@ export async function adminApproveOwnershipClaimInTransaction(params: {
       let trialEndsAt: string | undefined;
       if (params.entityType === 'supplier' || params.entityType === 'roastery') {
         const isExempt = isSubscriptionExemptPlace(params.entityType, {
-          id: safeEntityId,
-          name: entityName,
           isOfficialSponsor: Boolean(placeData.isOfficialSponsor),
           subscriptionStatus: placeData.subscriptionStatus as 'unclaimed' | 'trial' | 'active' | 'expired' | 'exempt' | undefined,
         });
@@ -384,6 +381,7 @@ export async function adminTransferPlaceOwnershipInCloud(params: {
   adminUid: string;
   adminName: string;
   startSupplierTrial?: boolean;
+  isExemptPlace?: boolean;
 }): Promise<{ trialEndsAt?: string; claimedAt?: string }> {
   const safeId = sanitizeId(params.entityId);
   const colName = getPlaceCollectionName(params.entityType);
@@ -397,13 +395,7 @@ export async function adminTransferPlaceOwnershipInCloud(params: {
   let trialEndsAt: string | undefined;
   let claimedAt: string | undefined;
   if ((params.entityType === 'supplier' || params.entityType === 'roastery') && params.startSupplierTrial) {
-    const isExempt = isSubscriptionExemptPlace(params.entityType, {
-      id: safeId,
-      name: params.entityName,
-    });
-    if (isExempt) {
-      update.subscriptionStatus = 'exempt';
-    } else {
+    if (!params.isExemptPlace) {
       claimedAt = todayIso;
       trialEndsAt = calculateSupplierTrialEndDate(todayIso);
       update.claimedAt = claimedAt;
@@ -438,6 +430,7 @@ export async function adminRevokePlaceOwnershipInCloud(params: {
   entityName: string;
   adminUid: string;
   adminName: string;
+  isExemptPlace?: boolean;
 }): Promise<void> {
   const safeId = sanitizeId(params.entityId);
   const colName = getPlaceCollectionName(params.entityType);
@@ -448,11 +441,7 @@ export async function adminRevokePlaceOwnershipInCloud(params: {
     updatedAt: serverTimestamp(),
   };
   if (params.entityType === 'supplier' || params.entityType === 'roastery') {
-    const isExempt = isSubscriptionExemptPlace(params.entityType, {
-      id: safeId,
-      name: params.entityName,
-    });
-    if (!isExempt) {
+    if (!params.isExemptPlace) {
       update.subscriptionStatus = 'unclaimed';
       update.trialEndsAt = deleteField();
       update.claimedAt = deleteField();
@@ -553,18 +542,8 @@ export async function adminRunOwnershipMigrationInCloud(params: {
   }
 
   for (const sup of params.suppliers) {
-    if (isTonBonPreservedOwnership('supplier', sup)) {
+    if (isSubscriptionExemptPlace('supplier', sup)) {
       preservedCount++;
-      if (sup.ownership !== 'claimed' || sup.subscriptionStatus !== 'exempt') {
-        ops.push({
-          refPath: ['suppliers', sanitizeId(sup.id)],
-          data: {
-            ownership: 'claimed',
-            subscriptionStatus: 'exempt',
-            updatedAt: serverTimestamp(),
-          },
-        });
-      }
       continue;
     }
     const becomesUnclaimed = shouldBecomeUnclaimed(sup.ownerMemberId, sup.ownership);
@@ -602,18 +581,8 @@ export async function adminRunOwnershipMigrationInCloud(params: {
   }
 
   for (const roastery of params.roasteries) {
-    if (isTonBonPreservedOwnership('roastery', roastery)) {
+    if (isSubscriptionExemptPlace('roastery', roastery)) {
       preservedCount++;
-      if (roastery.ownership !== 'claimed' || roastery.subscriptionStatus !== 'exempt') {
-        ops.push({
-          refPath: ['roasteries', sanitizeId(roastery.id)],
-          data: {
-            ownership: 'claimed',
-            subscriptionStatus: 'exempt',
-            updatedAt: serverTimestamp(),
-          },
-        });
-      }
       continue;
     }
     if (shouldBecomeUnclaimed(roastery.ownerUid, roastery.ownership)) {
@@ -666,3 +635,75 @@ export async function adminRunOwnershipMigrationInCloud(params: {
 
   return { updatedCafes, updatedSuppliers, updatedRoasteries, preservedCount };
 }
+
+/**
+ * Rule 10ز: Super Admin action to pin TonBon's two Firestore documents strictly by document ID.
+ * - Roastery doc (`r_1798585257671_unss`): ownership = 'claimed', subscriptionStatus = 'exempt', isOfficialSponsor = true
+ * - Supplier doc (selected/identified by doc ID): ownership = 'claimed', subscriptionStatus = 'exempt'
+ * - NEVER modifies `ownerUid`.
+ */
+export async function adminPinTonBonRecordsInCloud(params: {
+  roasteryDocId: string;
+  supplierDocId?: string | null;
+  adminUid: string;
+  adminName: string;
+  pinRoastery: boolean;
+  pinSupplier: boolean;
+}): Promise<{ pinnedRoastery: boolean; pinnedSupplier: boolean }> {
+  let pinnedRoastery = false;
+  let pinnedSupplier = false;
+
+  if (params.pinRoastery && params.roasteryDocId) {
+    const safeRoasteryId = sanitizeId(params.roasteryDocId);
+    try {
+      await updateDoc(doc(db, 'roasteries', safeRoasteryId), {
+        ownership: 'claimed',
+        subscriptionStatus: 'exempt',
+        isOfficialSponsor: true,
+        updatedAt: serverTimestamp(),
+      });
+      await appendPlaceAuditLogInCloud({
+        id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        entityType: 'roastery',
+        entityId: safeRoasteryId,
+        entityName: safeRoasteryId,
+        actorUid: params.adminUid,
+        actorName: params.adminName,
+        action: 'update',
+        summary: 'تثبيت سجل محمصة طن بن (ownership=claimed, subscriptionStatus=exempt, isOfficialSponsor=true) دون تعديل ownerUid',
+        changedFields: ['ownership', 'subscriptionStatus', 'isOfficialSponsor'],
+      });
+      pinnedRoastery = true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `roasteries/${safeRoasteryId}`);
+    }
+  }
+
+  if (params.pinSupplier && params.supplierDocId) {
+    const safeSupplierId = sanitizeId(params.supplierDocId);
+    try {
+      await updateDoc(doc(db, 'suppliers', safeSupplierId), {
+        ownership: 'claimed',
+        subscriptionStatus: 'exempt',
+        updatedAt: serverTimestamp(),
+      });
+      await appendPlaceAuditLogInCloud({
+        id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        entityType: 'supplier',
+        entityId: safeSupplierId,
+        entityName: safeSupplierId,
+        actorUid: params.adminUid,
+        actorName: params.adminName,
+        action: 'update',
+        summary: 'تثبيت سجل طن بن – توريد الجملة (ownership=claimed, subscriptionStatus=exempt) دون تعديل ownerUid',
+        changedFields: ['ownership', 'subscriptionStatus'],
+      });
+      pinnedSupplier = true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `suppliers/${safeSupplierId}`);
+    }
+  }
+
+  return { pinnedRoastery, pinnedSupplier };
+}
+

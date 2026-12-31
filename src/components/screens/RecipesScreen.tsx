@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ASSETS, BREW_METHODS, GRINDER_TYPES } from '../../lib/constants';
-import { getBrewCategory } from '../../lib/coffeeLogic';
+import { getBrewCategory, hasRealCropPhoto } from '../../lib/coffeeLogic';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { compressImageFile } from '../../lib/imageUpload';
 import { BrewMethod, GrinderType, Recipe } from '../../types';
@@ -31,6 +31,7 @@ export const RecipesScreen: React.FC<{
   const {
     recipes,
     crops,
+    roasteries,
     grinders,
     members,
     currentMember,
@@ -100,7 +101,7 @@ export const RecipesScreen: React.FC<{
   const [customGrinderName, setCustomGrinderName] = useState('');
   const [grindSetting, setGrindSetting] = useState('');
   const [stepsText, setStepsText] = useState('');
-  const [recipePhoto, setRecipePhoto] = useState<string>(ASSETS.v60Brew);
+  const [recipePhoto, setRecipePhoto] = useState<string>('');
   const [formError, setFormError] = useState('');
 
   // Grinder guide & form state
@@ -153,7 +154,7 @@ export const RecipesScreen: React.FC<{
     setCustomGrinderName('');
     setGrindSetting('');
     setStepsText('');
-    setRecipePhoto(ASSETS.v60Brew);
+    setRecipePhoto('');
     setFormError('');
     setView('recipes');
     if (initialGrinderId || initialRecipeId) {
@@ -178,7 +179,7 @@ export const RecipesScreen: React.FC<{
     setCustomGrinderName(rec.customGrinderName || '');
     setGrindSetting(rec.grindSetting);
     setStepsText(rec.steps.join('\n'));
-    setRecipePhoto(rec.photo || ASSETS.v60Brew);
+    setRecipePhoto(hasRealCropPhoto(rec.photo) ? rec.photo! : '');
     setFormError('');
     setShowRecipeForm(true);
     if (initialRecipeId) {
@@ -240,7 +241,7 @@ export const RecipesScreen: React.FC<{
       customGrinderName: grinderId === '__custom__' ? (customGrinderName.trim() || undefined) : undefined,
       grindSetting: grindSetting.trim(),
       steps,
-      photo: recipePhoto || ASSETS.v60Brew,
+      photo: recipePhoto.trim() || undefined,
     };
 
     if (editingRecipe) {
@@ -279,6 +280,30 @@ export const RecipesScreen: React.FC<{
   const canManageRecipe = (rec: Recipe) =>
     roleMode === 'admin' || (currentMember && currentMember.id === rec.authorId);
 
+  const resolveRecipeVisual = (
+    rec: Recipe
+  ): { src?: string; isLogo: boolean; alt: string } => {
+    const linkedCrop = rec.cropId ? crops.find((c) => c.id === rec.cropId) : undefined;
+    const linkedRoastery = linkedCrop
+      ? roasteries.find((r) => r.id === linkedCrop.roasteryId)
+      : undefined;
+    const customRecPhoto =
+      hasRealCropPhoto(rec.photo) && rec.photo !== ASSETS.v60Brew ? rec.photo : undefined;
+    if (customRecPhoto) {
+      return { src: customRecPhoto, isLogo: false, alt: rec.title };
+    }
+    if (linkedCrop && hasRealCropPhoto(linkedCrop.photo)) {
+      return { src: linkedCrop.photo, isLogo: false, alt: linkedCrop.name };
+    }
+    if (linkedRoastery?.logoImage) {
+      return { src: linkedRoastery.logoImage, isLogo: true, alt: `شعار ${linkedRoastery.name}` };
+    }
+    if (hasRealCropPhoto(rec.photo)) {
+      return { src: rec.photo, isLogo: false, alt: rec.title };
+    }
+    return { src: undefined, isLogo: false, alt: rec.title };
+  };
+
   return (
     <div className="space-y-4">
       {/* Top Segmented Switch */}
@@ -311,9 +336,36 @@ export const RecipesScreen: React.FC<{
 
       {view === 'recipes' && (
         <>
-          {selectedRecipe ? (
+          {selectedRecipe ? (() => {
+            const detailVisual = resolveRecipeVisual(selectedRecipe);
+            return (
             <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-              <AppImage src={selectedRecipe.photo} alt={selectedRecipe.title} className="w-full h-52 object-cover" />
+              <div className="bg-[#F6EDE0]/50 border-b border-[#E6D8C6]/60">
+                <div className="w-full max-w-md mx-auto aspect-square overflow-hidden">
+                  {detailVisual.src ? (
+                    detailVisual.isLogo ? (
+                      <div className="w-full h-full bg-white p-8 flex items-center justify-center">
+                        <AppImage
+                          src={detailVisual.src}
+                          alt={detailVisual.alt}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <AppImage
+                        src={detailVisual.src}
+                        alt={detailVisual.alt}
+                        className="w-full h-full object-cover"
+                      />
+                    )
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center bg-[#F6EDE0] text-[#7A675C] p-6 text-center">
+                      <Coffee className="w-9 h-9 text-[#8E1B1B]/45 mb-2" aria-hidden="true" />
+                      <span className="text-xs font-semibold">لا توجد صورة بعد</span>
+                    </div>
+                  )}
+                </div>
+              </div>
               <div className="p-5 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -438,7 +490,8 @@ export const RecipesScreen: React.FC<{
                 )}
               </div>
             </article>
-          ) : showRecipeForm ? (
+            );
+          })() : showRecipeForm ? (
             <form
               onSubmit={handleSaveRecipe}
               className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3.5"
@@ -660,20 +713,31 @@ export const RecipesScreen: React.FC<{
               )}
 
               <div className="space-y-2">
-                <span className="block text-xs font-medium text-[#2A1A14]">صورة الوصفة (تُضغط تلقائياً)</span>
+                <span className="block text-xs font-medium text-[#2A1A14]">صورة الوصفة (اختيارية — تُستخدم صورة المحصول تلقائياً عند تركها فارغة)</span>
                 <div className="flex items-center gap-3">
-                  <img
-                    src={recipePhoto}
-                    alt="معاينة صورة الوصفة"
-                    loading="lazy"
-                    decoding="async"
-                    className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6]"
-                  />
+                  {recipePhoto && (
+                    <img
+                      src={recipePhoto}
+                      alt="معاينة صورة الوصفة"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-16 h-16 aspect-square rounded-xl object-cover border border-[#E6D8C6]"
+                    />
+                  )}
                   <label className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/70 text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#C49A3F]">
                     <ImagePlus className="w-4 h-4" />
-                    <span>اختيار صورة من جهازك</span>
+                    <span>{recipePhoto ? 'تغيير الصورة' : 'اختيار صورة من جهازك'}</span>
                     <input type="file" accept="image/*" onChange={handleRecipePhotoChange} className="hidden" />
                   </label>
+                  {recipePhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setRecipePhoto('')}
+                      className="text-xs font-semibold text-[#8E1B1B]"
+                    >
+                      إزالة
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -743,6 +807,7 @@ export const RecipesScreen: React.FC<{
                     const crop = crops.find((c) => c.id === rec.cropId);
                     const grinder = grinders.find((g) => g.id === rec.grinderId);
                     const author = members.find((m) => m.id === rec.authorId);
+                    const cardVisual = resolveRecipeVisual(rec);
                     return (
                       <button
                         key={rec.id}
@@ -750,11 +815,29 @@ export const RecipesScreen: React.FC<{
                         onClick={() => navigate({ name: 'recipes', recipeId: rec.id })}
                         className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 hover:border-[#C49A3F] transition-colors flex gap-3.5"
                       >
-                        <AppImage
-                          src={rec.photo}
-                          alt={rec.title}
-                          className="w-24 h-24 rounded-xl object-cover shrink-0"
-                        />
+                        <div className="w-24 h-24 aspect-square rounded-xl overflow-hidden border border-[#E6D8C6]/70 shrink-0 bg-[#F6EDE0]/60">
+                          {cardVisual.src ? (
+                            cardVisual.isLogo ? (
+                              <div className="w-full h-full bg-white p-2 flex items-center justify-center">
+                                <AppImage
+                                  src={cardVisual.src}
+                                  alt={cardVisual.alt}
+                                  className="w-full h-full object-contain"
+                                />
+                              </div>
+                            ) : (
+                              <AppImage
+                                src={cardVisual.src}
+                                alt={cardVisual.alt}
+                                className="w-full h-full object-cover"
+                              />
+                            )
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[#8E1B1B]/45">
+                              <Coffee className="w-6 h-6" aria-hidden="true" />
+                            </div>
+                          )}
+                        </div>
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="text-xs text-[#8E1B1B] font-semibold">
                             {rec.method} · {crop?.name || rec.customCoffeeName || 'محصول مخصص'}

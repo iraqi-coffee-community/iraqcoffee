@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Coffee } from 'lucide-react';
 
 interface AppImageProps {
@@ -15,6 +15,10 @@ export const AppImage: React.FC<AppImageProps> = ({
   fallbackTitle,
 }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (

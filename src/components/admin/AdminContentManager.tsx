@@ -1140,7 +1140,9 @@ export const AdminContentManager: React.FC = () => {
                             logoText: editingRoastery.logoText.trim(),
                             logoImage: editingRoastery.logoImage || '',
                             coverImage: editingRoastery.coverImage || '',
-                            isOfficialSponsor: Boolean(editingRoastery.isOfficialSponsor),
+                            ...(adminProfile.isSuperAdmin
+                              ? { isOfficialSponsor: Boolean(editingRoastery.isOfficialSponsor) }
+                              : {}),
                             status: editingRoastery.status,
                             ...(isValidIraqCoords(editingRoastery.lat, editingRoastery.lng)
                               ? { lat: Number(editingRoastery.lat), lng: Number(editingRoastery.lng) }
@@ -1211,19 +1213,21 @@ export const AdminContentManager: React.FC = () => {
                           className="w-full rounded-lg border border-[#E6D8C6] bg-white px-2.5 py-2 text-xs"
                         />
 
-                        {/* Official Sponsor toggle */}
-                        <label className="inline-flex items-center gap-2 text-xs font-bold text-[#2A1A14] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(editingRoastery.isOfficialSponsor)}
-                            onChange={(e) =>
-                              setEditingRoastery({ ...editingRoastery, isOfficialSponsor: e.target.checked })
-                            }
-                            className="w-4 h-4 accent-[#C49A3F]"
-                          />
-                          <Award className="w-4 h-4 text-[#C49A3F]" />
-                          <span>الراعي الرسمي (تظهر أولاً في دليل المحامص)</span>
-                        </label>
+                        {/* Official Sponsor toggle — Super Admin only (Rule 10و) */}
+                        {adminProfile.isSuperAdmin && (
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-[#2A1A14] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(editingRoastery.isOfficialSponsor)}
+                              onChange={(e) =>
+                                setEditingRoastery({ ...editingRoastery, isOfficialSponsor: e.target.checked })
+                              }
+                              className="w-4 h-4 accent-[#C49A3F]"
+                            />
+                            <Award className="w-4 h-4 text-[#C49A3F]" />
+                            <span>الراعي الرسمي (تظهر أولاً في دليل المحامص — للإدارة العليا فقط)</span>
+                          </label>
+                        )}
 
                         {/* Logo & Cover Image Uploads */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1266,7 +1270,7 @@ export const AdminContentManager: React.FC = () => {
                                   <img
                                     src={editingRoastery.logoImage}
                                     alt="معاينة الشعار"
-                                    className="w-10 h-10 rounded-lg object-cover border border-[#E6D8C6]"
+                                    className="w-10 h-10 rounded-lg bg-white p-1 object-contain border border-[#E6D8C6]"
                                   />
                                   <button
                                     type="button"
@@ -1375,7 +1379,7 @@ export const AdminContentManager: React.FC = () => {
                             <img
                               src={r.logoImage}
                               alt={`شعار ${r.name}`}
-                              className="w-10 h-10 rounded-lg object-cover border border-[#E6D8C6] shrink-0"
+                              className="w-10 h-10 rounded-lg bg-white p-1 object-contain border border-[#E6D8C6] shrink-0"
                             />
                           )}
                           <div className="space-y-0.5">
@@ -1525,6 +1529,7 @@ export const AdminContentManager: React.FC = () => {
                   <div key={crop.id} className="p-3.5 rounded-xl bg-[#F6EDE0]/55 border border-[#E6D8C6] space-y-2.5">
                     {isEditing && editingCrop ? (
                       <CropForm
+                        key={editingCrop.id}
                         mode="edit"
                         roasteryId={crop.roasteryId}
                         initialCrop={editingCrop}

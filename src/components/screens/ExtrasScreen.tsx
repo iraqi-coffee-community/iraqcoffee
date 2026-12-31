@@ -682,6 +682,7 @@ export const PassportScreen: React.FC = () => {
     cafes,
     roasteries,
     passportStamps,
+    visitCheckInAvailable,
     verifyVisitStamp,
     setAuthModalOpen,
     navigate,
@@ -785,7 +786,9 @@ export const PassportScreen: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      disabled={!visitCheckInAvailable}
                       onClick={() => {
+                        if (!visitCheckInAvailable) return;
                         if (!currentMember || !firebaseUser) {
                           setAuthModalOpen(true);
                           return;
@@ -800,13 +803,15 @@ export const PassportScreen: React.FC = () => {
                         });
                       }}
                       className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 ${
-                        stamped
+                        !visitCheckInAvailable
+                          ? 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
+                          : stamped
                           ? 'bg-white text-[#8E1B1B] border-[#C49A3F]'
                           : 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
                       }`}
                     >
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>اختم زيارتي</span>
+                      <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
                     </button>
                   </div>
                 );
@@ -860,7 +865,9 @@ export const PassportScreen: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      disabled={!visitCheckInAvailable}
                       onClick={() => {
+                        if (!visitCheckInAvailable) return;
                         if (!currentMember || !firebaseUser) {
                           setAuthModalOpen(true);
                           return;
@@ -875,13 +882,15 @@ export const PassportScreen: React.FC = () => {
                         });
                       }}
                       className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 ${
-                        stamped
+                        !visitCheckInAvailable
+                          ? 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
+                          : stamped
                           ? 'bg-white text-[#8E1B1B] border-[#C49A3F]'
                           : 'bg-[#8E1B1B] text-white border-[#8E1B1B]'
                       }`}
                     >
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>اختم زيارتي</span>
+                      <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
                     </button>
                   </div>
                 );
@@ -893,6 +902,7 @@ export const PassportScreen: React.FC = () => {
       {checkInTarget && (
         <VisitCheckInModal
           open={true}
+          available={visitCheckInAvailable}
           targetType={checkInTarget.entityType}
           targetId={checkInTarget.entityId}
           targetName={checkInTarget.placeName}

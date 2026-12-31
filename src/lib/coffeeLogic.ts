@@ -727,28 +727,98 @@ export interface PlaceSubscriptionInfo {
 }
 
 /**
- * Rule 10ج.ل: "محمصة طن بن" and "محمصة طن بن – توريد الجملة" are permanently exempt
- * from subscription requirements as the official sponsor.
+ * Rule 10و: Subscription exemption MUST NEVER rely on place name or hardcoded IDs.
+ * It relies strictly on persisted `subscriptionStatus === 'exempt'` or `isOfficialSponsor === true`
+ * (both editable by Super Admin ONLY).
  */
 export function isSubscriptionExemptPlace(
-  entityType: 'supplier' | 'roastery',
-  place: Pick<SubscribablePlaceLike, 'id' | 'name' | 'isOfficialSponsor' | 'subscriptionStatus'>
+  _entityType: 'supplier' | 'roastery',
+  place: Pick<SubscribablePlaceLike, 'isOfficialSponsor' | 'subscriptionStatus'>
 ): boolean {
-  if (place.subscriptionStatus === 'exempt') return true;
-  const normalized = (place.name || '').trim().toLowerCase();
-  if (entityType === 'roastery') {
-    return (
-      place.isOfficialSponsor === true ||
-      place.id === 'r-tonbon' ||
-      normalized === 'محمصة طن بن' ||
-      normalized.includes('محمصة طن بن') ||
-      normalized.includes('tonbon')
-    );
+  return place.subscriptionStatus === 'exempt' || place.isOfficialSponsor === true;
+}
+
+/**
+ * Rule 10ز: Canonical Firestore document ID for TonBon Roastery.
+ */
+export const TONBON_ROASTERY_DOC_ID = 'r_1798585257671_unss';
+
+export interface TonBonPinStatus {
+  roasteryDocId: string;
+  roasteryFound: boolean;
+  roasteryNeedsPin: boolean;
+  roasteryMissingFields: string[];
+  supplierDocId: string | null;
+  supplierFound: boolean;
+  supplierNeedsPin: boolean;
+  supplierMissingFields: string[];
+  needsPin: boolean;
+}
+
+/**
+ * Rule 10ز: Inspects the raw stored Firestore fields on TonBon's two documents
+ * (identified strictly by document ID) to determine whether the Super Admin
+ * "تثبيت سجلي طن بن" button should appear.
+ */
+export function evaluateTonBonPinStatus(
+  roasteries: Pick<
+    Roastery,
+    'id' | 'storedOwnership' | 'storedSubscriptionStatus' | 'storedIsOfficialSponsor'
+  >[],
+  suppliers: Pick<Supplier, 'id' | 'storedOwnership' | 'storedSubscriptionStatus'>[],
+  supplierDocId?: string | null
+): TonBonPinStatus {
+  const roastery = roasteries.find((r) => r.id === TONBON_ROASTERY_DOC_ID) || null;
+  const roasteryMissingFields: string[] = [];
+  if (roastery) {
+    if (roastery.storedOwnership !== 'claimed') roasteryMissingFields.push('ownership = "claimed"');
+    if (roastery.storedSubscriptionStatus !== 'exempt') roasteryMissingFields.push('subscriptionStatus = "exempt"');
+    if (roastery.storedIsOfficialSponsor !== true) roasteryMissingFields.push('isOfficialSponsor = true');
   }
-  return (
-    normalized.includes('محمصة طن بن') &&
-    (normalized.includes('الجملة') || normalized.includes('توريد') || normalized.includes('جملة'))
-  );
+  const roasteryNeedsPin = roasteryMissingFields.length > 0;
+
+  const normalizedSupplierId = supplierDocId && supplierDocId.trim() ? supplierDocId.trim() : null;
+  const supplier = normalizedSupplierId
+    ? suppliers.find((s) => s.id === normalizedSupplierId) || null
+    : null;
+  const supplierMissingFields: string[] = [];
+  if (supplier) {
+    if (supplier.storedOwnership !== 'claimed') supplierMissingFields.push('ownership = "claimed"');
+    if (supplier.storedSubscriptionStatus !== 'exempt') supplierMissingFields.push('subscriptionStatus = "exempt"');
+  }
+  const supplierNeedsPin = supplierMissingFields.length > 0;
+
+  return {
+    roasteryDocId: TONBON_ROASTERY_DOC_ID,
+    roasteryFound: Boolean(roastery),
+    roasteryNeedsPin,
+    roasteryMissingFields,
+    supplierDocId: supplier ? supplier.id : normalizedSupplierId,
+    supplierFound: Boolean(supplier),
+    supplierNeedsPin,
+    supplierMissingFields,
+    needsPin: roasteryNeedsPin || supplierNeedsPin,
+  };
+}
+
+/**
+ * Returns true only when a crop has a genuine uploaded photo (never the legacy generic red-bag asset).
+ */
+export function hasRealCropPhoto(photo?: string | null): boolean {
+  if (!photo) return false;
+  const trimmed = photo.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('specialty_crop_bag')) return false;
+  return true;
+}
+
+/**
+ * Returns true only when a roastery has a genuine cover photo.
+ */
+export function hasRealRoasteryCover(coverImage?: string | null): boolean {
+  if (!coverImage) return false;
+  const trimmed = coverImage.trim();
+  return trimmed.length > 0;
 }
 
 /**
@@ -1190,28 +1260,19 @@ export function buildCleanCropPayload(
     weightGrams,
     priceIQD,
     description: cleanStr(draft.description, 1000),
-    photo: cleanStr(draft.photo, 210000),
+    photo: hasRealCropPhoto(draft.photo) ? draft.photo.trim() : undefined,
     available: draft.available,
   };
 }
 
-export function isTonBonRoastery(roastery: Pick<Roastery, 'id' | 'name'>): boolean {
-  const n = (roastery.name || '').trim();
-  return roastery.id === 'r-tonbon' || n.includes('طن بن') || n.toLowerCase().includes('tonbon');
-}
-
 /**
- * Sorts roasteries so official sponsors always appear first (with TonBon Roastery prioritized first).
+ * Sorts roasteries so official sponsors (`isOfficialSponsor === true`) always appear first (Rule 10و: no name checks).
  */
 export function sortRoasteriesSponsorFirst(roasteries: Roastery[]): Roastery[] {
   return [...roasteries].sort((a, b) => {
     const aSponsor = a.isOfficialSponsor === true ? 1 : 0;
     const bSponsor = b.isOfficialSponsor === true ? 1 : 0;
-    if (bSponsor !== aSponsor) return bSponsor - aSponsor;
-    const aTonbon = isTonBonRoastery(a) ? 1 : 0;
-    const bTonbon = isTonBonRoastery(b) ? 1 : 0;
-    if (bTonbon !== aTonbon) return bTonbon - aTonbon;
-    return 0;
+    return bSponsor - aSponsor;
   });
 }
 

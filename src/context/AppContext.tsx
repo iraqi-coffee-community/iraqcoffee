@@ -154,6 +154,7 @@ import {
 import { SEED_CONFIG } from '../data/seed';
 import {
   adminApproveOwnershipClaimInTransaction,
+  adminPinTonBonRecordsInCloud,
   adminRejectOwnershipClaimInCloud,
   adminRequestInfoOwnershipClaimInCloud,
   adminRevokePlaceOwnershipInCloud,
@@ -178,6 +179,7 @@ import {
   isCafeOfferExpired,
   isContestClosed,
   isSubscriptionExemptPlace,
+  TONBON_ROASTERY_DOC_ID,
 } from '../lib/coffeeLogic';
 import {
   canManagePlace,
@@ -187,6 +189,7 @@ import {
   isPlaceOwnerOrManager,
 } from '../lib/ownershipLogic';
 import { isFirestoreReadRejectionError } from '../lib/pwaUpdateLogic';
+import { VISIT_CHECKIN_UNAVAILABLE_MESSAGE } from '../lib/visitCheckInLogic';
 import { getBaghdadDateIso } from '../lib/dateUtils';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
 import { isValidIraqCoords } from '../config/mapConfig';
@@ -272,6 +275,8 @@ interface AppContextValue {
   ownershipClaims: OwnershipClaim[];
   placeAuditLogs: PlaceAuditLog[];
   visitVerifications: VisitVerificationRecord[];
+  visitCheckInAvailable: boolean;
+  visitCheckInMissingEnvVars: string[];
   blockedUserIds: string[];
   config: AppConfig;
   unreadNotificationsCount: number;
@@ -517,6 +522,10 @@ interface AppContextValue {
     updatedRoasteries: number;
     preservedCount: number;
   } | null>;
+  adminPinTonBonRecords: (supplierDocId?: string | null) => Promise<{
+    pinnedRoastery: boolean;
+    pinnedSupplier: boolean;
+  } | null>;
   submitPlaceRemovalRequest: (
     entityType: PlaceEntityType,
     entityId: string,
@@ -692,6 +701,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [ownershipClaims, setOwnershipClaims] = useState<OwnershipClaim[]>([]);
   const [placeAuditLogs, setPlaceAuditLogs] = useState<PlaceAuditLog[]>([]);
   const [visitVerifications, setVisitVerifications] = useState<VisitVerificationRecord[]>([]);
+  const [visitCheckInAvailable, setVisitCheckInAvailable] = useState<boolean>(true);
+  const [visitCheckInMissingEnvVars, setVisitCheckInMissingEnvVars] = useState<string[]>([]);
   const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [config, setConfig] = useState<AppConfig>(SEED_CONFIG);
 
@@ -905,6 +916,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsub();
     };
   }, [hydrateFromFirestore]);
+
+  // Rule 11ز: Check /api/verify-visit availability (and fetch missing env var NAMES ONLY when caller is admin)
+  useEffect(() => {
+    if (!authReady) return;
+    let cancelled = false;
+    const checkStatus = async () => {
+      try {
+        const headers: Record<string, string> = {};
+        if (firebaseUser && adminProfile.isAdmin) {
+          const idToken = await firebaseUser.getIdToken().catch(() => '');
+          if (idToken) headers.Authorization = `Bearer ${idToken}`;
+        }
+        const resp = await fetch('/api/verify-visit', {
+          method: 'GET',
+          headers,
+          cache: 'no-store',
+        });
+        const ct = resp.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) {
+          if (!cancelled) {
+            setVisitCheckInAvailable(false);
+            setVisitCheckInMissingEnvVars([]);
+          }
+          return;
+        }
+        const data = await resp.json().catch(() => null);
+        if (cancelled) return;
+        if (data && typeof data.available === 'boolean') {
+          setVisitCheckInAvailable(data.available);
+          setVisitCheckInMissingEnvVars(
+            adminProfile.isAdmin && Array.isArray(data.missingEnvVars)
+              ? data.missingEnvVars.filter((v: unknown): v is string => typeof v === 'string')
+              : []
+          );
+        } else {
+          setVisitCheckInAvailable(false);
+          setVisitCheckInMissingEnvVars([]);
+        }
+      } catch {
+        if (!cancelled) {
+          setVisitCheckInAvailable(false);
+          setVisitCheckInMissingEnvVars([]);
+        }
+      }
+    };
+    void checkStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, adminProfile.isAdmin]);
 
   // Real-time onSnapshot listeners for public directory collections (unsubscribes cleanly on unmount)
   useEffect(() => {
@@ -1332,9 +1393,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateRoastery = async (id: string, patch: Partial<Roastery>): Promise<boolean> => {
     const user = requireSignedIn();
     if (!user) return false;
+    const existing = roasteries.find((r) => r.id === id);
+    const safePatch: Partial<Roastery> = { ...patch };
+    // Rule 10و: Only Super Admin can modify isOfficialSponsor or subscriptionStatus exempt
+    if (!adminProfile.isSuperAdmin) {
+      if ('isOfficialSponsor' in safePatch) {
+        if (Boolean(safePatch.isOfficialSponsor) !== Boolean(existing?.isOfficialSponsor)) {
+          showToast('تغيير صفة «الراعي الرسمي» مقتصر على الإدارة العليا فقط', 'error');
+          return false;
+        }
+        delete safePatch.isOfficialSponsor;
+      }
+      if (
+        'subscriptionStatus' in safePatch &&
+        (safePatch.subscriptionStatus === 'exempt' || existing?.subscriptionStatus === 'exempt') &&
+        safePatch.subscriptionStatus !== existing?.subscriptionStatus
+      ) {
+        showToast('الإعفاء من الاشتراك مقتصر على الإدارة العليا فقط', 'error');
+        return false;
+      }
+    }
     try {
-      await updateRoasteryInCloud(id, patch);
-      setRoasteries((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      await updateRoasteryInCloud(id, safePatch);
+      setRoasteries((prev) =>
+        prev.map((r) =>
+          r.id === id
+            ? {
+                ...r,
+                ...safePatch,
+                ...('isOfficialSponsor' in safePatch
+                  ? { storedIsOfficialSponsor: Boolean(safePatch.isOfficialSponsor) }
+                  : {}),
+                ...('subscriptionStatus' in safePatch
+                  ? { storedSubscriptionStatus: safePatch.subscriptionStatus }
+                  : {}),
+              }
+            : r
+        )
+      );
       showToast('تم تحديث بيانات المحمصة بنجاح');
       return true;
     } catch (err) {
@@ -2302,6 +2398,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const verifyVisitStamp: AppContextValue['verifyVisitStamp'] = async (payload) => {
+    if (!visitCheckInAvailable) {
+      return { ok: false, error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE, code: 'CHECKIN_UNAVAILABLE' };
+    }
     const user = requireSignedIn();
     if (!user) {
       return { ok: false, error: 'يرجى تسجيل الدخول أولاً لختم زيارتك.' };
@@ -2316,7 +2415,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
         body: JSON.stringify(payload),
       });
+      const ct = resp.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setVisitCheckInAvailable(false);
+        return { ok: false, error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE, code: 'CHECKIN_UNAVAILABLE' };
+      }
       const data = await resp.json().catch(() => ({}));
+      if (resp.status === 503 || data?.code === 'CHECKIN_UNAVAILABLE') {
+        setVisitCheckInAvailable(false);
+        return { ok: false, error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE, code: 'CHECKIN_UNAVAILABLE' };
+      }
       if (!resp.ok || !data?.ok) {
         const msg =
           typeof data?.error === 'string' && data.error
@@ -2346,9 +2454,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     } catch (err) {
       console.error('verifyVisitStamp failed:', err);
-      const msg = 'تعذّر الاتصال بخادم التحقق من الزيارة. تأكد من اتصالك بالإنترنت وحاول مجدداً.';
-      showToast(msg, 'error');
-      return { ok: false, error: msg };
+      const msg = VISIT_CHECKIN_UNAVAILABLE_MESSAGE;
+      return { ok: false, error: msg, code: 'CHECKIN_UNAVAILABLE' };
     }
   };
 
@@ -3214,6 +3321,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ) => {
     const neededPerm = entityType === 'supplier' ? 'manage_suppliers' : 'manage_roasteries';
     if (!requirePerm(neededPerm)) return false;
+    const currentPlace =
+      entityType === 'supplier'
+        ? suppliers.find((s) => s.id === id)
+        : roasteries.find((r) => r.id === id);
+    // Rule 10و: Only Super Admin can grant or revoke subscription exemption
+    const touchesExempt =
+      (patch.subscriptionStatus === 'exempt' || currentPlace?.subscriptionStatus === 'exempt') &&
+      patch.subscriptionStatus !== currentPlace?.subscriptionStatus;
+    if (touchesExempt && !adminProfile.isSuperAdmin) {
+      showToast('منح أو إلغاء الإعفاء من الاشتراك مقتصر على الإدارة العليا فقط', 'error');
+      return false;
+    }
     try {
       if (entityType === 'supplier') {
         await adminUpdateSupplierInCloud(id, patch);
@@ -3223,6 +3342,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? {
                   ...s,
                   subscriptionStatus: patch.subscriptionStatus,
+                  storedSubscriptionStatus: patch.subscriptionStatus,
                   monthlyPlanIQD: patch.monthlyPlanIQD,
                   subscriptionLabel: patch.subscriptionLabel || s.subscriptionLabel || 'شهرياً',
                   subscriptionEndsAt: patch.subscriptionEndsAt || s.subscriptionEndsAt,
@@ -3239,6 +3359,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? {
                   ...r,
                   subscriptionStatus: patch.subscriptionStatus,
+                  storedSubscriptionStatus: patch.subscriptionStatus,
                   monthlyPlanIQD: patch.monthlyPlanIQD,
                   subscriptionLabel: patch.subscriptionLabel || r.subscriptionLabel || 'شهرياً',
                   subscriptionEndsAt: patch.subscriptionEndsAt || r.subscriptionEndsAt,
@@ -4167,7 +4288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const prevOwnerUid = getPlaceOwnerUid(placeObj);
     const isExemptPlace =
       (entityType === 'supplier' || entityType === 'roastery') &&
-      isSubscriptionExemptPlace(entityType, placeObj);
+      isSubscriptionExemptPlace(entityType, placeObj as Supplier | Roastery);
     const startSupplierTrial =
       (entityType === 'supplier' || entityType === 'roastery') &&
       !isExemptPlace &&
@@ -4183,6 +4304,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         adminUid: user.uid,
         adminName,
         startSupplierTrial,
+        isExemptPlace,
       });
       if (entityType === 'cafe') {
         setCafes((prev) =>
@@ -4264,6 +4386,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : roasteries.find((r) => r.id === entityId);
     if (!placeObj) return false;
     const prevOwnerUid = getPlaceOwnerUid(placeObj);
+    const isExemptPlace =
+      (entityType === 'supplier' || entityType === 'roastery') &&
+      isSubscriptionExemptPlace(entityType, placeObj as Supplier | Roastery);
     try {
       await adminRevokePlaceOwnershipInCloud({
         entityType,
@@ -4271,6 +4396,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         entityName: placeObj.name,
         adminUid: user.uid,
         adminName,
+        isExemptPlace,
       });
       if (entityType === 'cafe') {
         setCafes((prev) =>
@@ -4680,6 +4806,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const adminPinTonBonRecords: AppContextValue['adminPinTonBonRecords'] = async (supplierDocId) => {
+    const user = requireSignedIn();
+    if (!user || !requireSuperAdmin()) return null;
+    const adminName = currentMember?.fullName || user.displayName || user.email || 'الإدارة العليا';
+    const targetRoastery = roasteries.find((r) => r.id === TONBON_ROASTERY_DOC_ID) || null;
+    const cleanSupId = (supplierDocId || '').trim() || null;
+    const targetSupplier = cleanSupId ? suppliers.find((s) => s.id === cleanSupId) || null : null;
+
+    const pinRoastery = Boolean(
+      targetRoastery &&
+        (targetRoastery.storedOwnership !== 'claimed' ||
+          targetRoastery.storedSubscriptionStatus !== 'exempt' ||
+          targetRoastery.storedIsOfficialSponsor !== true)
+    );
+    const pinSupplier = Boolean(
+      targetSupplier &&
+        (targetSupplier.storedOwnership !== 'claimed' ||
+          targetSupplier.storedSubscriptionStatus !== 'exempt')
+    );
+
+    if (!pinRoastery && !pinSupplier) {
+      showToast('سجلا طن بن مثبّتان بالفعل بالقيم المطلوبة');
+      return { pinnedRoastery: false, pinnedSupplier: false };
+    }
+
+    try {
+      const result = await adminPinTonBonRecordsInCloud({
+        roasteryDocId: TONBON_ROASTERY_DOC_ID,
+        supplierDocId: targetSupplier?.id || null,
+        adminUid: user.uid,
+        adminName,
+        pinRoastery,
+        pinSupplier,
+      });
+
+      if (result.pinnedRoastery) {
+        setRoasteries((prev) =>
+          prev.map((r) =>
+            r.id === TONBON_ROASTERY_DOC_ID
+              ? {
+                  ...r,
+                  ownership: 'claimed',
+                  storedOwnership: 'claimed',
+                  subscriptionStatus: 'exempt',
+                  storedSubscriptionStatus: 'exempt',
+                  isOfficialSponsor: true,
+                  storedIsOfficialSponsor: true,
+                }
+              : r
+          )
+        );
+      }
+      if (result.pinnedSupplier && targetSupplier) {
+        setSuppliers((prev) =>
+          prev.map((s) =>
+            s.id === targetSupplier.id
+              ? {
+                  ...s,
+                  ownership: 'claimed',
+                  storedOwnership: 'claimed',
+                  subscriptionStatus: 'exempt',
+                  storedSubscriptionStatus: 'exempt',
+                }
+              : s
+          )
+        );
+      }
+
+      showToast(
+        result.pinnedRoastery && result.pinnedSupplier
+          ? 'تم تثبيت سجلي محمصة طن بن والمجهّز بنجاح دون المساس بـ ownerUid'
+          : result.pinnedRoastery
+          ? 'تم تثبيت سجل محمصة طن بن بنجاح دون المساس بـ ownerUid'
+          : 'تم تثبيت سجل مجهّز طن بن بنجاح دون المساس بـ ownerUid'
+      );
+      return result;
+    } catch (err) {
+      console.error('adminPinTonBonRecords failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return null;
+    }
+  };
+
   const submitPlaceRemovalRequest: AppContextValue['submitPlaceRemovalRequest'] = async (
     entityType,
     entityId,
@@ -4897,6 +5106,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ownershipClaims,
     placeAuditLogs,
     visitVerifications,
+    visitCheckInAvailable,
+    visitCheckInMissingEnvVars,
     blockedUserIds,
     config,
     unreadNotificationsCount,
@@ -5010,6 +5221,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminCreatePlace,
     adminBulkImportPlacesCsv,
     adminRunOwnershipMigration,
+    adminPinTonBonRecords,
     submitPlaceRemovalRequest,
   };
 

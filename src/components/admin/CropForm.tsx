@@ -1,12 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Plus, Save, Trash2 } from 'lucide-react';
 import {
   buildCleanCropPayload,
   CROP_ROAST_LEVELS,
   CROP_SUITABLE_FOR_OPTIONS,
   CropFormDraft,
+  hasRealCropPhoto,
 } from '../../lib/coffeeLogic';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToStorage } from '../../lib/imageUpload';
 import { Crop, CropRoastLevel, CropSuitableFor } from '../../types';
 
 export function createEmptyCropDraft(): CropFormDraft {
@@ -42,7 +43,7 @@ export function cropToDraft(crop: Crop): CropFormDraft {
     weightGrams: crop.weightGrams !== undefined ? String(crop.weightGrams) : '',
     priceIQD: crop.priceIQD !== undefined ? String(crop.priceIQD) : '',
     description: crop.description || '',
-    photo: crop.photo || '',
+    photo: hasRealCropPhoto(crop.photo) ? crop.photo! : '',
     available: crop.available !== false,
   };
 }
@@ -72,16 +73,26 @@ export const CropForm: React.FC<CropFormProps> = ({
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    if (mode === 'edit' && initialCrop) {
+      setDraft(cropToDraft(initialCrop));
+    }
+  }, [mode, initialCrop?.id]);
+
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingPhoto(true);
     setError('');
     try {
-      const compressed = await compressImageFile(file, { maxWidth: 960, quality: 0.74 });
-      setDraft((prev) => ({ ...prev, photo: compressed }));
+      const uploadedUrl = await uploadImageToStorage(file, `crops/${roasteryId}`, {
+        maxWidth: 900,
+        maxHeight: 900,
+        quality: 0.84,
+      });
+      setDraft((prev) => ({ ...prev, photo: uploadedUrl }));
     } catch {
-      setError('تعذر ضغط الصورة، يرجى اختيار صورة أخرى.');
+      setError('تعذّر رفع أو معالجة الصورة، يرجى اختيار صورة أخرى.');
     } finally {
       setUploadingPhoto(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -342,7 +353,7 @@ export const CropForm: React.FC<CropFormProps> = ({
               <img
                 src={draft.photo}
                 alt="معاينة صورة المحصول"
-                className="w-12 h-12 rounded-lg object-cover border border-[#E6D8C6]"
+                className="w-16 h-16 aspect-square rounded-xl object-cover border border-[#E6D8C6]"
               />
               <button
                 type="button"

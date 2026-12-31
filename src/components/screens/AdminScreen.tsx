@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   BadgeCheck,
   Check,
@@ -10,6 +11,7 @@ import {
   ImagePlus,
   MapPin,
   Phone,
+  Pin,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -22,13 +24,14 @@ import { useApp } from '../../context/AppContext';
 import { ASSETS, EXPERT_SPECIALTIES, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
 import {
   ADMIN_PERMISSION_META,
+  evaluateTonBonPinStatus,
   formatIQD,
   generateMembersCsv,
   generateMembersExcelTsv,
   getAllowedAdminTabs,
   getPlaceSubscriptionInfo,
   isSubscriptionExemptPlace,
-  isTonBonRoastery,
+  TONBON_ROASTERY_DOC_ID,
 } from '../../lib/coffeeLogic';
 import {
   formatBaghdadDateTime,
@@ -68,6 +71,7 @@ function addMonthsToDateIso(baseIso: string, months: number): string {
 const PlaceSubscriptionRow: React.FC<{
   entityType: 'supplier' | 'roastery';
   place: Supplier | Roastery;
+  isSuperAdmin: boolean;
   onSave: (
     entityType: 'supplier' | 'roastery',
     id: string,
@@ -79,7 +83,7 @@ const PlaceSubscriptionRow: React.FC<{
       trialEndsAt?: string;
     }
   ) => void;
-}> = ({ entityType, place, onSave }) => {
+}> = ({ entityType, place, isSuperAdmin, onSave }) => {
   const info = getPlaceSubscriptionInfo(entityType, place);
   const isExempt = isSubscriptionExemptPlace(entityType, place);
   const [status, setStatus] = useState<PlaceSubscriptionStatus>(
@@ -138,9 +142,9 @@ const PlaceSubscriptionRow: React.FC<{
         </span>
       </div>
 
-      {isExempt ? (
+      {isExempt && !isSuperAdmin ? (
         <div className="p-2.5 rounded-lg bg-[#FFFDF9] border border-[#C49A3F]/50 text-xs text-[#6F4F0F] font-semibold">
-          الراعي الرسمي للمجتمع — معفى دائماً من نظام الاشتراك والانتهاء.
+          معفى من الاشتراك (التعديل مقتصر على الإدارة العليا فقط).
         </div>
       ) : (
         <>
@@ -157,7 +161,7 @@ const PlaceSubscriptionRow: React.FC<{
                 <option value="trial">تجربة مجانية (3 أشهر)</option>
                 <option value="active">اشتراك مفعّل</option>
                 <option value="expired">منتهي (إيقاف الإضافة فقط)</option>
-                <option value="exempt">معفى من الاشتراك</option>
+                {isSuperAdmin && <option value="exempt">معفى من الاشتراك (الإدارة العليا)</option>}
               </select>
             </div>
             <div>
@@ -268,6 +272,7 @@ export const AdminScreen: React.FC = () => {
     expertRequests,
     ownershipClaims,
     reports,
+    visitCheckInMissingEnvVars,
     config,
     adminSetMarketStatus,
     adminSetRoasteryStatus,
@@ -276,6 +281,7 @@ export const AdminScreen: React.FC = () => {
     adminSetSupplierStatus,
     adminResolveSupplierLocationProposal,
     adminUpdatePlaceSubscription,
+    adminPinTonBonRecords,
     adminSetConsultationStatus,
     adminApprovePremiumRequest,
     adminResolveReport,
@@ -304,6 +310,8 @@ export const AdminScreen: React.FC = () => {
   const [signingIn, setSigningIn] = useState(false);
   const [showUnifiedCreate, setShowUnifiedCreate] = useState(false);
   const [showCsvImport, setShowCsvImport] = useState(false);
+  const [pinningTonBon, setPinningTonBon] = useState(false);
+  const [selectedTonBonSupplierId, setSelectedTonBonSupplierId] = useState<string>('');
 
   useEffect(() => {
     if (allowedTabs.length > 0 && !allowedTabs.includes(tab)) {
@@ -323,9 +331,41 @@ export const AdminScreen: React.FC = () => {
   const [expertSpecsDraft, setExpertSpecsDraft] = useState<ExpertSpecialty[]>([]);
   const [expertRejectNotes, setExpertRejectNotes] = useState<Record<string, string>>({});
 
-  // TonBon & Content state
+  // Rule 10ز: Resolve TonBon records strictly by document ID (never by name)
+  const tonbonByDocId = useMemo(
+    () => roasteries.find((r) => r.id === TONBON_ROASTERY_DOC_ID) || null,
+    [roasteries]
+  );
+
+  // Auto-preselect TonBon supplier by matching ownerUid or existing exempt status (never by name)
+  useEffect(() => {
+    if (selectedTonBonSupplierId && suppliers.some((s) => s.id === selectedTonBonSupplierId)) return;
+    const bySameOwner = tonbonByDocId?.ownerUid
+      ? suppliers.filter((s) => s.ownerMemberId === tonbonByDocId.ownerUid)
+      : [];
+    if (bySameOwner.length === 1) {
+      setSelectedTonBonSupplierId(bySameOwner[0].id);
+      return;
+    }
+    const byExempt = suppliers.filter((s) => s.storedSubscriptionStatus === 'exempt');
+    if (byExempt.length === 1) {
+      setSelectedTonBonSupplierId(byExempt[0].id);
+    }
+  }, [suppliers, tonbonByDocId, selectedTonBonSupplierId]);
+
+  const selectedTonBonSupplier = useMemo(
+    () => (selectedTonBonSupplierId ? suppliers.find((s) => s.id === selectedTonBonSupplierId) || null : null),
+    [suppliers, selectedTonBonSupplierId]
+  );
+
+  const tonBonPinStatus = useMemo(
+    () => evaluateTonBonPinStatus(roasteries, suppliers, selectedTonBonSupplierId),
+    [roasteries, suppliers, selectedTonBonSupplierId]
+  );
+
+  // TonBon & Content state (strictly by doc ID or official sponsor flag)
   const tonbon =
-    roasteries.find((r) => isTonBonRoastery(r)) ||
+    tonbonByDocId ||
     roasteries.find((r) => r.isOfficialSponsor) ||
     roasteries[0];
   const [tbAbout, setTbAbout] = useState(tonbon?.about || '');
@@ -556,6 +596,122 @@ export const AdminScreen: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Rule 11ز: Admin alert listing ONLY missing Vercel env var names (never values) */}
+      {visitCheckInMissingEnvVars.length > 0 && (
+        <div
+          role="alert"
+          data-testid="admin-missing-vercel-env-alert"
+          className="rounded-2xl border border-[#8E1B1B]/35 bg-[#FBEAEA] p-4 space-y-2 text-xs text-[#2A1A14]"
+        >
+          <div className="flex items-center gap-2 font-bold text-[#8E1B1B]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>تنبيه إعدادات الختم (Vercel): توجد متغيرات بيئة ناقصة</span>
+          </div>
+          <p className="text-[#5A463B] leading-relaxed">
+            زر ختم الزيارة معطّل حالياً للمستخدمين («الختم غير متاح حالياً»). أضف المتغيرات التالية في إعدادات Vercel ثم أعد النشر:
+          </p>
+          <div className="flex flex-wrap gap-1.5" dir="ltr">
+            {visitCheckInMissingEnvVars.map((varName) => (
+              <code
+                key={varName}
+                className="px-2.5 py-1 rounded-lg bg-white border border-[#8E1B1B]/25 font-mono text-[11px] font-bold text-[#8E1B1B]"
+              >
+                {varName}
+              </code>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Rule 10ز: Super Admin only "تثبيت سجلي طن بن" button (visible ONLY when stored Firestore fields are missing) */}
+      {adminProfile.isSuperAdmin && tonBonPinStatus.needsPin && (
+        <div
+          data-testid="admin-pin-tonbon-card"
+          className="rounded-2xl border border-[#C49A3F] bg-[#FDF6E7] p-4 space-y-3 text-xs text-[#2A1A14]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-[#8E1B1B]">
+                <Pin className="w-4 h-4 shrink-0" />
+                <span>تثبيت سجلي طن بن في قاعدة البيانات</span>
+              </div>
+              <p className="text-[#5A463B] leading-relaxed">
+                بعض القيم المخزّنة ناقصة على سجلي طن بن. سيقوم هذا الإجراء بكتابة{' '}
+                <code className="px-1 bg-white rounded border border-[#E6D8C6]" dir="ltr">ownership=&quot;claimed&quot;</code>{' '}
+                و{' '}
+                <code className="px-1 bg-white rounded border border-[#E6D8C6]" dir="ltr">subscriptionStatus=&quot;exempt&quot;</code>{' '}
+                للسجلين، و{' '}
+                <code className="px-1 bg-white rounded border border-[#E6D8C6]" dir="ltr">isOfficialSponsor=true</code>{' '}
+                للمحمصة <strong>دون تعديل ownerUid</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-2.5 rounded-xl bg-white border border-[#E6D8C6] space-y-1">
+              <div className="font-bold text-[#2A1A14]">1. سجل المحمصة (بمعرّف المستند)</div>
+              <div className="font-mono text-[11px] text-[#7A675C]" dir="ltr">
+                {TONBON_ROASTERY_DOC_ID}
+              </div>
+              {tonbonByDocId ? (
+                tonBonPinStatus.roasteryMissingFields.length > 0 ? (
+                  <div className="text-[11px] text-[#8E1B1B] font-semibold">
+                    ناقص: {tonBonPinStatus.roasteryMissingFields.join('، ')}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-[#1E6B3A] font-semibold">مثبّت بالكامل</div>
+                )
+              ) : (
+                <div className="text-[11px] text-[#8E1B1B]">المستند غير محمّل حالياً</div>
+              )}
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-white border border-[#E6D8C6] space-y-1.5">
+              <div className="font-bold text-[#2A1A14]">2. سجل المجهّز (حدد معرّف المستند)</div>
+              <select
+                aria-label="اختر سجل مجهّز طن بن بمعرّف المستند"
+                value={selectedTonBonSupplierId}
+                onChange={(e) => setSelectedTonBonSupplierId(e.target.value)}
+                className="w-full min-h-[36px] rounded-lg border border-[#E6D8C6] bg-[#FFFDF9] px-2 text-[11px]"
+              >
+                <option value="">— اختر مستند المجهّز (اختياري إن لم يوجد) —</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.id})
+                  </option>
+                ))}
+              </select>
+              {selectedTonBonSupplier && (
+                tonBonPinStatus.supplierMissingFields.length > 0 ? (
+                  <div className="text-[11px] text-[#8E1B1B] font-semibold">
+                    ناقص: {tonBonPinStatus.supplierMissingFields.join('، ')}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-[#1E6B3A] font-semibold">مثبّت بالكامل</div>
+                )
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={pinningTonBon}
+            onClick={async () => {
+              setPinningTonBon(true);
+              try {
+                await adminPinTonBonRecords(selectedTonBonSupplierId || null);
+              } finally {
+                setPinningTonBon(false);
+              }
+            }}
+            className="min-h-[42px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Pin className="w-4 h-4" />
+            <span>{pinningTonBon ? 'جارٍ التثبيت...' : 'تثبيت سجلي طن بن'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Unified +Add Modal (All 12 sections) & CSV Import Modal */}
       {showUnifiedCreate && <AdminUnifiedCreateModal onClose={() => setShowUnifiedCreate(false)} />}
@@ -1464,6 +1620,7 @@ export const AdminScreen: React.FC = () => {
                     key={`${entityType}_${place.id}`}
                     entityType={entityType}
                     place={place}
+                    isSuperAdmin={adminProfile.isSuperAdmin}
                     onSave={adminUpdatePlaceSubscription}
                   />
                 ))}
@@ -1795,7 +1952,7 @@ export const AdminScreen: React.FC = () => {
                     about: tbAbout,
                     phone: tbPhone,
                     address: tbAddr,
-                    isOfficialSponsor: tbSponsor,
+                    ...(adminProfile.isSuperAdmin ? { isOfficialSponsor: tbSponsor } : {}),
                     logoText: tbLogoText,
                     logoImage: tbLogoImage,
                     coverImage: tbCoverImage,
@@ -1826,16 +1983,18 @@ export const AdminScreen: React.FC = () => {
                   placeholder="نبذة عن المحمصة"
                   className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
                 />
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#2A1A14] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={tbSponsor}
-                    onChange={(e) => setTbSponsor(e.target.checked)}
-                    className="w-4 h-4 accent-[#C49A3F]"
-                  />
-                  <Award className="w-4 h-4 text-[#C49A3F]" />
-                  <span>الراعي الرسمي (تظهر أولاً في دليل المحامص)</span>
-                </label>
+                {adminProfile.isSuperAdmin && (
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#2A1A14] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={tbSponsor}
+                      onChange={(e) => setTbSponsor(e.target.checked)}
+                      className="w-4 h-4 accent-[#C49A3F]"
+                    />
+                    <Award className="w-4 h-4 text-[#C49A3F]" />
+                    <span>الراعي الرسمي (تظهر أولاً في دليل المحامص — للإدارة العليا فقط)</span>
+                  </label>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                   <div className="p-2.5 rounded-xl bg-[#F6EDE0]/60 border border-[#E6D8C6] space-y-2">
@@ -1864,7 +2023,7 @@ export const AdminScreen: React.FC = () => {
                       </label>
                       {tbLogoImage && (
                         <>
-                          <img src={tbLogoImage} alt="شعار المحمصة" className="w-10 h-10 rounded-lg object-cover border border-[#E6D8C6]" />
+                          <img src={tbLogoImage} alt="شعار المحمصة" className="w-10 h-10 rounded-lg bg-white p-1 object-contain border border-[#E6D8C6]" />
                           <button
                             type="button"
                             onClick={() => setTbLogoImage('')}

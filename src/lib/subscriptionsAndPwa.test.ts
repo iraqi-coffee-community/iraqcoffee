@@ -2,20 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CAFE_FREE_MAX_ACTIVE_OFFERS,
+  TONBON_ROASTERY_DOC_ID,
   computeSubscriptionReminderMilestone,
   computeTop10Cafes,
+  evaluateTonBonPinStatus,
   getPlaceSubscriptionInfo,
   getRoasterySubscriptionInfo,
   getSupplierSubscriptionInfo,
+  hasRealCropPhoto,
+  hasRealRoasteryCover,
   isSubscriptionExemptPlace,
+  sortRoasteriesSponsorFirst,
 } from './coffeeLogic';
 import {
+  claimLegacyReloadSlot,
   isFirestoreReadRejectionError,
   shouldAutoActivateServiceWorker,
 } from './pwaUpdateLogic';
 import { Cafe, Roastery, Supplier } from '../types';
 
-test('10ب.أ: shouldAutoActivateServiceWorker auto-activates legacy clients and stays waiting for prompt-capable clients', () => {
+test('10ب.أ & 10هـ: shouldAutoActivateServiceWorker & claimLegacyReloadSlot prevent SW deadlock and duplicate reloads', () => {
   // No open windows -> safe to activate immediately
   assert.equal(shouldAutoActivateServiceWorker(0, []), true);
   // Legacy clients that do not reply or reply false -> auto-activate to escape stuck SW
@@ -28,6 +34,13 @@ test('10ب.أ: shouldAutoActivateServiceWorker auto-activates legacy clients and
     shouldAutoActivateServiceWorker(2, [{ supportsUpdatePrompt: false }, { supportsUpdatePrompt: true }]),
     false
   );
+
+  // 10هـ: Each window client is reloaded at most once
+  const reloaded = new Set<string>();
+  assert.equal(claimLegacyReloadSlot(reloaded, 'client-1'), true);
+  assert.equal(claimLegacyReloadSlot(reloaded, 'client-1'), false);
+  assert.equal(claimLegacyReloadSlot(reloaded, 'client-2'), true);
+  assert.equal(claimLegacyReloadSlot(reloaded, ''), false);
 });
 
 test('10ب.ج: isFirestoreReadRejectionError detects permission-denied and rule-rejection errors accurately', () => {
@@ -147,9 +160,10 @@ test('10ج.و / 10ج.ز / 10ج.ح / 10ج.ي: Unified Roastery & Supplier subscri
   assert.equal(sInfo.expiryDate, '2026-09-15');
 });
 
-test('10ج.ل: TonBon Roastery and TonBon Wholesale Supplier are ALWAYS exempt from subscription and expiry', () => {
-  const tonBonRoastery: Roastery = {
-    id: 'r_tonbon',
+test('10و: Subscription exemption depends ONLY on subscriptionStatus="exempt" or isOfficialSponsor=true (NEVER on place name)', () => {
+  // Official sponsor roastery -> exempt
+  const sponsorRoastery: Roastery = {
+    id: TONBON_ROASTERY_DOC_ID,
     name: 'محمصة طن بن',
     city: 'بغداد',
     about: 'الراعي الرسمي',
@@ -158,19 +172,32 @@ test('10ج.ل: TonBon Roastery and TonBon Wholesale Supplier are ALWAYS exempt f
     address: 'بغداد',
     logoText: 'طن بن',
     isOfficialSponsor: true,
-    subscriptionStatus: 'expired', // Even if mistakenly marked expired, TonBon stays exempt
+    subscriptionStatus: 'expired',
     trialEndsAt: '2020-01-01',
     status: 'approved',
     createdAt: '2025-01-01',
   };
-  assert.equal(isSubscriptionExemptPlace('roastery', tonBonRoastery), true);
-  const rInfo = getPlaceSubscriptionInfo('roastery', tonBonRoastery, '2026-06-15');
+  assert.equal(isSubscriptionExemptPlace('roastery', sponsorRoastery), true);
+  const rInfo = getPlaceSubscriptionInfo('roastery', sponsorRoastery, '2026-06-15');
   assert.equal(rInfo.status, 'exempt');
   assert.equal(rInfo.isExempt, true);
   assert.equal(rInfo.canAddContent, true);
   assert.equal(rInfo.reminderMilestone, null);
 
-  const tonBonWholesale: Supplier = {
+  // Place named "محمصة طن بن" WITHOUT isOfficialSponsor or subscriptionStatus="exempt" is NOT exempt!
+  const impostorRoastery: Roastery = {
+    ...sponsorRoastery,
+    id: 'r_fake_name',
+    isOfficialSponsor: false,
+    subscriptionStatus: 'expired',
+  };
+  assert.equal(isSubscriptionExemptPlace('roastery', impostorRoastery), false);
+  const fakeRInfo = getPlaceSubscriptionInfo('roastery', impostorRoastery, '2026-06-15');
+  assert.equal(fakeRInfo.status, 'expired');
+  assert.equal(fakeRInfo.canAddContent, false);
+
+  // Supplier with subscriptionStatus="exempt" -> exempt
+  const exemptSupplier: Supplier = {
     id: 's_tonbon_wholesale',
     name: 'محمصة طن بن – توريد الجملة',
     category: 'بن ومحاصيل',
@@ -178,17 +205,80 @@ test('10ج.ل: TonBon Roastery and TonBon Wholesale Supplier are ALWAYS exempt f
     about: 'توريد الجملة',
     contact: '07700000000',
     monthlyPlanIQD: 0,
-    subscriptionStatus: 'expired',
+    subscriptionStatus: 'exempt',
     trialEndsAt: '2020-01-01',
     status: 'approved',
     createdAt: '2025-01-01',
   };
-  assert.equal(isSubscriptionExemptPlace('supplier', tonBonWholesale), true);
-  const sInfo = getPlaceSubscriptionInfo('supplier', tonBonWholesale, '2026-06-15');
+  assert.equal(isSubscriptionExemptPlace('supplier', exemptSupplier), true);
+  const sInfo = getPlaceSubscriptionInfo('supplier', exemptSupplier, '2026-06-15');
   assert.equal(sInfo.status, 'exempt');
   assert.equal(sInfo.isExempt, true);
   assert.equal(sInfo.canAddContent, true);
   assert.equal(sInfo.reminderMilestone, null);
+
+  // Supplier merely named "محمصة طن بن – توريد الجملة" with subscriptionStatus="expired" is NOT exempt!
+  const nonExemptSupplier: Supplier = {
+    ...exemptSupplier,
+    id: 's_fake_name',
+    subscriptionStatus: 'expired',
+  };
+  assert.equal(isSubscriptionExemptPlace('supplier', nonExemptSupplier), false);
+  assert.equal(getPlaceSubscriptionInfo('supplier', nonExemptSupplier, '2026-06-15').status, 'expired');
+
+  // Roastery sorting places official sponsors first strictly by isOfficialSponsor flag
+  const sorted = sortRoasteriesSponsorFirst([impostorRoastery, sponsorRoastery]);
+  assert.equal(sorted[0].id, TONBON_ROASTERY_DOC_ID);
+});
+
+test('10ز: evaluateTonBonPinStatus detects missing stored Firestore fields strictly by document ID', () => {
+  const missingRoastery = {
+    id: TONBON_ROASTERY_DOC_ID,
+    storedOwnership: undefined,
+    storedSubscriptionStatus: undefined,
+    storedIsOfficialSponsor: undefined,
+  };
+  const missingSupplier = {
+    id: 'sup_tonbon_1',
+    storedOwnership: 'unclaimed' as const,
+    storedSubscriptionStatus: 'trial' as const,
+  };
+
+  const beforePin = evaluateTonBonPinStatus([missingRoastery], [missingSupplier], 'sup_tonbon_1');
+  assert.equal(beforePin.roasteryFound, true);
+  assert.equal(beforePin.roasteryNeedsPin, true);
+  assert.equal(beforePin.supplierFound, true);
+  assert.equal(beforePin.supplierNeedsPin, true);
+  assert.equal(beforePin.needsPin, true);
+
+  const pinnedRoastery = {
+    id: TONBON_ROASTERY_DOC_ID,
+    storedOwnership: 'claimed' as const,
+    storedSubscriptionStatus: 'exempt' as const,
+    storedIsOfficialSponsor: true,
+  };
+  const pinnedSupplier = {
+    id: 'sup_tonbon_1',
+    storedOwnership: 'claimed' as const,
+    storedSubscriptionStatus: 'exempt' as const,
+  };
+
+  const afterPin = evaluateTonBonPinStatus([pinnedRoastery], [pinnedSupplier], 'sup_tonbon_1');
+  assert.equal(afterPin.roasteryNeedsPin, false);
+  assert.equal(afterPin.supplierNeedsPin, false);
+  assert.equal(afterPin.needsPin, false);
+});
+
+test('Images: hasRealCropPhoto rejects legacy generic red bag and empty strings; hasRealRoasteryCover validates real covers', () => {
+  assert.equal(hasRealCropPhoto(''), false);
+  assert.equal(hasRealCropPhoto(undefined), false);
+  assert.equal(hasRealCropPhoto('/assets/specialty_crop_bag.png'), false);
+  assert.equal(hasRealCropPhoto('https://firebasestorage.googleapis.com/v0/b/x/o/crops%2Fr1%2Fa.webp?alt=media'), true);
+  assert.equal(hasRealCropPhoto('data:image/webp;base64,AAAA'), true);
+
+  assert.equal(hasRealRoasteryCover(''), false);
+  assert.equal(hasRealRoasteryCover('   '), false);
+  assert.equal(hasRealRoasteryCover('https://firebasestorage.googleapis.com/v0/b/x/o/roasteries%2Fr1%2Fcover.webp'), true);
 });
 
 test('10ج.ط: computeSubscriptionReminderMilestone triggers at 14 days and 3 days without duplicate triggers', () => {

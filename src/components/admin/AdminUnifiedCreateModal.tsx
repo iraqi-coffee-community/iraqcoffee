@@ -10,7 +10,7 @@ import {
   SUPPLIER_CATEGORIES,
 } from '../../lib/constants';
 import { getBaghdadDateIso } from '../../lib/dateUtils';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToStorage } from '../../lib/imageUpload';
 import {
   BrewMethod,
   CafeType,
@@ -177,8 +177,18 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, { maxWidth: 1000, maxHeight: 1000, quality: 0.76 });
-    setter(compressed);
+    const folder =
+      kind === 'crop'
+        ? `crops/${roasteryId || 'general'}`
+        : kind === 'roastery'
+        ? 'roasteries/new'
+        : `places/${kind}/new`;
+    const uploaded = await uploadImageToStorage(file, folder, {
+      maxWidth: 1000,
+      maxHeight: 1000,
+      quality: 0.82,
+    });
+    setter(uploaded);
   };
 
   const parseCoords = (): { lat?: number; lng?: number; invalid?: boolean } => {

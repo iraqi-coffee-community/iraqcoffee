@@ -108,6 +108,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     adminToggleHideCafeRating,
     addJournalEntry,
     addJob,
+    visitCheckInAvailable,
     verifyVisitStamp,
     getOrCreatePlaceQrCode,
     rotatePlaceQrCode,
@@ -598,7 +599,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
               </div>
               <button
                 type="button"
+                disabled={!visitCheckInAvailable}
                 onClick={() => {
+                  if (!visitCheckInAvailable) return;
                   if (!currentMember || !firebaseUser) {
                     setAuthModalOpen(true);
                     return;
@@ -606,10 +609,14 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                   setInitialQrToken(null);
                   setCheckInModalOpen(true);
                 }}
-                className="min-h-[44px] px-4 rounded-xl text-xs font-bold border bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414] flex items-center gap-1.5 transition-colors"
+                className={`min-h-[44px] px-4 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
+                  visitCheckInAvailable
+                    ? 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
+                    : 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
+                }`}
               >
                 <Stamp className="w-4 h-4" />
-                <span>اختم زيارتي</span>
+                <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
               </button>
             </div>
           </div>
@@ -1438,7 +1445,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </div>
             <button
               type="button"
+              disabled={!visitCheckInAvailable}
               onClick={() => {
+                if (!visitCheckInAvailable) return;
                 if (!currentMember || !firebaseUser) {
                   setAuthModalOpen(true);
                   return;
@@ -1446,10 +1455,14 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 setInitialQrToken(null);
                 setCheckInModalOpen(true);
               }}
-              className="min-h-[42px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#6F1414]"
+              className={`min-h-[42px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 ${
+                visitCheckInAvailable
+                  ? 'bg-[#8E1B1B] text-white hover:bg-[#6F1414]'
+                  : 'bg-[#E6D8C6] text-[#7A675C] cursor-not-allowed'
+              }`}
             >
               <Stamp className="w-4 h-4" />
-              <span>اختم زيارتي</span>
+              <span>{visitCheckInAvailable ? 'اختم زيارتي' : 'الختم غير متاح حالياً'}</span>
             </button>
           </div>
         ) : (
@@ -1943,6 +1956,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         {checkInModalOpen && (
           <VisitCheckInModal
             open={checkInModalOpen}
+            available={visitCheckInAvailable}
             targetType="cafe"
             targetId={selectedCafe.id}
             targetName={selectedCafe.name}

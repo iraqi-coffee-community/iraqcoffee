@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import {
   registerForceAppUpdateHandler,
+  SW_LEGACY_RELOAD_GUARD_KEY,
+  SW_LEGACY_TRANSITION_APPLIED_TYPE,
   SW_PROMPT_HANDSHAKE_TYPE,
   SW_SKIP_WAITING_TYPE,
 } from '../lib/pwaUpdateLogic';
@@ -45,9 +47,20 @@ export function usePWAUpdate() {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
     // Reply immediately to the installing SW capability probe (10ب.أ)
+    // and guard against duplicate reloads on legacy transition (10هـ)
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type === SW_PROMPT_HANDSHAKE_TYPE && event.ports?.[0]) {
         event.ports[0].postMessage({ supportsUpdatePrompt: true });
+      } else if (event.data?.type === SW_LEGACY_TRANSITION_APPLIED_TYPE) {
+        try {
+          if (window.sessionStorage.getItem(SW_LEGACY_RELOAD_GUARD_KEY) === '1') {
+            return;
+          }
+          window.sessionStorage.setItem(SW_LEGACY_RELOAD_GUARD_KEY, '1');
+        } catch {
+          // ignore storage quota/privacy mode errors
+        }
+        window.location.reload();
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);

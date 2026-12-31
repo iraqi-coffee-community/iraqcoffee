@@ -5,9 +5,20 @@
 export const SW_PROMPT_HANDSHAKE_TYPE = 'IQC_SW_PROMPT_HANDSHAKE';
 export const SW_SKIP_WAITING_TYPE = 'SKIP_WAITING';
 export const SW_LEGACY_TRANSITION_APPLIED_TYPE = 'IQC_SW_LEGACY_TRANSITION_APPLIED';
+export const SW_LEGACY_RELOAD_GUARD_KEY = 'iqc_sw_legacy_reload_once_v1';
 
 export interface SwHandshakeResponse {
   supportsUpdatePrompt?: boolean;
+}
+
+/**
+ * Rule 10هـ: Ensures each open window client is reloaded at most once after
+ * legacy SW activation completes, preventing reload loops.
+ */
+export function claimLegacyReloadSlot(reloadedClientIds: Set<string>, clientId: string): boolean {
+  if (!clientId || reloadedClientIds.has(clientId)) return false;
+  reloadedClientIds.add(clientId);
+  return true;
 }
 
 /**

@@ -1,0 +1,34 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /crops/{roasteryId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    match /roasteries/{roasteryId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    match /places/{entityType}/{entityId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -316,18 +316,25 @@ export interface AuthenticatedPayload {
 
 const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
   const name = String(d.name || '');
-  const isTonBon = id === 'r-tonbon' || name.includes('طن بن') || name.toLowerCase().includes('tonbon');
-  const isOfficialSponsor =
-    typeof d.isOfficialSponsor === 'boolean' ? d.isOfficialSponsor : isTonBon;
+  const storedIsOfficialSponsor = typeof d.isOfficialSponsor === 'boolean' ? d.isOfficialSponsor : undefined;
+  const isOfficialSponsor = d.isOfficialSponsor === true;
   const ownerUid = typeof d.ownerUid === 'string' && d.ownerUid.trim() ? d.ownerUid.trim() : null;
-  const ownership =
+  const storedOwnership =
     d.ownership === 'unclaimed' || d.ownership === 'claim_pending' || d.ownership === 'claimed'
       ? (d.ownership as PlaceOwnershipStatus)
-      : ownerUid
-      ? 'claimed'
-      : 'unclaimed';
+      : undefined;
+  const ownership: PlaceOwnershipStatus =
+    storedOwnership ?? (ownerUid ? 'claimed' : 'unclaimed');
+  const storedSubscriptionStatus =
+    d.subscriptionStatus === 'unclaimed' ||
+    d.subscriptionStatus === 'trial' ||
+    d.subscriptionStatus === 'active' ||
+    d.subscriptionStatus === 'expired' ||
+    d.subscriptionStatus === 'exempt'
+      ? (d.subscriptionStatus as PlaceSubscriptionStatus)
+      : undefined;
   const defaultSub: PlaceSubscriptionStatus =
-    isOfficialSponsor || isTonBon ? 'exempt' : ownership === 'claimed' ? 'trial' : 'unclaimed';
+    isOfficialSponsor ? 'exempt' : ownership === 'claimed' ? 'trial' : 'unclaimed';
   const lat = typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined;
   const lng = typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined;
   const proposedLat =
@@ -357,12 +364,15 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
     managers: Array.isArray(d.managers) ? d.managers.map(String).slice(0, 3) : [],
     claimedAt: d.claimedAt ? String(d.claimedAt) : undefined,
     monthlyPlanIQD: typeof d.monthlyPlanIQD === 'number' ? d.monthlyPlanIQD : 0,
-    subscriptionStatus: (d.subscriptionStatus || defaultSub) as PlaceSubscriptionStatus,
+    subscriptionStatus: storedSubscriptionStatus ?? defaultSub,
     trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
     subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
     subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
     reminder14SentFor: d.reminder14SentFor ? String(d.reminder14SentFor) : undefined,
     reminder3SentFor: d.reminder3SentFor ? String(d.reminder3SentFor) : undefined,
+    storedOwnership,
+    storedSubscriptionStatus,
+    storedIsOfficialSponsor,
     status: (d.status || 'approved') as Roastery['status'],
     createdAt: toIsoDate(d.createdAt),
   };
@@ -385,6 +395,12 @@ const mapCrop = (id: string, d: Record<string, unknown>): Crop => {
     typeof d.weightGrams === 'number' && Number.isFinite(d.weightGrams) && d.weightGrams > 0
       ? d.weightGrams
       : undefined;
+  const altitude =
+    typeof d.altitude === 'number' && Number.isFinite(d.altitude)
+      ? `${d.altitude} م`
+      : cleanOptStr(d.altitude);
+  const rawPhoto = cleanOptStr(d.photo);
+  const photo = rawPhoto && !rawPhoto.includes('specialty_crop_bag') ? rawPhoto : undefined;
   return {
     id,
     roasteryId: String(d.roasteryId || ''),
@@ -393,14 +409,14 @@ const mapCrop = (id: string, d: Record<string, unknown>): Crop => {
     region: cleanOptStr(d.region),
     process: cleanOptStr(d.process),
     variety: cleanOptStr(d.variety),
-    altitude: cleanOptStr(d.altitude),
+    altitude,
     roastLevel: cleanOptStr(d.roastLevel) as CropRoastLevel | undefined,
     suitableFor: cleanOptStr(d.suitableFor) as CropSuitableFor | undefined,
     tastingNotes: notes.length > 0 ? notes : undefined,
     priceIQD,
     weightGrams,
     description: cleanOptStr(d.description),
-    photo: cleanOptStr(d.photo),
+    photo,
     available: d.available !== false,
   };
 };
@@ -493,21 +509,23 @@ const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => {
 
 const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => {
   const name = String(d.name || '');
-  const isTonBonWholesale =
-    name.includes('محمصة طن بن') &&
-    (name.includes('الجملة') || name.includes('توريد') || name.includes('جملة'));
   const ownerUid = typeof d.ownerUid === 'string' && d.ownerUid.trim() ? d.ownerUid.trim() : null;
-  const ownership =
+  const storedOwnership =
     d.ownership === 'unclaimed' || d.ownership === 'claim_pending' || d.ownership === 'claimed'
       ? (d.ownership as PlaceOwnershipStatus)
-      : ownerUid
-      ? 'claimed'
-      : 'unclaimed';
-  const defaultSub: PlaceSubscriptionStatus = isTonBonWholesale
-    ? 'exempt'
-    : ownership === 'claimed'
-    ? 'trial'
-    : 'unclaimed';
+      : undefined;
+  const ownership: PlaceOwnershipStatus =
+    storedOwnership ?? (ownerUid ? 'claimed' : 'unclaimed');
+  const storedSubscriptionStatus =
+    d.subscriptionStatus === 'unclaimed' ||
+    d.subscriptionStatus === 'trial' ||
+    d.subscriptionStatus === 'active' ||
+    d.subscriptionStatus === 'expired' ||
+    d.subscriptionStatus === 'exempt'
+      ? (d.subscriptionStatus as PlaceSubscriptionStatus)
+      : undefined;
+  const defaultSub: PlaceSubscriptionStatus =
+    ownership === 'claimed' ? 'trial' : 'unclaimed';
   return {
     id,
     name,
@@ -527,12 +545,14 @@ const mapSupplierBase = (id: string, d: Record<string, unknown>): Supplier => {
     proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
     proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
     monthlyPlanIQD: Number(d.monthlyPlanIQD || 0),
-    subscriptionStatus: (d.subscriptionStatus || defaultSub) as PlaceSubscriptionStatus,
+    subscriptionStatus: storedSubscriptionStatus ?? defaultSub,
     trialEndsAt: d.trialEndsAt ? String(d.trialEndsAt) : undefined,
     subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
     subscriptionLabel: d.subscriptionLabel ? String(d.subscriptionLabel) : undefined,
     reminder14SentFor: d.reminder14SentFor ? String(d.reminder14SentFor) : undefined,
     reminder3SentFor: d.reminder3SentFor ? String(d.reminder3SentFor) : undefined,
+    storedOwnership,
+    storedSubscriptionStatus,
     posts: [],
     status: (d.status || 'approved') as Supplier['status'],
     createdAt: toIsoDate(d.createdAt),
@@ -1633,7 +1653,14 @@ export async function createCropInCloud(uid: string, crop: Crop): Promise<void> 
         priceIQD,
         weightGrams,
         description: optStr(crop.description, 1000),
-        photo: optStr(crop.photo, 210000),
+        photo: (() => {
+          const p = (crop.photo || '').trim();
+          if (!p || p.includes('specialty_crop_bag')) return undefined;
+          if (p.length > 205000) {
+            throw new Error('حجم الصورة يتجاوز الحد المسموح. يرجى اختيار صورة أصغر.');
+          }
+          return p;
+        })(),
         available: crop.available !== false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1677,7 +1704,16 @@ export async function updateCropInCloud(id: string, patch: Partial<Crop>): Promi
           : deleteField();
     }
     if ('description' in patch) setOrDeleteStr('description', patch.description, 1000, update);
-    if ('photo' in patch) setOrDeleteStr('photo', patch.photo, 210000, update);
+    if ('photo' in patch) {
+      const p = (patch.photo || '').trim();
+      if (!p || p.includes('specialty_crop_bag')) {
+        update.photo = deleteField();
+      } else if (p.length > 205000) {
+        throw new Error('حجم الصورة يتجاوز الحد المسموح. يرجى اختيار صورة أصغر.');
+      } else {
+        update.photo = p;
+      }
+    }
     if (patch.available !== undefined) update.available = Boolean(patch.available);
     await updateDoc(doc(db, 'crops', safeId), update);
   } catch (error) {

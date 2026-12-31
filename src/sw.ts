@@ -9,6 +9,7 @@ import {
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkOnly } from 'workbox-strategies';
 import {
+  claimLegacyReloadSlot,
   shouldAutoActivateServiceWorker,
   SW_LEGACY_TRANSITION_APPLIED_TYPE,
   SW_PROMPT_HANDSHAKE_TYPE,
@@ -21,6 +22,7 @@ declare let self: ServiceWorkerGlobalScope & {
 };
 
 let activatedViaLegacyTransition = false;
+const legacyReloadedClientIds = new Set<string>();
 
 // Clean stale precaches from earlier releases and precache the current Vite build
 cleanupOutdatedCaches();
@@ -96,6 +98,34 @@ function probeClientPromptSupport(client: WindowClient, timeoutMs = 600): Promis
   });
 }
 
+function reloadLegacyWindowClientsOnce(): void {
+  self.clients
+    .matchAll({ type: 'window', includeUncontrolled: false })
+    .then((windowClients) => {
+      for (const client of windowClients) {
+        if (!claimLegacyReloadSlot(legacyReloadedClientIds, client.id)) {
+          continue;
+        }
+        try {
+          client.postMessage({ type: SW_LEGACY_TRANSITION_APPLIED_TYPE });
+        } catch {
+          // ignore postMessage errors on restricted windows
+        }
+        try {
+          if ('navigate' in client && typeof client.navigate === 'function') {
+            // Fire-and-forget strictly outside activate waitUntil (Rule 10هـ)
+            void client.navigate(client.url).catch(() => {});
+          }
+        } catch {
+          // ignore navigation errors on unfocused/restricted windows
+        }
+      }
+    })
+    .catch(() => {
+      // ignore matchAll errors
+    });
+}
+
 // Rule 10ب.أ: Auto-activate if existing open clients are legacy versions that do NOT support the update prompt;
 // otherwise remain waiting for explicit user confirmation ("حدّث الآن" -> SKIP_WAITING).
 self.addEventListener('install', (event) => {
@@ -116,28 +146,24 @@ self.addEventListener('install', (event) => {
   );
 });
 
+// Rule 10هـ (CRITICAL): Keep ONLY clients.claim() inside event.waitUntil().
+// Never await client.navigate() inside waitUntil (prevents activation deadlock).
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    (async () => {
-      await self.clients.claim();
-      if (activatedViaLegacyTransition) {
-        activatedViaLegacyTransition = false;
-        const windowClients = await self.clients.matchAll({ type: 'window' });
-        await Promise.all(
-          windowClients.map(async (client) => {
-            try {
-              client.postMessage({ type: SW_LEGACY_TRANSITION_APPLIED_TYPE });
-              if ('navigate' in client && typeof client.navigate === 'function') {
-                await client.navigate(client.url);
-              }
-            } catch {
-              // ignore navigation errors on unfocused/restricted windows
-            }
-          })
-        );
-      }
-    })()
-  );
+  const shouldReloadLegacy = activatedViaLegacyTransition;
+  activatedViaLegacyTransition = false;
+
+  const claimPromise = self.clients.claim();
+  event.waitUntil(claimPromise);
+
+  if (shouldReloadLegacy) {
+    claimPromise
+      .then(() => {
+        setTimeout(() => {
+          reloadLegacyWindowClientsOnce();
+        }, 0);
+      })
+      .catch(() => {});
+  }
 });
 
 // Normal prompt mode: activate immediately when user clicks "حدّث الآن"

@@ -17,6 +17,7 @@ import { isValidIraqCoords } from '../../config/mapConfig';
 import {
   describeGeolocationErrorArabic,
   parsePlaceQrPayload,
+  VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
   VISIT_MAX_ACCURACY_METERS,
   VISIT_MAX_DISTANCE_METERS,
   VisitTargetType,
@@ -33,6 +34,7 @@ export interface VerifyVisitResult {
 
 export interface VisitCheckInModalProps {
   open: boolean;
+  available?: boolean;
   targetType: VisitTargetType;
   targetId: string;
   targetName: string;
@@ -59,6 +61,7 @@ export interface VisitCheckInModalProps {
  */
 export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
   open,
+  available = true,
   targetType,
   targetId,
   targetName,
@@ -231,8 +234,13 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
 
         if (!result.ok) {
           setStatus('error');
-          setErrorTitle('تعذّر إتمام ختم الزيارة');
-          setErrorBody(result.error || 'لم نستطع التحقق من موقعك حالياً.');
+          if (result.code === 'CHECKIN_UNAVAILABLE') {
+            setErrorTitle(VISIT_CHECKIN_UNAVAILABLE_MESSAGE);
+            setErrorBody('يرجى المحاولة لاحقاً.');
+          } else {
+            setErrorTitle('تعذّر إتمام ختم الزيارة');
+            setErrorBody(result.error || 'لم نستطع التحقق من موقعك حالياً.');
+          }
           return;
         }
 
@@ -431,39 +439,52 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
           {/* Action Buttons */}
           {status !== 'success' && (
             <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
-                onClick={() => void runGpsCheckIn()}
-                className="w-full min-h-[48px] px-4 rounded-xl bg-[#8E1B1B] text-white text-sm font-bold hover:bg-[#6F1414] disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {status === 'error' ? (
-                  <>
-                    <RefreshCw className="w-4 h-4" />
-                    <span>إعادة المحاولة وختم الزيارة</span>
-                  </>
-                ) : (
-                  <>
-                    <MapPin className="w-4 h-4" />
-                    <span>
-                      {qrToken ? 'تأكيد الموقع وتوثيق «زيارة مؤكدة»' : 'اختم زيارتي بالموقع الحالي'}
-                    </span>
-                  </>
-                )}
-              </button>
-
-              {!scannerOpen && (
+              {!available ? (
                 <button
                   type="button"
-                  disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
-                  onClick={() => void startQrScanner()}
-                  className="w-full min-h-[46px] px-4 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] text-xs font-bold hover:bg-[#F6E6C2] disabled:opacity-50 flex items-center justify-center gap-2"
+                  disabled
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#E6D8C6] text-[#7A675C] text-sm font-bold cursor-not-allowed flex items-center justify-center gap-2"
                 >
-                  {qrToken ? <Camera className="w-4 h-4 text-[#8E1B1B]" /> : <QrCode className="w-4 h-4 text-[#8E1B1B]" />}
-                  <span>
-                    {qrToken ? 'إعادة مسح رمز QR' : 'امسح رمز QR داخل المكان («زيارة مؤكدة»)'}
-                  </span>
+                  <Stamp className="w-4 h-4" />
+                  <span>{VISIT_CHECKIN_UNAVAILABLE_MESSAGE}</span>
                 </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
+                    onClick={() => void runGpsCheckIn()}
+                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#8E1B1B] text-white text-sm font-bold hover:bg-[#6F1414] disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {status === 'error' ? (
+                      <>
+                        <RefreshCw className="w-4 h-4" />
+                        <span>إعادة المحاولة وختم الزيارة</span>
+                      </>
+                    ) : (
+                      <>
+                        <MapPin className="w-4 h-4" />
+                        <span>
+                          {qrToken ? 'تأكيد الموقع وتوثيق «زيارة مؤكدة»' : 'اختم زيارتي بالموقع الحالي'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {!scannerOpen && (
+                    <button
+                      type="button"
+                      disabled={!hasValidPlaceLocation || status === 'locating' || status === 'verifying'}
+                      onClick={() => void startQrScanner()}
+                      className="w-full min-h-[46px] px-4 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] text-xs font-bold hover:bg-[#F6E6C2] disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {qrToken ? <Camera className="w-4 h-4 text-[#8E1B1B]" /> : <QrCode className="w-4 h-4 text-[#8E1B1B]" />}
+                      <span>
+                        {qrToken ? 'إعادة مسح رمز QR' : 'امسح رمز QR داخل المكان («زيارة مؤكدة»)'}
+                      </span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}

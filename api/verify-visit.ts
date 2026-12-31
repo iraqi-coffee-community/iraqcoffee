@@ -8,9 +8,13 @@ import {
   buildPlaceQrDocId,
   buildVisitVerificationDocId,
   checkVisitCooldown,
+  evaluateVisitApiEnv,
   validateVisitProximityAndAccuracy,
+  VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
   VisitTargetType,
 } from '../src/lib/visitCheckInLogic';
+
+const SUPER_ADMIN_EMAIL = 'coffeano.iq@gmail.com';
 
 interface ApiRequest {
   method?: string;
@@ -43,34 +47,81 @@ function loadFirebaseAppletConfig(): AppletFirebaseConfig {
   return {};
 }
 
-function getAdminApp(): { app: App; databaseId?: string } {
+function getTokenVerifierApp(): App | null {
   const fileConfig = loadFirebaseAppletConfig();
   const projectId = (process.env.FIREBASE_PROJECT_ID || fileConfig.projectId || '').trim();
-  const rawDbId = (process.env.FIREBASE_DATABASE_ID || fileConfig.firestoreDatabaseId || '').trim();
-  const databaseId = rawDbId && rawDbId !== '(default)' ? rawDbId : undefined;
+  if (!projectId || projectId === 'remixed-project-id') return null;
+  const existing = getApps().find((a) => a.name === 'token-verifier');
+  if (existing) return existing;
+  return initializeApp({ projectId }, 'token-verifier');
+}
 
-  if (!projectId || projectId === 'remixed-project-id') {
-    throw new Error('FIREBASE_PROJECT_NOT_CONFIGURED');
+function getAdminApp(): { app: App; databaseId?: string } {
+  const envCheck = evaluateVisitApiEnv(process.env);
+  if (!envCheck.available) {
+    throw new Error('CHECKIN_ENV_MISSING');
   }
 
-  if (getApps().length > 0) {
+  const projectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  const rawDbId = (process.env.FIREBASE_DATABASE_ID || '').trim();
+  const databaseId = rawDbId && rawDbId !== '(default)' ? rawDbId : undefined;
+
+  const existingDefault = getApps().find((a) => a.name === '[DEFAULT]');
+  if (existingDefault) {
     return { app: getApp(), databaseId };
   }
 
-  // Prefer Application Default Credentials (Google Cloud / Workload Identity Federation).
-  // If deployed on Vercel with standard Firebase Admin environment variables, use them strictly from process.env.
   const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
   const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
 
-  const app =
-    clientEmail && privateKey
-      ? initializeApp({
-          projectId,
-          credential: cert({ projectId, clientEmail, privateKey }),
-        })
-      : initializeApp({ projectId });
+  const app = initializeApp({
+    projectId,
+    credential: cert({ projectId, clientEmail, privateKey }),
+  });
 
   return { app, databaseId };
+}
+
+function extractBearerToken(headers: Record<string, string | string[] | undefined>): string | null {
+  const authHeaderRaw = headers.authorization || headers.Authorization;
+  const authHeader = Array.isArray(authHeaderRaw) ? authHeaderRaw[0] : authHeaderRaw;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token || token.length > 8192) return null;
+  return token;
+}
+
+async function isVerifiedAdminBearer(headers: Record<string, string | string[] | undefined>): Promise<boolean> {
+  const idToken = extractBearerToken(headers);
+  if (!idToken) return false;
+  try {
+    const verifierApp = getTokenVerifierApp();
+    if (!verifierApp) return false;
+    const decoded = await getAuth(verifierApp).verifyIdToken(idToken);
+    if (
+      typeof decoded.email === 'string' &&
+      decoded.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL &&
+      decoded.email_verified === true
+    ) {
+      return true;
+    }
+    if (decoded.admin === true || decoded.role === 'admin' || decoded.role === 'super_admin') {
+      return true;
+    }
+    // If full Admin SDK is configured, also check admin_staff / members_public
+    const envCheck = evaluateVisitApiEnv(process.env);
+    if (envCheck.available && decoded.uid) {
+      const { app, databaseId } = getAdminApp();
+      const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+      const staffSnap = await db.collection('admin_staff').doc(decoded.uid).get().catch(() => null);
+      if (staffSnap?.exists && staffSnap.data()?.active === true) return true;
+      const memberSnap = await db.collection('members_public').doc(decoded.uid).get().catch(() => null);
+      if (memberSnap?.exists && memberSnap.data()?.isAdmin === true) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 function timingSafeTokenMatch(a: string, b: string): boolean {
@@ -108,21 +159,45 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
+  // Rule 11ز: Status endpoint — public callers see availability only; verified admins also see missing env var NAMES (never values)
+  if (req.method === 'GET') {
+    const envCheck = evaluateVisitApiEnv(process.env);
+    const adminCaller = await isVerifiedAdminBearer(req.headers);
+    if (adminCaller) {
+      res.status(200).json({
+        ok: true,
+        available: envCheck.available,
+        missingEnvVars: envCheck.missingVars,
+      });
+      return;
+    }
+    res.status(200).json({
+      ok: true,
+      available: envCheck.available,
+    });
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method Not Allowed' });
     return;
   }
 
-  // 1. Authenticate caller via Firebase ID Token (never trust client-sent uid)
-  const authHeaderRaw = req.headers.authorization || req.headers.Authorization;
-  const authHeader = Array.isArray(authHeaderRaw) ? authHeaderRaw[0] : authHeaderRaw;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً لختم زيارتك.' });
+  // Rule 11ز: If required Vercel env vars are missing, return clean unavailable message without technical errors
+  const envCheck = evaluateVisitApiEnv(process.env);
+  if (!envCheck.available) {
+    res.status(503).json({
+      ok: false,
+      code: 'CHECKIN_UNAVAILABLE',
+      error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
+    });
     return;
   }
-  const idToken = authHeader.slice('Bearer '.length).trim();
-  if (!idToken || idToken.length > 8192) {
-    res.status(401).json({ error: 'رمز الجلسة غير صالح. يرجى إعادة تسجيل الدخول.' });
+
+  // 1. Authenticate caller via Firebase ID Token (never trust client-sent uid)
+  const idToken = extractBearerToken(req.headers);
+  if (!idToken) {
+    res.status(401).json({ error: 'يرجى تسجيل الدخول أولاً لختم زيارتك.' });
     return;
   }
 
@@ -135,7 +210,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   } catch (err) {
     console.error('verify-visit admin init error:', err instanceof Error ? err.message : 'init failed');
     res.status(503).json({
-      error: 'خدمة التحقق من الزيارة غير مهيّأة على الخادم حالياً. يرجى مراجعة إعدادات Firebase Admin.',
+      ok: false,
+      code: 'CHECKIN_UNAVAILABLE',
+      error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
     });
     return;
   }
@@ -375,14 +452,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err || '');
     console.error('verify-visit error:', rawMsg);
-    if (rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('Could not load the default credentials')) {
+    if (
+      rawMsg.includes('PERMISSION_DENIED') ||
+      rawMsg.includes('Could not load the default credentials') ||
+      rawMsg.includes('UNAUTHENTICATED') ||
+      rawMsg.includes('invalid_grant')
+    ) {
       res.status(503).json({
-        error:
-          'تعذّر اتصال خادم التحقق بقاعدة البيانات (صلاحية Firebase Admin غير مفعّلة على الخادم بعد).',
-        code: 'SERVER_ADMIN_NOT_AUTHORIZED',
+        ok: false,
+        error: VISIT_CHECKIN_UNAVAILABLE_MESSAGE,
+        code: 'CHECKIN_UNAVAILABLE',
       });
       return;
     }
-    res.status(500).json({ error: 'حدث خطأ أثناء التحقق من الزيارة. حاول مجدداً.' });
+    res.status(500).json({ ok: false, error: 'حدث خطأ أثناء التحقق من الزيارة. حاول مجدداً.' });
   }
 }

@@ -9,7 +9,6 @@ import {
 
 export const ASSETS = {
   tonbonHero: '/images/tonbon_roastery_hero_1797639137833.webp',
-  cropBag: '/images/specialty_crop_bag_1797639138208.webp',
   v60Brew: '/images/v60_pourover_brew_1797639138199.webp',
   latteContest: '/images/latte_art_contest_1797639138829.webp',
   iraqiCafe: '/images/iraqi_specialty_cafe_1797639139627.webp',

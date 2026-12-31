@@ -112,11 +112,10 @@ service cloud.firestore {
         || (entityType == 'roastery' && hasAdminPerm('manage_roasteries'));
     }
 
-    // Rule 10ج.ي & 10ج.ل: Official sponsor / TonBon is always exempt; expired subscriptions block creating new crops/posts only
+    // Rule 10و: Subscription exemption relies ONLY on stored isOfficialSponsor == true or subscriptionStatus == 'exempt' (NEVER on place name)
     function isPlaceSubscriptionActiveForCreate(d) {
       return d.get('isOfficialSponsor', false) == true
         || d.get('subscriptionStatus', 'trial') == 'exempt'
-        || d.get('name', '').matches('^محمصة طن بن.*')
         || (
           d.get('subscriptionStatus', 'trial') != 'expired'
           && (
@@ -417,7 +416,11 @@ service cloud.firestore {
         && isValidOptionalString(data, 'region', 80)
         && isValidOptionalString(data, 'process', 80)
         && isValidOptionalString(data, 'variety', 80)
-        && isValidOptionalString(data, 'altitude', 60)
+        && (
+          !('altitude' in data)
+          || (data.altitude is string && data.altitude.size() <= 60)
+          || (data.altitude is number && data.altitude >= 0 && data.altitude <= 5000)
+        )
         && (!('roastLevel' in data) || data.roastLevel in ['فاتح', 'متوسط فاتح', 'متوسط', 'متوسط غامق', 'غامق'])
         && (!('suitableFor' in data) || data.suitableFor in ['فلتر', 'إسبريسو', 'أومني'])
         && isValidStringList(data, 'tastingNotes', 10)
@@ -1131,6 +1134,7 @@ service cloud.firestore {
           (
             hasAdminPerm('manage_roasteries')
             && (!('isOfficialSponsor' in incoming()) || incoming().isOfficialSponsor == false || isSuperAdmin())
+            && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus != 'exempt' || isSuperAdmin())
           )
           || (
             incoming().ownerUid == request.auth.uid
@@ -1154,6 +1158,14 @@ service cloud.firestore {
             hasAdminPerm('manage_roasteries')
             && (
               incoming().get('isOfficialSponsor', false) == existing().get('isOfficialSponsor', false)
+              || isSuperAdmin()
+            )
+            && (
+              incoming().get('subscriptionStatus', '') == existing().get('subscriptionStatus', '')
+              || (
+                incoming().get('subscriptionStatus', '') != 'exempt'
+                && existing().get('subscriptionStatus', '') != 'exempt'
+              )
               || isSuperAdmin()
             )
           )
@@ -1671,7 +1683,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          hasAdminPerm('manage_suppliers')
+          (
+            hasAdminPerm('manage_suppliers')
+            && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus != 'exempt' || isSuperAdmin())
+          )
           || (
             incoming().ownerUid == request.auth.uid
             && !('addedByAdminUid' in incoming())
@@ -1689,7 +1704,17 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          hasAdminPerm('manage_suppliers')
+          (
+            hasAdminPerm('manage_suppliers')
+            && (
+              incoming().get('subscriptionStatus', '') == existing().get('subscriptionStatus', '')
+              || (
+                incoming().get('subscriptionStatus', '') != 'exempt'
+                && existing().get('subscriptionStatus', '') != 'exempt'
+              )
+              || isSuperAdmin()
+            )
+          )
           || (
             isPlaceOwnerData(existing())
             && incoming().ownerUid == existing().ownerUid

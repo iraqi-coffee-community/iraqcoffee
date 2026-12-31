@@ -24,12 +24,14 @@ import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import {
   formatIQD,
   getRoasterySubscriptionInfo,
+  hasRealCropPhoto,
+  hasRealRoasteryCover,
   sortRoasteriesSponsorFirst,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
-import { compressImageFile } from '../../lib/imageUpload';
+import { uploadImageToStorage } from '../../lib/imageUpload';
 import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
-import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
+import { buildVisitVerificationDocId, VISIT_CHECKIN_UNAVAILABLE_MESSAGE } from '../../lib/visitCheckInLogic';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { Crop, IraqiGovernorate, Roastery } from '../../types';
 import { CropForm } from '../admin/CropForm';
@@ -55,6 +57,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     hasAdminPerm,
     passportStamps,
     visitVerifications,
+    visitCheckInAvailable,
     verifyVisitStamp,
     getOrCreatePlaceQrCode,
     rotatePlaceQrCode,
@@ -62,6 +65,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     applyRoastery,
     updateManagedPlace,
     addCrop,
+    updateCrop,
     navigate,
     goBack,
     t,
@@ -107,6 +111,11 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
   const [editSaving, setEditSaving] = useState(false);
   const [editErr, setEditErr] = useState('');
   const [showAddCropForm, setShowAddCropForm] = useState(false);
+  const [editingCropInline, setEditingCropInline] = useState(false);
+
+  useEffect(() => {
+    setEditingCropInline(false);
+  }, [selectedCropId]);
 
   useModalBackHandler(Boolean(editingRoastery), () => setEditingRoastery(null), 'edit-roastery-modal');
 
@@ -230,9 +239,19 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
       });
     }
 
+    const canManageSelectedCrop = Boolean(
+      parentRoastery &&
+        canManagePlace(
+          parentRoastery,
+          firebaseUser?.uid || currentMember?.id,
+          hasAdminPerm('manage_roasteries')
+        )
+    );
+    const cropHasPhoto = hasRealCropPhoto(selectedCrop.photo);
+
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={goBack}
@@ -240,13 +259,63 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
           >
             العودة إلى {parentRoastery?.name || 'المحامص'}
           </button>
-          <span className="text-xs font-semibold text-[#8E1B1B]">{parentRoastery?.name}</span>
+          <div className="flex items-center gap-2">
+            {canManageSelectedCrop && (
+              <button
+                type="button"
+                onClick={() => setEditingCropInline((v) => !v)}
+                className="min-h-[40px] px-3 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-xs font-bold text-[#2A1A14] inline-flex items-center gap-1"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                <span>{editingCropInline ? 'إغلاق التعديل' : 'تعديل المحصول'}</span>
+              </button>
+            )}
+            <span className="text-xs font-semibold text-[#8E1B1B]">{parentRoastery?.name}</span>
+          </div>
         </div>
 
+        {canManageSelectedCrop && editingCropInline && (
+          <div className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-4">
+            <CropForm
+              key={selectedCrop.id}
+              mode="edit"
+              roasteryId={selectedCrop.roasteryId}
+              initialCrop={selectedCrop}
+              onSubmit={async (payload) => {
+                const ok = await updateCrop(selectedCrop.id, payload);
+                if (ok) setEditingCropInline(false);
+                return ok;
+              }}
+              onCancel={() => setEditingCropInline(false)}
+            />
+          </div>
+        )}
+
         <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-          {selectedCrop.photo && (
-            <AppImage src={selectedCrop.photo} alt={selectedCrop.name} className="w-full h-56 object-cover" />
-          )}
+          <div className="bg-[#F6EDE0]/50 border-b border-[#E6D8C6]/60">
+            <div className="w-full max-w-md mx-auto aspect-square overflow-hidden">
+              {cropHasPhoto ? (
+                <AppImage
+                  src={selectedCrop.photo}
+                  alt={selectedCrop.name}
+                  className="w-full h-full object-cover"
+                />
+              ) : parentRoastery?.logoImage ? (
+                <div className="w-full h-full bg-white p-8 flex items-center justify-center">
+                  <AppImage
+                    src={parentRoastery.logoImage}
+                    alt={`شعار ${parentRoastery.name}`}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-[#F6EDE0] text-[#7A675C] p-6 text-center">
+                  <Coffee className="w-9 h-9 text-[#8E1B1B]/45 mb-2" aria-hidden="true" />
+                  <span className="text-xs font-semibold">لا توجد صورة بعد</span>
+                </div>
+              )}
+            </div>
+          </div>
           <div className="p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -425,12 +494,17 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
         </button>
 
         <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-          {selectedRoastery.coverImage && (
+          {hasRealRoasteryCover(selectedRoastery.coverImage) ? (
             <AppImage
               src={selectedRoastery.coverImage}
               alt={selectedRoastery.name}
               className="w-full h-48 object-cover"
             />
+          ) : (
+            <div className="w-full h-40 bg-gradient-to-br from-[#F6EDE0] via-[#FFFDF9] to-[#E6D8C6]/50 border-b border-[#E6D8C6] flex flex-col items-center justify-center text-[#7A675C] p-4 text-center">
+              <Coffee className="w-7 h-7 text-[#8E1B1B]/45 mb-1.5" aria-hidden="true" />
+              <span className="text-xs font-semibold">لا توجد صورة بعد</span>
+            </div>
           )}
           <div className="p-5 space-y-3">
             <div className="flex items-start justify-between gap-2">
@@ -439,7 +513,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                   <AppImage
                     src={selectedRoastery.logoImage}
                     alt={`شعار ${selectedRoastery.name}`}
-                    className="w-12 h-12 rounded-xl object-cover border border-[#E6D8C6] shrink-0"
+                    className="w-14 h-14 rounded-xl bg-white p-1.5 object-contain border border-[#E6D8C6] shrink-0"
                   />
                 )}
                 <div>
@@ -464,7 +538,9 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
               <div className="flex flex-col items-end gap-1 shrink-0">
                 <button
                   type="button"
+                  disabled={!visitCheckInAvailable}
                   onClick={() => {
+                    if (!visitCheckInAvailable) return;
                     if (!currentMember || !firebaseUser) {
                       setAuthModalOpen(true);
                       return;
@@ -472,10 +548,14 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                     setInitialQrToken(null);
                     setCheckInModalOpen(true);
                   }}
-                  className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold border bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414] flex items-center gap-1.5"
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${
+                    visitCheckInAvailable
+                      ? 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
+                      : 'bg-[#E6D8C6] text-[#7A675C] border-[#E6D8C6] cursor-not-allowed'
+                  }`}
                 >
                   <Stamp className="w-4 h-4" />
-                  <span>اختم زيارتي</span>
+                  <span>{visitCheckInAvailable ? 'اختم زيارتي' : VISIT_CHECKIN_UNAVAILABLE_MESSAGE}</span>
                 </button>
                 {hasStamp && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FDF6E7] border border-[#C49A3F] text-[10px] font-bold text-[#6F4F0F]">
@@ -714,7 +794,11 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                           if (!f) return;
                           setEditUploading('logo');
                           try {
-                            const img = await compressImageFile(f, { maxWidth: 256, maxHeight: 256, quality: 0.8 });
+                            const img = await uploadImageToStorage(f, `roasteries/${editingRoastery.id}`, {
+                              maxWidth: 400,
+                              maxHeight: 400,
+                              quality: 0.85,
+                            });
                             setEditLogoImage(img);
                           } finally {
                             setEditUploading(null);
@@ -725,7 +809,11 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                     </label>
                     {editLogoImage && (
                       <>
-                        <img src={editLogoImage} alt="معاينة الشعار" className="w-9 h-9 rounded-lg object-cover border border-[#E6D8C6]" />
+                        <img
+                          src={editLogoImage}
+                          alt="معاينة الشعار"
+                          className="w-10 h-10 rounded-lg bg-white p-1 object-contain border border-[#E6D8C6]"
+                        />
                         <button type="button" onClick={() => setEditLogoImage('')} className="text-xs text-[#8E1B1B] font-semibold">إزالة</button>
                       </>
                     )}
@@ -746,7 +834,11 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                           if (!f) return;
                           setEditUploading('cover');
                           try {
-                            const img = await compressImageFile(f, { maxWidth: 1080, quality: 0.76 });
+                            const img = await uploadImageToStorage(f, `roasteries/${editingRoastery.id}`, {
+                              maxWidth: 1080,
+                              maxHeight: 720,
+                              quality: 0.8,
+                            });
                             setEditCoverImage(img);
                           } finally {
                             setEditUploading(null);
@@ -859,9 +951,24 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                     }
                     className="text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden hover:border-[#C49A3F] transition-colors flex flex-col"
                   >
-                    {crop.photo && (
-                      <AppImage src={crop.photo} alt={crop.name} className="w-full h-36 object-cover" />
-                    )}
+                    <div className="w-full aspect-square overflow-hidden border-b border-[#E6D8C6]/60 bg-[#F6EDE0]/50">
+                      {hasRealCropPhoto(crop.photo) ? (
+                        <AppImage src={crop.photo} alt={crop.name} className="w-full h-full object-cover" />
+                      ) : selectedRoastery.logoImage ? (
+                        <div className="w-full h-full bg-white p-6 flex items-center justify-center">
+                          <AppImage
+                            src={selectedRoastery.logoImage}
+                            alt={`شعار ${selectedRoastery.name}`}
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center text-[#7A675C] p-4 text-center">
+                          <Coffee className="w-7 h-7 text-[#8E1B1B]/45 mb-1.5" aria-hidden="true" />
+                          <span className="text-[11px] font-semibold">لا توجد صورة بعد</span>
+                        </div>
+                      )}
+                    </div>
                     <div className="p-4 flex-1 flex flex-col justify-between gap-2">
                       <div>
                         <div className="flex items-center justify-between gap-2">
@@ -899,6 +1006,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
         {checkInModalOpen && (
           <VisitCheckInModal
             open={checkInModalOpen}
+            available={visitCheckInAvailable}
             targetType="roastery"
             targetId={selectedRoastery.id}
             targetName={selectedRoastery.name}
@@ -1067,8 +1175,13 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                 r.isOfficialSponsor ? 'border-[#C49A3F] shadow-xs' : 'border-[#E6D8C6] hover:border-[#C49A3F]'
               }`}
             >
-              {r.coverImage && (
+              {hasRealRoasteryCover(r.coverImage) ? (
                 <AppImage src={r.coverImage} alt={r.name} className="w-full h-40 object-cover" />
+              ) : (
+                <div className="w-full h-32 bg-gradient-to-br from-[#F6EDE0] via-[#FFFDF9] to-[#E6D8C6]/50 border-b border-[#E6D8C6] flex flex-col items-center justify-center text-[#7A675C] p-3 text-center">
+                  <Coffee className="w-6 h-6 text-[#8E1B1B]/45 mb-1" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold">لا توجد صورة بعد</span>
+                </div>
               )}
               <div className="p-4 space-y-1.5">
                 {r.isOfficialSponsor && (
@@ -1083,7 +1196,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                       <AppImage
                         src={r.logoImage}
                         alt={`شعار ${r.name}`}
-                        className="w-9 h-9 rounded-lg object-cover border border-[#E6D8C6] shrink-0"
+                        className="w-10 h-10 rounded-lg bg-white p-1 object-contain border border-[#E6D8C6] shrink-0"
                       />
                     )}
                     <h3 className="font-heading text-lg font-bold text-[#2A1A14] truncate flex items-center gap-1.5">
