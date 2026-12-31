@@ -464,9 +464,11 @@ export function runGlobalSearch(
         c.name.toLowerCase().includes(q) ||
         (c.origin || '').toLowerCase().includes(q) ||
         (c.region || '').toLowerCase().includes(q) ||
+        (c.producer || '').toLowerCase().includes(q) ||
         (c.process || '').toLowerCase().includes(q) ||
         (c.variety || '').toLowerCase().includes(q) ||
         (c.suitableFor || '').toLowerCase().includes(q) ||
+        formatCropSuitableForLabel(c.suitableFor).toLowerCase().includes(q) ||
         (c.description || '').toLowerCase().includes(q) ||
         (c.tastingNotes || []).some((n) => n.toLowerCase().includes(q))
     ),
@@ -1227,6 +1229,29 @@ export const CROP_ROAST_LEVELS: CropRoastLevel[] = [
 
 export const CROP_SUITABLE_FOR_OPTIONS: CropSuitableFor[] = ['فلتر', 'إسبريسو', 'أومني'];
 
+export const CROP_MAX_EXTRA_PHOTOS = 4;
+export const CROP_MAX_TOTAL_PHOTOS = 5;
+
+/**
+ * Displays the stored suitableFor value to visitors:
+ * keeps stored value 'أومني' unchanged in Firestore while showing 'فلتر وإسبريسو'.
+ */
+export function formatCropSuitableForLabel(value?: CropSuitableFor | '' | null): string {
+  if (!value) return '';
+  if (value === 'أومني') return 'فلتر وإسبريسو';
+  return value;
+}
+
+/**
+ * Formats an optional numeric cupScore (0–100, decimals allowed) without trailing zeros.
+ * Returns '' when empty/invalid.
+ */
+export function formatCropCupScore(score?: number | null): string {
+  if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) return '';
+  const rounded = Math.round(score * 100) / 100;
+  return String(rounded);
+}
+
 /**
  * Splits a comma-separated (Arabic or English comma / middle dot) tasting notes string
  * into trimmed, deduplicated notes (max 10). Returns undefined when empty.
@@ -1241,7 +1266,7 @@ export function parseTastingNotesInput(input: string): string[] | undefined {
 }
 
 /**
- * Strictly validates that an optional purchase URL begins with `https://` and parses as a valid URL.
+ * Strictly validates that an optional URL begins with `https://` and parses as a valid URL.
  */
 export function isValidHttpsUrl(url?: string | null): boolean {
   if (!url) return false;
@@ -1255,21 +1280,123 @@ export function isValidHttpsUrl(url?: string | null): boolean {
   }
 }
 
+/**
+ * Sanitizes additional crop photos (max 4, strictly https:// URLs, deduplicated, excluding main photo).
+ */
+export function sanitizeCropPhotosList(
+  photos?: readonly string[] | null,
+  excludeMainPhoto?: string
+): string[] {
+  if (!Array.isArray(photos)) return [];
+  const main = (excludeMainPhoto || '').trim();
+  const seen = new Set<string>(main ? [main] : []);
+  const out: string[] = [];
+  for (const raw of photos) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().slice(0, 2048);
+    if (!isValidHttpsUrl(trimmed) || !hasRealCropPhoto(trimmed)) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= CROP_MAX_EXTRA_PHOTOS) break;
+  }
+  return out;
+}
+
+/**
+ * Returns the ordered full-resolution image gallery for a crop (`[photo, ...photos]`).
+ */
+export function getCropGalleryImages(crop: Pick<Crop, 'photo' | 'photos'>): string[] {
+  const items: string[] = [];
+  const seen = new Set<string>();
+  if (hasRealCropPhoto(crop.photo)) {
+    const main = crop.photo!.trim();
+    items.push(main);
+    seen.add(main);
+  }
+  for (const extra of sanitizeCropPhotosList(crop.photos, items[0])) {
+    if (!seen.has(extra)) {
+      seen.add(extra);
+      items.push(extra);
+    }
+  }
+  return items;
+}
+
+/**
+ * Moves a photo earlier ('prev') or later ('next') in the ordered gallery list.
+ */
+export function moveCropGalleryItem(
+  items: readonly string[],
+  index: number,
+  direction: 'prev' | 'next'
+): string[] {
+  const nextIndex = direction === 'prev' ? index - 1 : index + 1;
+  if (index < 0 || index >= items.length || nextIndex < 0 || nextIndex >= items.length) {
+    return [...items];
+  }
+  const copy = [...items];
+  const [moved] = copy.splice(index, 1);
+  copy.splice(nextIndex, 0, moved);
+  return copy;
+}
+
+/**
+ * Promotes the photo at `index` to become the main photo (index 0), keeping other photos in order.
+ */
+export function setCropGalleryMainItem(items: readonly string[], index: number): string[] {
+  if (index <= 0 || index >= items.length) return [...items];
+  const copy = [...items];
+  const [chosen] = copy.splice(index, 1);
+  return [chosen, ...copy];
+}
+
+/**
+ * Removes the photo at `index`; if index 0 (main photo) is removed, the next photo becomes main.
+ */
+export function removeCropGalleryItem(items: readonly string[], index: number): string[] {
+  if (index < 0 || index >= items.length) return [...items];
+  return items.filter((_, i) => i !== index);
+}
+
+/**
+ * Splits a unified ordered photo array `[main, ...extras]` back into `{ photo, photoThumb, photos }`.
+ */
+export function splitCropPhotoItems(
+  items: readonly string[],
+  thumbMap?: Record<string, string>
+): { photo: string; photoThumb: string; photos: string[] } {
+  const cleanAll = items
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter((u) => hasRealCropPhoto(u))
+    .slice(0, CROP_MAX_TOTAL_PHOTOS);
+  if (cleanAll.length === 0) {
+    return { photo: '', photoThumb: '', photos: [] };
+  }
+  const main = cleanAll[0];
+  const mainThumb = thumbMap && thumbMap[main] ? thumbMap[main] : '';
+  const extras = sanitizeCropPhotosList(cleanAll.slice(1), main);
+  return { photo: main, photoThumb: mainThumb, photos: extras };
+}
+
 export interface CropFormDraft {
   name: string;
   origin: string;
   region: string;
+  producer?: string;
   process: string;
   variety: string;
   altitude: string;
   tastingNotesText: string;
   roastLevel: CropRoastLevel | '';
   suitableFor: CropSuitableFor | '';
+  cupScore?: string;
   weightGrams: string;
   priceIQD: string;
   description: string;
   photo: string;
   photoThumb?: string;
+  photos?: string[];
   purchaseUrl?: string;
   status?: 'draft' | 'published';
   available: boolean;
@@ -1277,14 +1404,18 @@ export interface CropFormDraft {
 
 /**
  * Converts a CropFormDraft into a clean Crop payload with ZERO default values:
- * any empty field is explicitly undefined so it is never saved to Firestore or shown on the crop page.
+ * any empty field is undefined. Furthermore, Phase 4 fields (`producer`, `cupScore`, `photos`)
+ * are OMITTED as object keys when empty (and only explicitly cleared with `undefined` on edit
+ * if `initialCrop` previously stored a value for that field), preserving 100% compatibility
+ * with previously deployed Firestore rules before the new rules are published.
  */
 export function buildCleanCropPayload(
   roasteryId: string,
-  draft: CropFormDraft
+  draft: CropFormDraft,
+  initialCrop?: Crop
 ): Omit<Crop, 'id'> {
-  const cleanStr = (val: string, maxLen: number): string | undefined => {
-    const trimmed = val.trim().slice(0, maxLen);
+  const cleanStr = (val: string | undefined, maxLen: number): string | undefined => {
+    const trimmed = (val || '').trim().slice(0, maxLen);
     return trimmed.length > 0 ? trimmed : undefined;
   };
 
@@ -1300,6 +1431,13 @@ export function buildCleanCropPayload(
       ? Math.round(parsedPrice)
       : undefined;
 
+  const rawCupScore = (draft.cupScore || '').trim();
+  const parsedCupScore = rawCupScore !== '' ? Number(rawCupScore) : NaN;
+  const cupScore =
+    Number.isFinite(parsedCupScore) && parsedCupScore >= 0 && parsedCupScore <= 100
+      ? Math.round(parsedCupScore * 100) / 100
+      : undefined;
+
   const roastLevel = CROP_ROAST_LEVELS.includes(draft.roastLevel as CropRoastLevel)
     ? (draft.roastLevel as CropRoastLevel)
     : undefined;
@@ -1313,7 +1451,11 @@ export function buildCleanCropPayload(
       ? draft.purchaseUrl.trim().slice(0, 500)
       : undefined;
 
-  return {
+  const mainPhoto = hasRealCropPhoto(draft.photo) ? draft.photo.trim() : undefined;
+  const extraPhotos = sanitizeCropPhotosList(draft.photos, mainPhoto);
+  const producer = cleanStr(draft.producer, 120);
+
+  const payload: Omit<Crop, 'id'> = {
     roasteryId,
     name: draft.name.trim().slice(0, 120),
     origin: cleanStr(draft.origin, 80),
@@ -1327,15 +1469,108 @@ export function buildCleanCropPayload(
     weightGrams,
     priceIQD,
     description: cleanStr(draft.description, 1000),
-    photo: hasRealCropPhoto(draft.photo) ? draft.photo.trim() : undefined,
+    photo: mainPhoto,
     photoThumb:
-      hasRealCropPhoto(draft.photo) && draft.photoThumb && draft.photoThumb.trim()
+      mainPhoto && draft.photoThumb && draft.photoThumb.trim()
         ? draft.photoThumb.trim()
         : undefined,
     purchaseUrl: cleanPurchaseUrl,
     status: draft.status === 'draft' ? 'draft' : 'published',
     available: draft.available,
   };
+
+  if (producer !== undefined) {
+    payload.producer = producer;
+  } else if (initialCrop?.producer) {
+    payload.producer = undefined;
+  }
+
+  if (cupScore !== undefined) {
+    payload.cupScore = cupScore;
+  } else if (initialCrop?.cupScore !== undefined) {
+    payload.cupScore = undefined;
+  }
+
+  if (extraPhotos.length > 0) {
+    payload.photos = extraPhotos;
+  } else if (initialCrop?.photos && initialCrop.photos.length > 0) {
+    payload.photos = undefined;
+  }
+
+  return payload;
+}
+
+export type CropSortBy = 'newest' | 'price_asc' | 'price_desc';
+
+export interface CropFilterOptions {
+  suitableFor?: CropSuitableFor | '';
+  origin?: string;
+  process?: string;
+  availableOnly?: boolean;
+  sortBy?: CropSortBy;
+}
+
+/**
+ * Filters and sorts crops for Crops & Roastery views:
+ * - Filters by suitableFor ('فلتر' | 'إسبريسو' | 'أومني'), origin, process, and availableOnly
+ * - ALWAYS orders available crops (`available !== false`) before sold-out crops (`available === false`)
+ * - Within each availability group, sorts by 'newest', 'price_asc', or 'price_desc'
+ */
+export function filterAndSortCrops(
+  crops: readonly Crop[],
+  options: CropFilterOptions = {}
+): Crop[] {
+  const {
+    suitableFor = '',
+    origin = '',
+    process = '',
+    availableOnly = false,
+    sortBy = 'newest',
+  } = options;
+
+  const normOrigin = origin.trim();
+  const normProcess = process.trim();
+
+  const filtered = crops.filter((crop) => {
+    if (availableOnly && crop.available === false) return false;
+    if (suitableFor && crop.suitableFor !== suitableFor) return false;
+    if (normOrigin && (crop.origin || '').trim() !== normOrigin) return false;
+    if (normProcess && (crop.process || '').trim() !== normProcess) return false;
+    return true;
+  });
+
+  // Preserve original index for deterministic tie-breaking
+  const indexed = filtered.map((crop, index) => ({ crop, index }));
+
+  indexed.sort((a, b) => {
+    const aAvail = a.crop.available !== false ? 1 : 0;
+    const bAvail = b.crop.available !== false ? 1 : 0;
+    if (aAvail !== bAvail) return bAvail - aAvail;
+
+    if (sortBy === 'price_asc' || sortBy === 'price_desc') {
+      const aHasPrice = typeof a.crop.priceIQD === 'number' && Number.isFinite(a.crop.priceIQD);
+      const bHasPrice = typeof b.crop.priceIQD === 'number' && Number.isFinite(b.crop.priceIQD);
+      if (aHasPrice !== bHasPrice) return aHasPrice ? -1 : 1;
+      if (aHasPrice && bHasPrice && a.crop.priceIQD !== b.crop.priceIQD) {
+        return sortBy === 'price_asc'
+          ? (a.crop.priceIQD as number) - (b.crop.priceIQD as number)
+          : (b.crop.priceIQD as number) - (a.crop.priceIQD as number);
+      }
+    } else {
+      // newest
+      const aDate = a.crop.createdAt || '';
+      const bDate = b.crop.createdAt || '';
+      if (aDate !== bDate) {
+        if (!aDate) return 1;
+        if (!bDate) return -1;
+        return bDate.localeCompare(aDate);
+      }
+    }
+
+    return a.index - b.index;
+  });
+
+  return indexed.map((entry) => entry.crop);
 }
 
 /**

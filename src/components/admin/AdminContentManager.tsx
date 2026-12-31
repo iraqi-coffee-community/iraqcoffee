@@ -1622,7 +1622,8 @@ export const AdminContentManager: React.FC = () => {
                   rName,
                   crop.origin,
                   crop.process,
-                  crop.suitableFor,
+                  crop.suitableFor === 'أومني' ? 'فلتر وإسبريسو' : crop.suitableFor,
+                  crop.cupScore !== undefined ? `التقييم ${crop.cupScore}` : undefined,
                   crop.available ? 'متوفر' : 'نفد',
                 ].filter(Boolean);
                 return (

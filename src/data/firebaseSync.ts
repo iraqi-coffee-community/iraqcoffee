@@ -408,32 +408,47 @@ const mapCrop = (id: string, d: Record<string, unknown>): Crop => {
     typeof d.altitude === 'number' && Number.isFinite(d.altitude)
       ? `${d.altitude} م`
       : cleanOptStr(d.altitude);
+  const cupScore =
+    typeof d.cupScore === 'number' && Number.isFinite(d.cupScore) && d.cupScore >= 0 && d.cupScore <= 100
+      ? Math.round(d.cupScore * 100) / 100
+      : undefined;
   const rawPhoto = cleanOptStr(d.photo);
   const photo = rawPhoto && !rawPhoto.includes('specialty_crop_bag') ? rawPhoto : undefined;
   const photoThumb = photo ? cleanOptStr(d.photoThumb) : undefined;
+  const photos = Array.isArray(d.photos)
+    ? d.photos
+        .map((u) => (typeof u === 'string' ? u.trim().slice(0, 2048) : ''))
+        .filter((u) => /^https:\/\/.+/i.test(u) && !u.includes('specialty_crop_bag') && u !== photo)
+        .slice(0, 4)
+    : [];
   const rawPurchaseUrl = cleanOptStr(d.purchaseUrl);
   const purchaseUrl =
     rawPurchaseUrl && /^https:\/\/.+/i.test(rawPurchaseUrl) ? rawPurchaseUrl : undefined;
+  const createdAt = d.createdAt ? toTimestampIso(d.createdAt) : undefined;
   return {
     id,
     roasteryId: String(d.roasteryId || ''),
     name: String(d.name || ''),
     origin: cleanOptStr(d.origin),
     region: cleanOptStr(d.region),
+    producer: cleanOptStr(d.producer),
     process: cleanOptStr(d.process),
     variety: cleanOptStr(d.variety),
     altitude,
     roastLevel: cleanOptStr(d.roastLevel) as CropRoastLevel | undefined,
     suitableFor: cleanOptStr(d.suitableFor) as CropSuitableFor | undefined,
     tastingNotes: notes.length > 0 ? notes : undefined,
+    cupScore,
     priceIQD,
     weightGrams,
     description: cleanOptStr(d.description),
     photo,
     photoThumb,
+    photos: photos.length > 0 ? photos : undefined,
     purchaseUrl,
     status: d.status === 'draft' ? 'draft' : 'published',
     available: d.available !== false,
+    createdAt: createdAt || undefined,
   };
 };
 
@@ -1891,6 +1906,31 @@ export async function createCropInCloud(uid: string, crop: Crop): Promise<void> 
     typeof crop.weightGrams === 'number' && Number.isFinite(crop.weightGrams) && crop.weightGrams >= 1
       ? Math.min(50000, Math.round(crop.weightGrams))
       : undefined;
+  const cupScore =
+    typeof crop.cupScore === 'number' &&
+    Number.isFinite(crop.cupScore) &&
+    crop.cupScore >= 0 &&
+    crop.cupScore <= 100
+      ? Math.round(crop.cupScore * 100) / 100
+      : undefined;
+  const producer = optStr(crop.producer, 120);
+  const mainPhoto = (() => {
+    const p = (crop.photo || '').trim();
+    if (!p || p.includes('specialty_crop_bag')) return undefined;
+    if (p.length > 205000) {
+      throw new Error('حجم الصورة يتجاوز الحد المسموح. يرجى اختيار صورة أصغر.');
+    }
+    return p;
+  })();
+  const extraPhotos = Array.isArray(crop.photos)
+    ? Array.from(
+        new Set(
+          crop.photos
+            .map((u) => (typeof u === 'string' ? u.trim().slice(0, 2048) : ''))
+            .filter((u) => /^https:\/\/.+/i.test(u) && !u.includes('specialty_crop_bag') && u !== mainPhoto)
+        )
+      ).slice(0, 4)
+    : [];
   const purchaseUrl = (() => {
     const raw = (crop.purchaseUrl || '').trim().slice(0, 500);
     return /^https:\/\/.+/i.test(raw) ? raw : undefined;
@@ -1905,24 +1945,20 @@ export async function createCropInCloud(uid: string, crop: Crop): Promise<void> 
         name: crop.name.trim().slice(0, 120),
         origin: optStr(crop.origin, 80),
         region: optStr(crop.region, 80),
+        producer,
         process: optStr(crop.process, 80),
         variety: optStr(crop.variety, 80),
         altitude: optStr(crop.altitude, 60),
         roastLevel: optStr(crop.roastLevel, 40),
         suitableFor: optStr(crop.suitableFor, 20),
         tastingNotes: notes.length > 0 ? notes : undefined,
+        cupScore,
         priceIQD,
         weightGrams,
         description: optStr(crop.description, 1000),
-        photo: (() => {
-          const p = (crop.photo || '').trim();
-          if (!p || p.includes('specialty_crop_bag')) return undefined;
-          if (p.length > 205000) {
-            throw new Error('حجم الصورة يتجاوز الحد المسموح. يرجى اختيار صورة أصغر.');
-          }
-          return p;
-        })(),
-        photoThumb: optStr(crop.photoThumb, 2048),
+        photo: mainPhoto,
+        photoThumb: mainPhoto ? optStr(crop.photoThumb, 2048) : undefined,
+        photos: extraPhotos.length > 0 ? extraPhotos : undefined,
         purchaseUrl,
         status: isDraft ? 'draft' : 'published',
         available: crop.available !== false,
@@ -1972,6 +2008,15 @@ export async function updateCropInCloud(
     if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 120);
     if ('origin' in patch) setOrDeleteStr('origin', patch.origin, 80, update);
     if ('region' in patch) setOrDeleteStr('region', patch.region, 80, update);
+    // Backward compatibility: only write/delete Phase 4 fields when filled or clearing an existing value
+    if ('producer' in patch) {
+      const t = (patch.producer || '').trim().slice(0, 120);
+      if (t.length > 0) {
+        update.producer = t;
+      } else if (options?.fullCrop?.producer) {
+        update.producer = deleteField();
+      }
+    }
     if ('process' in patch) setOrDeleteStr('process', patch.process, 80, update);
     if ('variety' in patch) setOrDeleteStr('variety', patch.variety, 80, update);
     if ('altitude' in patch) setOrDeleteStr('altitude', patch.altitude, 60, update);
@@ -1980,6 +2025,18 @@ export async function updateCropInCloud(
     if ('tastingNotes' in patch) {
       const notes = (patch.tastingNotes || []).map((n) => n.trim()).filter(Boolean).slice(0, 10);
       update.tastingNotes = notes.length > 0 ? notes : deleteField();
+    }
+    if ('cupScore' in patch) {
+      if (
+        typeof patch.cupScore === 'number' &&
+        Number.isFinite(patch.cupScore) &&
+        patch.cupScore >= 0 &&
+        patch.cupScore <= 100
+      ) {
+        update.cupScore = Math.round(patch.cupScore * 100) / 100;
+      } else if (options?.fullCrop?.cupScore !== undefined) {
+        update.cupScore = deleteField();
+      }
     }
     if ('priceIQD' in patch) {
       update.priceIQD =
@@ -1994,19 +2051,38 @@ export async function updateCropInCloud(
           : deleteField();
     }
     if ('description' in patch) setOrDeleteStr('description', patch.description, 1000, update);
+    let nextMainPhoto: string | undefined = options?.fullCrop?.photo;
     if ('photo' in patch) {
       const p = (patch.photo || '').trim();
       if (!p || p.includes('specialty_crop_bag')) {
         update.photo = deleteField();
         update.photoThumb = deleteField();
+        nextMainPhoto = undefined;
       } else if (p.length > 205000) {
         throw new Error('حجم الصورة يتجاوز الحد المسموح. يرجى اختيار صورة أصغر.');
       } else {
         update.photo = p;
+        nextMainPhoto = p;
       }
     }
     if ('photoThumb' in patch && update.photoThumb !== deleteField()) {
       setOrDeleteStr('photoThumb', patch.photoThumb, 2048, update);
+    }
+    if ('photos' in patch) {
+      const cleanPhotos = Array.isArray(patch.photos)
+        ? Array.from(
+            new Set(
+              patch.photos
+                .map((u) => (typeof u === 'string' ? u.trim().slice(0, 2048) : ''))
+                .filter((u) => /^https:\/\/.+/i.test(u) && !u.includes('specialty_crop_bag') && u !== nextMainPhoto)
+            )
+          ).slice(0, 4)
+        : [];
+      if (cleanPhotos.length > 0) {
+        update.photos = cleanPhotos;
+      } else if (options?.fullCrop?.photos && options.fullCrop.photos.length > 0) {
+        update.photos = deleteField();
+      }
     }
     if ('purchaseUrl' in patch) {
       const raw = (patch.purchaseUrl || '').trim().slice(0, 500);

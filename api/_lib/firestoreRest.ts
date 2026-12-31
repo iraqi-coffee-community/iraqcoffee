@@ -262,6 +262,7 @@ export function serializePublicCrop(
   const optionalStrings = [
     'origin',
     'region',
+    'producer',
     'process',
     'variety',
     'roastLevel',
@@ -272,7 +273,7 @@ export function serializePublicCrop(
   ] as const;
   for (const key of optionalStrings) {
     const v = asOptionalString(d[key]);
-    if (v) out[key] = v;
+    if (v) out[key] = key === 'producer' ? v.slice(0, 120) : v;
   }
   if (typeof d.altitude === 'string' && d.altitude.trim()) {
     out.altitude = d.altitude.trim();
@@ -283,14 +284,27 @@ export function serializePublicCrop(
     const notes = d.tastingNotes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0);
     if (notes.length > 0) out.tastingNotes = notes;
   }
+  const cupScore = asOptionalNumber(d.cupScore);
+  if (cupScore !== undefined && cupScore >= 0 && cupScore <= 100) {
+    out.cupScore = Math.round(cupScore * 100) / 100;
+  }
   const priceIQD = asOptionalNumber(d.priceIQD);
   if (priceIQD !== undefined) out.priceIQD = priceIQD;
   const weightGrams = asOptionalNumber(d.weightGrams);
   if (weightGrams !== undefined) out.weightGrams = weightGrams;
+  if (Array.isArray(d.photos)) {
+    const photos = d.photos
+      .filter((u): u is string => typeof u === 'string' && /^https:\/\/.+/i.test(u.trim()))
+      .map((u) => u.trim().slice(0, 2048))
+      .slice(0, 4);
+    if (photos.length > 0) out.photos = photos;
+  }
   const purchaseUrl = asOptionalString(d.purchaseUrl);
   if (purchaseUrl && /^https:\/\/.+/i.test(purchaseUrl)) {
     out.purchaseUrl = purchaseUrl;
   }
+  const createdAt = asOptionalString(d.createdAt);
+  if (createdAt) out.createdAt = createdAt;
   return out;
 }
 

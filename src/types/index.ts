@@ -158,21 +158,25 @@ export interface Crop {
   name: string;
   origin?: string;
   region?: string;
+  producer?: string;
   process?: string;
   variety?: string;
   altitude?: string;
   roastLevel?: CropRoastLevel;
   suitableFor?: CropSuitableFor;
   tastingNotes?: string[];
+  cupScore?: number;
   priceIQD?: number;
   weightGrams?: number;
   description?: string;
   photo?: string;
   photoThumb?: string;
+  photos?: string[];
   authorId?: string;
   purchaseUrl?: string;
   status?: 'draft' | 'published';
   available: boolean;
+  createdAt?: string;
 }
 
 export type GrinderType = 'يدوية' | 'كهربائية' | 'تجارية';

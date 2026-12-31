@@ -6,6 +6,7 @@ interface AppImageProps {
   alt: string;
   className?: string;
   fallbackTitle?: string;
+  loading?: 'lazy' | 'eager';
 }
 
 export const AppImage: React.FC<AppImageProps> = ({
@@ -13,6 +14,7 @@ export const AppImage: React.FC<AppImageProps> = ({
   alt,
   className = 'w-full h-44 object-cover',
   fallbackTitle,
+  loading = 'lazy',
 }) => {
   const [failed, setFailed] = useState(false);
 
@@ -40,7 +42,7 @@ export const AppImage: React.FC<AppImageProps> = ({
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
-      loading="lazy"
+      loading={loading}
       decoding="async"
     />
   );

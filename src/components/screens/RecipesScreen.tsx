@@ -306,25 +306,38 @@ export const RecipesScreen: React.FC<{
     roleMode === 'admin' || (currentMember && currentMember.id === rec.authorId);
 
   const resolveRecipeVisual = (
-    rec: Recipe
+    rec: Recipe,
+    preferThumb = false
   ): { src?: string; isLogo: boolean; alt: string } => {
     const linkedCrop = rec.cropId ? crops.find((c) => c.id === rec.cropId) : undefined;
     const linkedRoastery = linkedCrop
       ? roasteries.find((r) => r.id === linkedCrop.roasteryId)
       : undefined;
     const customRecPhoto =
-      hasRealCropPhoto(rec.photo) && rec.photo !== ASSETS.v60Brew ? rec.photo : undefined;
+      hasRealCropPhoto(rec.photo) && rec.photo !== ASSETS.v60Brew
+        ? preferThumb
+          ? rec.photoThumb || rec.photo
+          : rec.photo
+        : undefined;
     if (customRecPhoto) {
       return { src: customRecPhoto, isLogo: false, alt: rec.title };
     }
     if (linkedCrop && hasRealCropPhoto(linkedCrop.photo)) {
-      return { src: linkedCrop.photo, isLogo: false, alt: linkedCrop.name };
+      return {
+        src: preferThumb ? linkedCrop.photoThumb || linkedCrop.photo : linkedCrop.photo,
+        isLogo: false,
+        alt: linkedCrop.name,
+      };
     }
     if (linkedRoastery?.logoImage) {
       return { src: linkedRoastery.logoImage, isLogo: true, alt: `شعار ${linkedRoastery.name}` };
     }
     if (hasRealCropPhoto(rec.photo)) {
-      return { src: rec.photo, isLogo: false, alt: rec.title };
+      return {
+        src: preferThumb ? rec.photoThumb || rec.photo : rec.photo,
+        isLogo: false,
+        alt: rec.title,
+      };
     }
     return { src: undefined, isLogo: false, alt: rec.title };
   };
@@ -362,7 +375,7 @@ export const RecipesScreen: React.FC<{
       {view === 'recipes' && (
         <>
           {selectedRecipe ? (() => {
-            const detailVisual = resolveRecipeVisual(selectedRecipe);
+            const detailVisual = resolveRecipeVisual(selectedRecipe, false);
             return (
             <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
               <div className="bg-[#F6EDE0]/50 border-b border-[#E6D8C6]/60">
@@ -374,6 +387,7 @@ export const RecipesScreen: React.FC<{
                           src={detailVisual.src}
                           alt={detailVisual.alt}
                           className="w-full h-full object-contain"
+                          loading="eager"
                         />
                       </div>
                     ) : (
@@ -381,6 +395,7 @@ export const RecipesScreen: React.FC<{
                         src={detailVisual.src}
                         alt={detailVisual.alt}
                         className="w-full h-full object-cover"
+                        loading="eager"
                       />
                     )
                   ) : (
@@ -834,7 +849,7 @@ export const RecipesScreen: React.FC<{
                     const crop = crops.find((c) => c.id === rec.cropId);
                     const grinder = grinders.find((g) => g.id === rec.grinderId);
                     const author = members.find((m) => m.id === rec.authorId);
-                    const cardVisual = resolveRecipeVisual(rec);
+                    const cardVisual = resolveRecipeVisual(rec, true);
                     return (
                       <button
                         key={rec.id}

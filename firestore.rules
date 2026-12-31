@@ -142,13 +142,27 @@ service cloud.firestore {
       return !(key in data) || data[key] is bool;
     }
 
+    function isValidHttpsUrlValue(val, maxLen) {
+      return val is string
+        && val.size() >= 10
+        && val.size() <= maxLen
+        && val.matches('^https://.+');
+    }
+
     function isValidOptionalHttpsUrl(data, key, maxLen) {
-      return !(key in data) || (
-        data[key] is string
-        && data[key].size() >= 10
-        && data[key].size() <= maxLen
-        && data[key].matches('^https://.+')
-      );
+      return !(key in data) || isValidHttpsUrlValue(data[key], maxLen);
+    }
+
+    function isValidCropPhotosList(data) {
+      return !('photos' in data)
+        || (
+          data.photos is list
+          && data.photos.size() <= 4
+          && (data.photos.size() < 1 || isValidHttpsUrlValue(data.photos[0], 2048))
+          && (data.photos.size() < 2 || isValidHttpsUrlValue(data.photos[1], 2048))
+          && (data.photos.size() < 3 || isValidHttpsUrlValue(data.photos[2], 2048))
+          && (data.photos.size() < 4 || isValidHttpsUrlValue(data.photos[3], 2048))
+        );
     }
 
     // Baghdad calendar day integer key: floor((epochMs + UTC+3) / 1 day)
@@ -333,17 +347,6 @@ service cloud.firestore {
       );
     }
 
-    function isPlaceOwnerOrManagerForStamp(data) {
-      return (
-        data.targetType == 'cafe'
-        && exists(/databases/$(database)/documents/cafes/$(data.placeId))
-        && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/cafes/$(data.placeId)).data)
-      ) || (
-        data.targetType == 'roastery'
-        && exists(/databases/$(database)/documents/roasteries/$(data.placeId))
-        && isPlaceOwnerOrManagerData(get(/databases/$(database)/documents/roasteries/$(data.placeId)).data)
-      );
-    }
 
     function isWithinVisitStampDistance(data) {
       return (
@@ -535,9 +538,9 @@ service cloud.firestore {
           'authorUid', 'roasteryId', 'name', 'available', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'authorUid', 'roasteryId', 'name', 'origin', 'region', 'process',
-          'variety', 'altitude', 'roastLevel', 'suitableFor', 'tastingNotes',
-          'priceIQD', 'weightGrams', 'description', 'photo', 'photoThumb',
+          'authorUid', 'roasteryId', 'name', 'origin', 'region', 'producer', 'process',
+          'variety', 'altitude', 'roastLevel', 'suitableFor', 'tastingNotes', 'cupScore',
+          'priceIQD', 'weightGrams', 'description', 'photo', 'photoThumb', 'photos',
           'purchaseUrl', 'status', 'available', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorUid)
@@ -545,6 +548,7 @@ service cloud.firestore {
         && isValidString(data.name, 2, 120)
         && isValidOptionalString(data, 'origin', 80)
         && isValidOptionalString(data, 'region', 80)
+        && isValidOptionalString(data, 'producer', 120)
         && isValidOptionalString(data, 'process', 80)
         && isValidOptionalString(data, 'variety', 80)
         && (
@@ -555,11 +559,13 @@ service cloud.firestore {
         && (!('roastLevel' in data) || data.roastLevel in ['فاتح', 'متوسط فاتح', 'متوسط', 'متوسط غامق', 'غامق'])
         && (!('suitableFor' in data) || data.suitableFor in ['فلتر', 'إسبريسو', 'أومني'])
         && isValidStringList(data, 'tastingNotes', 10)
+        && isValidOptionalNumber(data, 'cupScore', 0, 100)
         && isValidOptionalNumber(data, 'priceIQD', 0, 10000000)
         && isValidOptionalNumber(data, 'weightGrams', 1, 50000)
         && isValidOptionalString(data, 'description', 1000)
         && isValidOptionalString(data, 'photo', 210000)
         && isValidOptionalString(data, 'photoThumb', 2048)
+        && isValidCropPhotosList(data)
         && isValidOptionalHttpsUrl(data, 'purchaseUrl', 500)
         && (!('status' in data) || data.status in ['draft', 'published'])
         && data.available is bool
@@ -1373,9 +1379,9 @@ service cloud.firestore {
               )
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'origin', 'region', 'process', 'variety', 'altitude',
-              'roastLevel', 'suitableFor', 'tastingNotes', 'priceIQD',
-              'weightGrams', 'description', 'photo', 'photoThumb', 'purchaseUrl',
+              'name', 'origin', 'region', 'producer', 'process', 'variety', 'altitude',
+              'roastLevel', 'suitableFor', 'tastingNotes', 'cupScore', 'priceIQD',
+              'weightGrams', 'description', 'photo', 'photoThumb', 'photos', 'purchaseUrl',
               'status', 'available', 'updatedAt'
             ])
           )
@@ -1441,9 +1447,9 @@ service cloud.firestore {
               )
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'origin', 'region', 'process', 'variety', 'altitude',
-              'roastLevel', 'suitableFor', 'tastingNotes', 'priceIQD',
-              'weightGrams', 'description', 'photo', 'photoThumb', 'purchaseUrl',
+              'name', 'origin', 'region', 'producer', 'process', 'variety', 'altitude',
+              'roastLevel', 'suitableFor', 'tastingNotes', 'cupScore', 'priceIQD',
+              'weightGrams', 'description', 'photo', 'photoThumb', 'photos', 'purchaseUrl',
               'status', 'available', 'updatedAt'
             ])
           )
@@ -2358,16 +2364,14 @@ service cloud.firestore {
     // - `stampedAt == request.time`
     // - Distance <= 150m via latlng.value().distance()
     // - QR token verified via get() on private `/place_qr_codes/{targetType}_{placeId}`
-    // - Create-only for members (no member update or delete); readable by member, place owner/manager, and admin
+    // - Create-only for members (no member update or delete); readable ONLY by the member themselves and authorized admins
     match /visit_stamps/{stampId} {
       allow get: if isValidId(stampId) && (
         isOwner(existing().uid)
-        || isPlaceOwnerOrManagerForStamp(existing())
         || hasAdminPerm('manage_cafes')
         || hasAdminPerm('manage_roasteries')
       );
       allow list: if (isVerifiedUser() && resource.data.uid == request.auth.uid)
-        || (isVerifiedUser() && isPlaceOwnerOrManagerForStamp(resource.data))
         || hasAdminPerm('manage_cafes')
         || hasAdminPerm('manage_roasteries');
       allow create: if isValidId(stampId)

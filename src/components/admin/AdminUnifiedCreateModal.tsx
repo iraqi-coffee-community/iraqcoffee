@@ -10,17 +10,17 @@ import {
   SUPPLIER_CATEGORIES,
 } from '../../lib/constants';
 import { getBaghdadDateIso } from '../../lib/dateUtils';
+import { sortRoasteriesSponsorFirst } from '../../lib/coffeeLogic';
 import { uploadImageToBlob, type PublicImageEntityType } from '../../lib/imageUpload';
 import {
   BrewMethod,
   CafeType,
-  CropRoastLevel,
-  CropSuitableFor,
   GrinderType,
   IraqiGovernorate,
   MemberLevel,
   SupplierCategory,
 } from '../../types';
+import { CropForm } from './CropForm';
 
 export type AdminCreateEntityKind =
   | 'cafe'
@@ -110,19 +110,10 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
   const [secondaryPhoto, setSecondaryPhoto] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(false);
 
-  // Crop fields (no fake defaults!)
-  const [roasteryId, setRoasteryId] = useState(roasteries[0]?.id || '');
-  const [origin, setOrigin] = useState('');
-  const [region, setRegion] = useState('');
-  const [process, setProcess] = useState('');
-  const [variety, setVariety] = useState('');
-  const [altitude, setAltitude] = useState('');
-  const [tastingNotesStr, setTastingNotesStr] = useState('');
-  const [roastLevel, setRoastLevel] = useState<CropRoastLevel | ''>('');
-  const [suitableFor, setSuitableFor] = useState<CropSuitableFor | ''>('');
-  const [weightGrams, setWeightGrams] = useState('');
+  // Crop roastery selection (form fields are handled by the unified CropForm component)
+  const sortedRoasteries = useMemo(() => sortRoasteriesSponsorFirst(roasteries), [roasteries]);
+  const [roasteryId, setRoasteryId] = useState(sortedRoasteries[0]?.id || '');
   const [priceIQD, setPriceIQD] = useState('');
-  const [available, setAvailable] = useState(true);
 
   // Recipe fields
   const [recipeMethod, setRecipeMethod] = useState<BrewMethod>('V60');
@@ -298,33 +289,6 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
           },
           publishMode
         );
-      } else if (kind === 'crop') {
-        if (!roasteryId) {
-          showToast('يرجى اختيار المحمصة أولاً', 'error');
-          setSaving(false);
-          return;
-        }
-        const notes = tastingNotesStr
-          .split(/[,،]/)
-          .map((x) => x.trim())
-          .filter(Boolean);
-        ok = await addCrop({
-          roasteryId,
-          name: name.trim(),
-          origin: origin.trim() || undefined,
-          region: region.trim() || undefined,
-          process: process.trim() || undefined,
-          variety: variety.trim() || undefined,
-          altitude: altitude.trim() || undefined,
-          tastingNotes: notes.length > 0 ? notes : undefined,
-          roastLevel: roastLevel || undefined,
-          suitableFor: suitableFor || undefined,
-          weightGrams: weightGrams.trim() ? Number(weightGrams) : undefined,
-          priceIQD: priceIQD.trim() ? Number(priceIQD) : undefined,
-          description: about.trim() || undefined,
-          photo: photo || undefined,
-          available,
-        });
       } else if (kind === 'recipe') {
         const steps = stepsText
           .split('\n')
@@ -488,20 +452,22 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
         </div>
 
         <div className="space-y-3 border-t border-[#E6D8C6] pt-3">
-          {/* Primary title / name */}
-          <div>
-            <label className="block text-xs font-semibold text-[#2A1A14] mb-1">
-              {kind === 'offer' || kind === 'event' || kind === 'contest' || kind === 'lesson' || kind === 'job' || kind === 'recipe' || kind === 'market'
-                ? 'العنوان *'
-                : 'الاسم *'}
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
-            />
-          </div>
+          {/* Primary title / name (Crop uses the unified CropForm with its own name & action buttons) */}
+          {kind !== 'crop' && (
+            <div>
+              <label className="block text-xs font-semibold text-[#2A1A14] mb-1">
+                {kind === 'offer' || kind === 'event' || kind === 'contest' || kind === 'lesson' || kind === 'job' || kind === 'recipe' || kind === 'market'
+                  ? 'العنوان *'
+                  : 'الاسم *'}
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+              />
+            </div>
+          )}
 
           {/* CAFE FORM */}
           {kind === 'cafe' && (
@@ -810,52 +776,43 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
             </>
           )}
 
-          {/* CROP FORM (zero fake defaults) */}
+          {/* CROP FORM — Unified CropForm component (single source of truth across the entire app) */}
           {kind === 'crop' && (
-            <>
+            <div className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-[#2A1A14] mb-1">المحمصة *</label>
-                <select
-                  value={roasteryId}
-                  onChange={(e) => setRoasteryId(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
-                >
-                  {roasteries.map((r) => (
-                    <option key={r.id} value={r.id}>{r.name}</option>
-                  ))}
-                </select>
+                <label className="block text-xs font-semibold text-[#2A1A14] mb-1">المحمصة *</label>
+                {sortedRoasteries.length === 0 ? (
+                  <p className="text-xs text-[#8E1B1B]">
+                    لا توجد محامص مسجلة بعد — أضف محمصة أولاً ثم أضف المحاصيل.
+                  </p>
+                ) : (
+                  <select
+                    aria-label="المحمصة"
+                    value={roasteryId || sortedRoasteries[0].id}
+                    onChange={(e) => setRoasteryId(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
+                  >
+                    {sortedRoasteries.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} {r.isOfficialSponsor ? '(الراعي الرسمي)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <input type="text" value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="الدولة (اختياري)" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={region} onChange={(e) => setRegion(e.target.value)} placeholder="المنطقة/المزرعة (اختياري)" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={process} onChange={(e) => setProcess(e.target.value)} placeholder="المعالجة (اختياري)" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={variety} onChange={(e) => setVariety(e.target.value)} placeholder="السلالة (اختياري)" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={altitude} onChange={(e) => setAltitude(e.target.value)} placeholder="الارتفاع مثل 1200–1400 م" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={tastingNotesStr} onChange={(e) => setTastingNotesStr(e.target.value)} placeholder="الإيحاءات مفصولة بفواصل" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <select value={roastLevel} onChange={(e) => setRoastLevel(e.target.value as CropRoastLevel | '')} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm">
-                  <option value="">درجة التحميص (اختياري)</option>
-                  {(['فاتح', 'متوسط فاتح', 'متوسط', 'متوسط غامق', 'غامق'] as const).map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
-                <select value={suitableFor} onChange={(e) => setSuitableFor(e.target.value as CropSuitableFor | '')} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm">
-                  <option value="">مناسب لـ (اختياري)</option>
-                  {(['فلتر', 'إسبريسو', 'أومني'] as const).map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-                <input type="number" value={weightGrams} onChange={(e) => setWeightGrams(e.target.value)} placeholder="الوزن بالغرام (اختياري)" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="number" value={priceIQD} onChange={(e) => setPriceIQD(e.target.value)} placeholder="السعر د.ع (اختياري)" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-              </div>
-              <textarea rows={2} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="نبذة عن المحصول (اختياري حتى 1000 حرف)" className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm" />
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-xs text-[#2A1A14]">
-                  <input type="checkbox" checked={available} onChange={(e) => setAvailable(e.target.checked)} className="w-4 h-4 accent-[#8E1B1B]" />
-                  <span>متوفر حالياً</span>
-                </label>
-                <label className="flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-dashed border-[#C49A3F] text-xs cursor-pointer">
-                  <ImageIcon className="w-4 h-4 text-[#8E1B1B]" />
-                  <span>{photo ? 'تم اختيار الصورة' : 'صورة المحصول'}</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => void handleImageUpload(e, setPhoto)} />
-                </label>
-              </div>
-            </>
+              {sortedRoasteries.length > 0 && (
+                <CropForm
+                  mode="add"
+                  roasteryId={roasteryId || sortedRoasteries[0].id}
+                  onSubmit={async (payload) => {
+                    const ok = await addCrop(payload);
+                    if (ok) onClose();
+                    return ok;
+                  }}
+                  onCancel={onClose}
+                />
+              )}
+            </div>
           )}
 
           {/* RECIPE FORM */}
@@ -1003,36 +960,38 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
           )}
         </div>
 
-        {/* Footer Actions: Draft or Publish */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E6D8C6]">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSubmit('approved')}
-            className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
-          >
-            <Send className="w-4 h-4" />
-            <span>{saving ? 'جارٍ الحفظ...' : 'نشر مباشرة'}</span>
-          </button>
-          {supportsDraft && (
+        {/* Footer Actions: Draft or Publish (hidden when CropForm renders its own actions) */}
+        {kind !== 'crop' && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E6D8C6]">
             <button
               type="button"
               disabled={saving}
-              onClick={() => void handleSubmit('draft')}
-              className="min-h-[46px] px-4 rounded-xl border border-[#C49A3F] bg-[#F6EDE0] text-[#2A1A14] text-sm font-semibold hover:bg-[#E6D8C6] disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+              onClick={() => void handleSubmit('approved')}
+              className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
             >
-              <Save className="w-4 h-4 text-[#8E1B1B]" />
-              <span>حفظ كمسودة</span>
+              <Send className="w-4 h-4" />
+              <span>{saving ? 'جارٍ الحفظ...' : 'نشر مباشرة'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[46px] px-4 rounded-xl border border-[#E6D8C6] text-sm text-[#7A675C]"
-          >
-            إلغاء
-          </button>
-        </div>
+            {supportsDraft && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSubmit('draft')}
+                className="min-h-[46px] px-4 rounded-xl border border-[#C49A3F] bg-[#F6EDE0] text-[#2A1A14] text-sm font-semibold hover:bg-[#E6D8C6] disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+              >
+                <Save className="w-4 h-4 text-[#8E1B1B]" />
+                <span>حفظ كمسودة</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[46px] px-4 rounded-xl border border-[#E6D8C6] text-sm text-[#7A675C]"
+            >
+              إلغاء
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,12 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FileEdit, ImagePlus, Link2, Plus, Save, Send, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileEdit,
+  ImagePlus,
+  Link2,
+  Plus,
+  Save,
+  Send,
+  Star,
+  Trash2,
+} from 'lucide-react';
 import {
   buildCleanCropPayload,
+  CROP_MAX_TOTAL_PHOTOS,
   CROP_ROAST_LEVELS,
   CROP_SUITABLE_FOR_OPTIONS,
   CropFormDraft,
+  formatCropSuitableForLabel,
+  getCropGalleryImages,
   hasRealCropPhoto,
   isValidHttpsUrl,
+  moveCropGalleryItem,
+  removeCropGalleryItem,
+  setCropGalleryMainItem,
+  splitCropPhotoItems,
 } from '../../lib/coffeeLogic';
 import { uploadImageToBlob } from '../../lib/imageUpload';
 import { Crop, CropRoastLevel, CropSuitableFor } from '../../types';
@@ -16,17 +34,20 @@ export function createEmptyCropDraft(): CropFormDraft {
     name: '',
     origin: '',
     region: '',
+    producer: '',
     process: '',
     variety: '',
     altitude: '',
     tastingNotesText: '',
     roastLevel: '',
     suitableFor: '',
+    cupScore: '',
     weightGrams: '',
     priceIQD: '',
     description: '',
     photo: '',
     photoThumb: '',
+    photos: [],
     purchaseUrl: '',
     status: 'published',
     available: true,
@@ -38,17 +59,20 @@ export function cropToDraft(crop: Crop): CropFormDraft {
     name: crop.name || '',
     origin: crop.origin || '',
     region: crop.region || '',
+    producer: crop.producer || '',
     process: crop.process || '',
     variety: crop.variety || '',
     altitude: crop.altitude || '',
     tastingNotesText: (crop.tastingNotes || []).join('، '),
     roastLevel: crop.roastLevel || '',
     suitableFor: crop.suitableFor || '',
+    cupScore: crop.cupScore !== undefined ? String(crop.cupScore) : '',
     weightGrams: crop.weightGrams !== undefined ? String(crop.weightGrams) : '',
     priceIQD: crop.priceIQD !== undefined ? String(crop.priceIQD) : '',
     description: crop.description || '',
     photo: hasRealCropPhoto(crop.photo) ? crop.photo! : '',
     photoThumb: crop.photoThumb || '',
+    photos: Array.isArray(crop.photos) ? [...crop.photos] : [],
     purchaseUrl: crop.purchaseUrl || '',
     status: crop.status === 'draft' ? 'draft' : 'published',
     available: crop.available !== false,
@@ -75,6 +99,11 @@ export const CropForm: React.FC<CropFormProps> = ({
   const [draft, setDraft] = useState<CropFormDraft>(() =>
     initialCrop ? cropToDraft(initialCrop) : createEmptyCropDraft()
   );
+  const [thumbMap, setThumbMap] = useState<Record<string, string>>(() =>
+    initialCrop?.photo && initialCrop?.photoThumb
+      ? { [initialCrop.photo]: initialCrop.photoThumb }
+      : {}
+  );
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [error, setError] = useState('');
@@ -83,24 +112,63 @@ export const CropForm: React.FC<CropFormProps> = ({
   useEffect(() => {
     if (mode === 'edit' && initialCrop) {
       setDraft(cropToDraft(initialCrop));
+      setThumbMap(
+        initialCrop.photo && initialCrop.photoThumb
+          ? { [initialCrop.photo]: initialCrop.photoThumb }
+          : {}
+      );
     }
   }, [mode, initialCrop?.id]);
 
+  const galleryItems = useMemo(
+    () => getCropGalleryImages({ photo: draft.photo, photos: draft.photos }),
+    [draft.photo, draft.photos]
+  );
+
+  const applyGalleryItems = (nextItems: string[], nextThumbs: Record<string, string> = thumbMap) => {
+    const split = splitCropPhotoItems(nextItems, nextThumbs);
+    setDraft((prev) => ({
+      ...prev,
+      photo: split.photo,
+      photoThumb: split.photoThumb,
+      photos: split.photos,
+    }));
+  };
+
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const remainingSlots = CROP_MAX_TOTAL_PHOTOS - galleryItems.length;
+    if (remainingSlots <= 0) {
+      setError(`الحد الأقصى للصور هو ${CROP_MAX_TOTAL_PHOTOS} صور (صورة رئيسية + 4 صور إضافية).`);
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
+
+    const toUpload = files.slice(0, remainingSlots);
     setUploadingPhoto(true);
     setError('');
     try {
-      const uploaded = await uploadImageToBlob(file, {
-        entityType: 'crop',
-        entityId: roasteryId,
-      });
-      setDraft((prev) => ({
-        ...prev,
-        photo: uploaded.url,
-        photoThumb: uploaded.thumbUrl,
-      }));
+      const nextItems = [...galleryItems];
+      const nextThumbs = { ...thumbMap };
+      for (const file of toUpload) {
+        const uploaded = await uploadImageToBlob(file, {
+          entityType: 'crop',
+          entityId: roasteryId,
+        });
+        if (!nextItems.includes(uploaded.url) && nextItems.length < CROP_MAX_TOTAL_PHOTOS) {
+          nextItems.push(uploaded.url);
+          if (uploaded.thumbUrl) {
+            nextThumbs[uploaded.url] = uploaded.thumbUrl;
+          }
+        }
+      }
+      setThumbMap(nextThumbs);
+      applyGalleryItems(nextItems, nextThumbs);
+      if (files.length > remainingSlots) {
+        setError(`تم رفع ${toUpload.length} صور فقط لأن الحد الأقصى هو ${CROP_MAX_TOTAL_PHOTOS} صور.`);
+      }
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -118,6 +186,13 @@ export const CropForm: React.FC<CropFormProps> = ({
     if (draft.name.trim().length < 2) {
       setError('يرجى إدخال اسم المحصول (حرفين على الأقل).');
       return;
+    }
+    if ((draft.cupScore || '').trim() !== '') {
+      const score = Number((draft.cupScore || '').trim());
+      if (!Number.isFinite(score) || score < 0 || score > 100) {
+        setError('التقييم يجب أن يكون رقماً بين 0 و 100 (مثال: 86.5).');
+        return;
+      }
     }
     if (draft.weightGrams.trim() !== '') {
       const w = Number(draft.weightGrams.trim());
@@ -139,16 +214,21 @@ export const CropForm: React.FC<CropFormProps> = ({
       return;
     }
 
-    const payload = buildCleanCropPayload(roasteryId, {
-      ...draft,
-      purchaseUrl: cleanPurchaseUrl,
-      status: targetStatus,
-    });
+    const payload = buildCleanCropPayload(
+      roasteryId,
+      {
+        ...draft,
+        purchaseUrl: cleanPurchaseUrl,
+        status: targetStatus,
+      },
+      mode === 'edit' ? initialCrop : undefined
+    );
     setSubmitting(true);
     try {
       const ok = await onSubmit(payload);
       if (ok && mode === 'add') {
         setDraft(createEmptyCropDraft());
+        setThumbMap({});
       }
     } finally {
       setSubmitting(false);
@@ -197,14 +277,28 @@ export const CropForm: React.FC<CropFormProps> = ({
 
         <div>
           <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1">
-            المنطقة / المزرعة
+            المنطقة
           </label>
           <input
-            aria-label="المنطقة / المزرعة"
+            aria-label="المنطقة"
             maxLength={80}
             value={draft.region}
             onChange={(e) => setDraft({ ...draft, region: e.target.value })}
             placeholder="مثال: يرغاتشيف، هويلا"
+            className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1">
+            المزرعة أو المنتج
+          </label>
+          <input
+            aria-label="المزرعة أو المنتج"
+            maxLength={120}
+            value={draft.producer}
+            onChange={(e) => setDraft({ ...draft, producer: e.target.value })}
+            placeholder="مثال: مزرعة لا بالما أو اسم المنتج"
             className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
           />
         </div>
@@ -253,6 +347,23 @@ export const CropForm: React.FC<CropFormProps> = ({
 
         <div>
           <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1">
+            التقييم (0–100)
+          </label>
+          <input
+            aria-label="التقييم"
+            type="number"
+            step="0.1"
+            min={0}
+            max={100}
+            value={draft.cupScore}
+            onChange={(e) => setDraft({ ...draft, cupScore: e.target.value })}
+            placeholder="مثال: 86.5"
+            className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs tabular-nums"
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1">
             درجة التحميص
           </label>
           <select
@@ -272,10 +383,10 @@ export const CropForm: React.FC<CropFormProps> = ({
 
         <div>
           <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1">
-            مناسب لـ
+            الاستخدام
           </label>
           <select
-            aria-label="مناسب لـ"
+            aria-label="الاستخدام"
             value={draft.suitableFor}
             onChange={(e) => setDraft({ ...draft, suitableFor: e.target.value as CropSuitableFor | '' })}
             className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
@@ -283,7 +394,7 @@ export const CropForm: React.FC<CropFormProps> = ({
             <option value="">— غير محدد —</option>
             {CROP_SUITABLE_FOR_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
-                {opt}
+                {formatCropSuitableForLabel(opt)}
               </option>
             ))}
           </select>
@@ -355,7 +466,7 @@ export const CropForm: React.FC<CropFormProps> = ({
         />
       </div>
 
-      {/* Rule د.3: Optional purchaseUrl (https:// only) */}
+      {/* Optional purchaseUrl (https:// only) */}
       <div>
         <label className="block text-[11px] font-semibold text-[#2A1A14] mb-1 flex items-center gap-1">
           <Link2 className="w-3.5 h-3.5 text-[#8E1B1B]" />
@@ -376,44 +487,118 @@ export const CropForm: React.FC<CropFormProps> = ({
         </p>
       </div>
 
-      {/* Photo Upload */}
-      <div className="space-y-2">
-        <span className="block text-[11px] font-semibold text-[#2A1A14]">صورة المحصول</span>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            onChange={handlePhotoChange}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={uploadingPhoto}
-            onClick={() => fileRef.current?.click()}
-            className="min-h-[40px] px-3 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#2A1A14] inline-flex items-center gap-1.5 hover:border-[#C49A3F]"
-          >
-            <ImagePlus className="w-4 h-4 text-[#8E1B1B]" />
-            <span>{uploadingPhoto ? 'جاري رفع الصورة...' : draft.photo ? 'تغيير الصورة' : 'رفع صورة'}</span>
-          </button>
-          {draft.photo && (
-            <>
-              <img
-                src={draft.photoThumb || draft.photo}
-                alt="معاينة صورة المحصول"
-                className="w-16 h-16 aspect-square rounded-xl object-cover border border-[#E6D8C6]"
-              />
-              <button
-                type="button"
-                onClick={() => setDraft({ ...draft, photo: '', photoThumb: '' })}
-                className="min-h-[36px] px-2.5 rounded-lg border border-[#E6D8C6] bg-white text-xs text-[#8E1B1B] inline-flex items-center gap-1"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>إزالة</span>
-              </button>
-            </>
-          )}
+      {/* Multi-Photo Upload, Preview, Reorder, Set Main, Delete (1 main + up to 4 extra) */}
+      <div className="space-y-2.5 p-3 rounded-xl bg-[#F6EDE0]/50 border border-[#E6D8C6]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="block text-[11px] font-semibold text-[#2A1A14]">
+              صور المحصول ({galleryItems.length}/{CROP_MAX_TOTAL_PHOTOS})
+            </span>
+            <span className="text-[10px] text-[#7A675C]">
+              صورة رئيسية + حتى 4 صور إضافية. يمكنك تغيير الترتيب أو تعيين أي صورة كرئيسية.
+            </span>
+          </div>
+          <div>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handlePhotoChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploadingPhoto || galleryItems.length >= CROP_MAX_TOTAL_PHOTOS}
+              onClick={() => fileRef.current?.click()}
+              className="min-h-[38px] px-3 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#2A1A14] inline-flex items-center gap-1.5 hover:border-[#C49A3F] disabled:opacity-50"
+            >
+              <ImagePlus className="w-4 h-4 text-[#8E1B1B]" />
+              <span>
+                {uploadingPhoto
+                  ? 'جاري الرفع...'
+                  : galleryItems.length === 0
+                  ? 'رفع صورة'
+                  : 'إضافة صور'}
+              </span>
+            </button>
+          </div>
         </div>
+
+        {galleryItems.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {galleryItems.map((url, idx) => {
+              const isMain = idx === 0;
+              return (
+                <div
+                  key={`${url}-${idx}`}
+                  className={`rounded-xl overflow-hidden border bg-white flex flex-col ${
+                    isMain ? 'border-[#8E1B1B]' : 'border-[#E6D8C6]'
+                  }`}
+                >
+                  <div className="relative aspect-square bg-[#F6EDE0]/60">
+                    <img
+                      src={thumbMap[url] || url}
+                      alt={isMain ? 'الصورة الرئيسية للمحصول' : `صورة إضافية ${idx}`}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    {isMain && (
+                      <span className="absolute top-1.5 start-1.5 px-2 py-0.5 rounded-md bg-[#8E1B1B] text-white text-[10px] font-bold inline-flex items-center gap-1">
+                        <Star className="w-3 h-3" />
+                        <span>رئيسية</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-1.5 space-y-1">
+                    {!isMain && (
+                      <button
+                        type="button"
+                        onClick={() => applyGalleryItems(setCropGalleryMainItem(galleryItems, idx))}
+                        className="w-full min-h-[30px] px-2 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/70 text-[10px] font-bold text-[#2A1A14] hover:bg-[#F6E6C2]"
+                      >
+                        تعيين كرئيسية
+                      </button>
+                    )}
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          aria-label="تقديم الصورة"
+                          onClick={() => applyGalleryItems(moveCropGalleryItem(galleryItems, idx, 'prev'))}
+                          className="w-7 h-7 rounded-lg border border-[#E6D8C6] bg-white text-[#2A1A14] flex items-center justify-center disabled:opacity-35"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === galleryItems.length - 1}
+                          aria-label="تأخير الصورة"
+                          onClick={() => applyGalleryItems(moveCropGalleryItem(galleryItems, idx, 'next'))}
+                          className="w-7 h-7 rounded-lg border border-[#E6D8C6] bg-white text-[#2A1A14] flex items-center justify-center disabled:opacity-35"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="حذف الصورة"
+                        onClick={() => applyGalleryItems(removeCropGalleryItem(galleryItems, idx))}
+                        className="h-7 px-2 rounded-lg border border-[#E6D8C6] bg-white text-[#8E1B1B] text-[10px] font-semibold inline-flex items-center gap-1 hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>حذف</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Availability Toggle */}
@@ -465,7 +650,7 @@ export const CropForm: React.FC<CropFormProps> = ({
           </span>
         </button>
 
-        {/* Rule د.2: Save as Draft (private to author, roastery owner/manager, and admin) */}
+        {/* Save as Draft (private to author, roastery owner/manager, and admin) */}
         <button
           type="button"
           disabled={isDisabled}

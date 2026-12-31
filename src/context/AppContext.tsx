@@ -1512,6 +1512,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: uid('c'),
       authorId: user.uid,
       status: crop.status === 'draft' ? 'draft' : 'published',
+      createdAt: new Date().toISOString(),
     };
     try {
       await createCropInCloud(user.uid, item);

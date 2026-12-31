@@ -180,7 +180,9 @@ export const HomeScreen: React.FC = () => {
                       {t.sections.roasteries} ({searchResults.crops.length})
                     </h3>
                     {searchResults.crops.slice(0, 4).map((c) => {
-                      const meta = [c.origin, c.process, c.suitableFor].filter(Boolean).join(' · ');
+                      const meta = [c.origin, c.process, c.suitableFor === 'أومني' ? 'فلتر وإسبريسو' : c.suitableFor]
+                        .filter(Boolean)
+                        .join(' · ');
                       return (
                         <button
                           key={c.id}
