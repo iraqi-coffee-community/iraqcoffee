@@ -32,7 +32,7 @@ import {
   TemplatesScreen,
 } from './components/screens/ExtrasScreen';
 
-const AppRouter: React.FC = () => {
+const AppRouter: React.FC<{ hasTopAlertBanner?: boolean }> = ({ hasTopAlertBanner = false }) => {
   const { route, t, cafes, roasteries, lang } = useApp();
 
   useEffect(() => {
@@ -159,7 +159,11 @@ const AppRouter: React.FC = () => {
     }
   };
 
-  return <LayoutShell pageTitle={getTitle()}>{renderScreen()}</LayoutShell>;
+  return (
+    <LayoutShell pageTitle={getTitle()} hasTopAlertBanner={hasTopAlertBanner}>
+      {renderScreen()}
+    </LayoutShell>
+  );
 };
 
 export default function App() {
@@ -176,7 +180,8 @@ export default function App() {
       {mapsQuotaExceeded && (
         <div
           role="alert"
-          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
+          data-testid="maps-quota-banner"
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 safe-top-banner text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm"
         >
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
@@ -193,7 +198,7 @@ export default function App() {
         </div>
       )}
       <AppProvider>
-        <AppRouter />
+        <AppRouter hasTopAlertBanner={mapsQuotaExceeded} />
       </AppProvider>
     </ErrorBoundary>
   );

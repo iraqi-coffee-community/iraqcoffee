@@ -70,6 +70,7 @@ import {
   RegisteredPlacesMap,
 } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
+import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 import { MemberOffersSection } from '../cafes/MemberOffersSection';
 import { Top10CafesSection } from '../cafes/Top10CafesSection';
 import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
@@ -87,6 +88,7 @@ function hasRealCafePhoto(photo?: string): boolean {
 export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeId }) => {
   const {
     cafes,
+    publicLoading,
     jobs,
     members,
     journalEntries,
@@ -388,6 +390,14 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     }
   };
 
+  if (selectedCafeId && !selectedCafe && publicLoading.cafes) {
+    return (
+      <div className="space-y-4">
+        <PublicListSkeleton variant="cafes" count={3} />
+      </div>
+    );
+  }
+
   // ================= CAFE DETAIL PAGE =================
   if (selectedCafe) {
     const todayIso = getBaghdadDateIso();
@@ -677,14 +687,14 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         {/* Owner / Manager / Admin Full Cafe Edit Modal (9.أ–9.هـ) */}
         {editModalOpen && (
           <div
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
             role="dialog"
             aria-modal="true"
             onClick={(e) => {
               if (e.target === e.currentTarget) setEditModalOpen(false);
             }}
           >
-            <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-lg p-5 my-auto space-y-3.5 max-h-[90vh] overflow-y-auto">
+            <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-lg p-5 space-y-3.5 safe-modal-panel">
               <div className="flex items-center justify-between">
                 <h3 className="font-heading text-base font-bold text-[#2A1A14]">
                   تعديل بيانات {selectedCafe.name}
@@ -1980,7 +1990,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             role="dialog"
             aria-modal="true"
             aria-label="شلون كانت تجربتك؟"
-            className="fixed inset-0 z-[1060] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1060] bg-black/55 backdrop-blur-[1px] flex items-center justify-center safe-modal-backdrop"
             onClick={() => setPostStampPromptOpen(false)}
           >
             <form
@@ -2009,7 +2019,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 }
               }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3.5 shadow-xl"
+              className="w-full max-w-md safe-modal-panel bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3.5 shadow-xl"
             >
               <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#E6D8C6]">
                 <div>
@@ -2640,7 +2650,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
             </span>
           </div>
 
-          {proximityData.items.length === 0 ? (
+          {publicLoading.cafes && proximityData.items.length === 0 ? (
+            <PublicListSkeleton variant="cafes" />
+          ) : proximityData.items.length === 0 ? (
             <EmptyState
               title={
                 proximityData.radiusApplied

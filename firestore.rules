@@ -364,6 +364,7 @@ service cloud.firestore {
         data.targetType == 'roastery'
         && exists(/databases/$(database)/documents/roasteries/$(data.placeId))
         && get(/databases/$(database)/documents/roasteries/$(data.placeId)).data.status == 'approved'
+        && get(/databases/$(database)/documents/roasteries/$(data.placeId)).data.get('onlineOnly', false) != true
         && 'lat' in get(/databases/$(database)/documents/roasteries/$(data.placeId)).data
         && 'lng' in get(/databases/$(database)/documents/roasteries/$(data.placeId)).data
         && get(/databases/$(database)/documents/roasteries/$(data.placeId)).data.lat is number
@@ -489,7 +490,7 @@ service cloud.firestore {
           'name', 'city', 'about', 'phone', 'instagram', 'address',
           'logoText', 'logoImage', 'coverImage',
           'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt',
-          'isOfficialSponsor',
+          'onlineOnly', 'isOfficialSponsor',
           'claimedAt', 'monthlyPlanIQD', 'subscriptionStatus', 'trialEndsAt',
           'subscriptionEndsAt', 'subscriptionLabel', 'subscriptionExpiresAt',
           'reminder14SentFor', 'reminder3SentFor',
@@ -513,6 +514,7 @@ service cloud.firestore {
         && isValidOptionalNumber(data, 'proposedLat', 29, 37.5)
         && isValidOptionalNumber(data, 'proposedLng', 38.7, 48.7)
         && isValidOptionalString(data, 'proposedLocationAt', 40)
+        && isValidOptionalBool(data, 'onlineOnly')
         && isValidOptionalBool(data, 'isOfficialSponsor')
         && isValidOptionalString(data, 'claimedAt', 30)
         && isValidOptionalNumber(data, 'monthlyPlanIQD', 0, 10000000)
@@ -1327,7 +1329,7 @@ service cloud.firestore {
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'city', 'about', 'phone', 'instagram', 'address', 'logoText', 'logoImage', 'coverImage',
-              'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt', 'updatedAt'
+              'lat', 'lng', 'proposedLat', 'proposedLng', 'proposedLocationAt', 'onlineOnly', 'updatedAt'
             ])
           )
         );

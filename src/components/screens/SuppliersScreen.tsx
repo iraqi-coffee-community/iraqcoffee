@@ -41,12 +41,14 @@ import {
   RegisteredPlacesMap,
 } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
+import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 
 const POST_TYPES: SupplierPostType[] = ['عرض خاص', 'وصل حديثاً', 'خدمة'];
 
 export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ initialSupplierId }) => {
   const {
     suppliers,
+    publicLoading,
     currentMember,
     firebaseUser,
     hasAdminPerm,
@@ -234,6 +236,14 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
     return 'bg-[#2A1A14] text-[#FFFDF9]';
   };
 
+  if (selectedSupplierId && !selectedSupplier && publicLoading.suppliers) {
+    return (
+      <div className="space-y-4">
+        <PublicListSkeleton variant="suppliers" count={3} />
+      </div>
+    );
+  }
+
   // ================= SUPPLIER DETAIL PAGE =================
   if (selectedSupplier) {
     const isOwnerOrAdmin = canManagePlace(
@@ -322,7 +332,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
             role="dialog"
             aria-modal="true"
             aria-label="تعديل بيانات المجهّز"
-            className="fixed inset-0 z-[1050] bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[1050] bg-black/50 backdrop-blur-[1px] flex items-center justify-center safe-modal-backdrop"
             onClick={() => setEditingSupplier(null)}
           >
             <form
@@ -356,7 +366,7 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
                 if (ok) setEditingSupplier(null);
               }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3 shadow-xl"
+              className="w-full max-w-lg safe-modal-panel bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-3 shadow-xl"
             >
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E6D8C6]">
                 <h3 className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1.5">
@@ -1125,7 +1135,9 @@ export const SuppliersScreen: React.FC<{ initialSupplierId?: string }> = ({ init
 
       {/* Approved Suppliers List (LIST VIEW) */}
       {viewMode === 'list' &&
-        (proximityData.items.length === 0 ? (
+        (publicLoading.suppliers && proximityData.items.length === 0 ? (
+          <PublicListSkeleton variant="suppliers" />
+        ) : proximityData.items.length === 0 ? (
           <EmptyState
             title={
               proximityData.radiusApplied

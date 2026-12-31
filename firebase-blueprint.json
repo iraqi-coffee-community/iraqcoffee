@@ -140,6 +140,7 @@
         "proposedLat": { "type": "number" },
         "proposedLng": { "type": "number" },
         "proposedLocationAt": { "type": "string", "maxLength": 40 },
+        "onlineOnly": { "type": "boolean" },
         "isOfficialSponsor": { "type": "boolean" },
         "claimedAt": { "type": "string", "maxLength": 30 },
         "monthlyPlanIQD": { "type": "number" },

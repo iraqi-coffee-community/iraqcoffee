@@ -110,8 +110,10 @@ import {
   deleteRoasteryInCloud,
   deleteSupplierPostInCloud,
   fetchAuthenticatedData,
+  fetchCachedPublicEndpoint,
   fetchMemberPlaceStampsForAdminInCloud,
   fetchPublicDirectoryData,
+  type PrefetchedPublicApiPromises,
   getCafeRatingDocId,
   getOrCreatePlaceQrCodeInCloud,
   markBestAnswerInCloud,
@@ -217,6 +219,15 @@ interface ReportDraft {
   targetLabel: string;
 }
 
+export interface PublicListLoadingState {
+  roasteries: boolean;
+  crops: boolean;
+  cafes: boolean;
+  suppliers: boolean;
+  recipes: boolean;
+  grinders: boolean;
+}
+
 interface AppContextValue {
   lang: Language;
   setLang: (lang: Language) => void;
@@ -245,6 +256,7 @@ interface AppContextValue {
   firebaseUser: User | null;
   authReady: boolean;
   dataLoading: boolean;
+  publicLoading: PublicListLoadingState;
   hasLoadedData: boolean;
   isRefreshing: boolean;
   dataError: string | null;
@@ -658,6 +670,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isAdminUser = adminProfile.isAdmin;
 
   const [dataLoading, setDataLoading] = useState(true);
+  const [publicLoading, setPublicLoading] = useState<PublicListLoadingState>({
+    roasteries: true,
+    crops: true,
+    cafes: true,
+    suppliers: true,
+    recipes: true,
+    grinders: true,
+  });
   const [hasLoadedData, setHasLoadedData] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -667,6 +687,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [reportDraft, setReportDraft] = useState<ReportDraft | null>(null);
 
   const hasLoadedOnceRef = useRef(false);
+  const fullHydrationCompletedRef = useRef(false);
+  const initialPublicApiPromisesRef = useRef<PrefetchedPublicApiPromises | null>(null);
   const lastFetchedAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef(false);
   const sentSubRemindersRef = useRef<Set<string>>(new Set());
@@ -789,8 +811,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         // Rule ج.1–ج.4: Visitors & regular members use cached /api/public/* (with automatic Firestore fallback);
         // Admins bypass CDN cache so their edits appear immediately.
+        const prefetchedPublicApi = initialPublicApiPromisesRef.current || undefined;
+        initialPublicApiPromisesRef.current = null;
         const pub = await fetchPublicDirectoryData({
           bypassPublicApiCache: Boolean(user && profile.isAdmin),
+          prefetchedPublicApi,
         });
         let nextRoasteries = pub.roasteries;
         let nextCrops = pub.crops;
@@ -912,6 +937,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLessons(pub.lessons);
         setConfig(pub.config);
 
+        fullHydrationCompletedRef.current = true;
+        setPublicLoading({
+          roasteries: false,
+          crops: false,
+          cafes: false,
+          suppliers: false,
+          recipes: false,
+          grinders: false,
+        });
         hasLoadedOnceRef.current = true;
         setHasLoadedData(true);
         lastFetchedAtRef.current = Date.now();
@@ -924,11 +958,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } finally {
         refreshInFlightRef.current = false;
         setDataLoading(false);
+        setPublicLoading({
+          roasteries: false,
+          crops: false,
+          cafes: false,
+          suppliers: false,
+          recipes: false,
+          grinders: false,
+        });
         setIsRefreshing(false);
       }
     },
     []
   );
+
+  // Immediately fetch all 6 /api/public/* lists independently on mount (without waiting for Auth or Firestore)
+  useEffect(() => {
+    let cancelled = false;
+    const roasteriesPromise = fetchCachedPublicEndpoint<Roastery>('/api/public/roasteries');
+    const cropsPromise = fetchCachedPublicEndpoint<Crop>('/api/public/crops');
+    const cafesPromise = fetchCachedPublicEndpoint<Cafe>('/api/public/cafes');
+    const suppliersPromise = fetchCachedPublicEndpoint<Supplier>('/api/public/suppliers');
+    const recipesPromise = fetchCachedPublicEndpoint<Recipe>('/api/public/recipes');
+    const grindersPromise = fetchCachedPublicEndpoint<Grinder>('/api/public/grinders');
+
+    initialPublicApiPromisesRef.current = {
+      roasteries: roasteriesPromise,
+      crops: cropsPromise,
+      cafes: cafesPromise,
+      suppliers: suppliersPromise,
+      recipes: recipesPromise,
+      grinders: grindersPromise,
+    };
+
+    void roasteriesPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setRoasteries(items);
+      setPublicLoading((prev) => (prev.roasteries ? { ...prev, roasteries: false } : prev));
+    });
+    void cropsPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setCrops(items);
+      setPublicLoading((prev) => (prev.crops ? { ...prev, crops: false } : prev));
+    });
+    void cafesPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setCafes(items);
+      setPublicLoading((prev) => (prev.cafes ? { ...prev, cafes: false } : prev));
+    });
+    void suppliersPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setSuppliers(items);
+      setPublicLoading((prev) => (prev.suppliers ? { ...prev, suppliers: false } : prev));
+    });
+    void recipesPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setRecipes(items);
+      setPublicLoading((prev) => (prev.recipes ? { ...prev, recipes: false } : prev));
+    });
+    void grindersPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setGrinders(items);
+      setPublicLoading((prev) => (prev.grinders ? { ...prev, grinders: false } : prev));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Subscribe to real Firebase Auth state
   useEffect(() => {
@@ -2435,6 +2532,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const msg = 'تعذّر العثور على هذا المكان حالياً.';
       showToast(msg, 'error');
       return { ok: false, error: msg, code: 'PLACE_NOT_FOUND' };
+    }
+
+    if (payload.targetType === 'roastery' && (place as Roastery).onlineOnly === true) {
+      const msg = 'هذه المحمصة للبيع أونلاين فقط ولا يتوفر لها ختم زيارة ميدانية.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg, code: 'ONLINE_ONLY_ROASTERY' };
     }
 
     if (!isValidIraqCoords(place.lat, place.lng)) {
@@ -4834,6 +4937,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           phone: String(payload.phone || '').trim(),
           instagram: String(payload.instagram || '').trim(),
           address: String(payload.address || '').trim(),
+          lat: typeof payload.lat === 'number' ? payload.lat : undefined,
+          lng: typeof payload.lng === 'number' ? payload.lng : undefined,
+          onlineOnly: Boolean(payload.onlineOnly),
           logoText: String(payload.logoText || payload.name || '').trim().slice(0, 8),
           logoImage: String(payload.logoImage || '').trim() || undefined,
           coverImage: String(payload.coverImage || '').trim() || undefined,
@@ -5188,6 +5294,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     firebaseUser,
     authReady,
     dataLoading,
+    publicLoading,
     hasLoadedData,
     isRefreshing,
     dataError,

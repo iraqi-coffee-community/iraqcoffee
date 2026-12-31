@@ -3,13 +3,14 @@ import { Award, MapPin, Star, Trophy } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import { computeTop10Cafes } from '../../lib/coffeeLogic';
+import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 
 interface Top10CafesSectionProps {
   onOpenCafe?: (cafeId: string) => void;
 }
 
 export const Top10CafesSection: React.FC<Top10CafesSectionProps> = ({ onOpenCafe }) => {
-  const { cafes, visitVerifications, navigate, t } = useApp();
+  const { cafes, publicLoading, visitVerifications, navigate, t } = useApp();
   const [scopeTab, setScopeTab] = useState<'iraq' | 'governorate'>('iraq');
   const [selectedGovernorate, setSelectedGovernorate] = useState<string>(IRAQI_GOVERNORATES[0]);
 
@@ -132,7 +133,9 @@ export const Top10CafesSection: React.FC<Top10CafesSectionProps> = ({ onOpenCafe
         </div>
       </div>
 
-      {ranked.length === 0 ? (
+      {publicLoading.cafes && ranked.length === 0 ? (
+        <PublicListSkeleton variant="compact" count={3} />
+      ) : ranked.length === 0 ? (
         <div className="rounded-xl bg-[#F6EDE0]/55 border border-dashed border-[#E6D8C6] p-6 text-center space-y-1.5">
           <Award className="w-7 h-7 text-[#C49A3F] mx-auto" />
           <p className="text-sm font-semibold text-[#5A463B]">{t.top10.emptyGovernorate}</p>

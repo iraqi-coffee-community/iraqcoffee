@@ -1207,6 +1207,7 @@ export const AdminContentManager: React.FC = () => {
                             logoText: editingRoastery.logoText.trim(),
                             logoImage: editingRoastery.logoImage || '',
                             coverImage: editingRoastery.coverImage || '',
+                            onlineOnly: Boolean(editingRoastery.onlineOnly),
                             ...(adminProfile.isSuperAdmin
                               ? { isOfficialSponsor: Boolean(editingRoastery.isOfficialSponsor) }
                               : {}),
@@ -1279,6 +1280,24 @@ export const AdminContentManager: React.FC = () => {
                           onChange={(e) => setEditingRoastery({ ...editingRoastery, about: e.target.value })}
                           className="w-full rounded-lg border border-[#E6D8C6] bg-white px-2.5 py-2 text-xs"
                         />
+
+                        {/* Online-only roastery toggle (preserves saved lat/lng) */}
+                        <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-[#E6D8C6] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(editingRoastery.onlineOnly)}
+                            onChange={(e) =>
+                              setEditingRoastery({ ...editingRoastery, onlineOnly: e.target.checked })
+                            }
+                            className="mt-0.5 w-4 h-4 accent-[#8E1B1B] shrink-0"
+                          />
+                          <span className="text-xs text-[#2A1A14]">
+                            <strong className="font-bold block">بيع أونلاين فقط</strong>
+                            <span className="text-[11px] text-[#7A675C]">
+                              يخفي ختم الزيارة ورمز QR والخريطة، ويبقي الإحداثيات المحفوظة دون حذف.
+                            </span>
+                          </span>
+                        </label>
 
                         {/* Official Sponsor toggle — Super Admin only (Rule 10و) */}
                         {adminProfile.isSuperAdmin && (
@@ -1423,7 +1442,11 @@ export const AdminContentManager: React.FC = () => {
                               lng: coords?.lng,
                             })
                           }
-                          label="موقع المحمصة على الخريطة (لتفعيل ختم الزيارة)"
+                          label={
+                            editingRoastery.onlineOnly
+                              ? 'موقع المحمصة على الخريطة (اختياري — البيع أونلاين فقط)'
+                              : 'موقع المحمصة على الخريطة (اختياري — لتفعيل ختم الزيارة)'
+                          }
                         />
 
                         <div className="flex gap-2">
@@ -1456,6 +1479,12 @@ export const AdminContentManager: React.FC = () => {
                           <div className="space-y-0.5">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-sm font-bold text-[#2A1A14]">{r.name}</span>
+                              {r.onlineOnly && (
+                                <span className="px-2 py-0.5 rounded-lg border border-[#E6D8C6] bg-[#F6EDE0] text-[#5A463B] text-[11px] font-bold inline-flex items-center gap-1">
+                                  <ShoppingBag className="w-3 h-3 text-[#8E1B1B]" />
+                                  البيع أونلاين
+                                </span>
+                              )}
                               {r.isOfficialSponsor && (
                                 <span className="px-2 py-0.5 rounded-lg border border-[#C49A3F]/50 bg-[#FFF5DC] text-[#8E5B00] text-[11px] font-bold inline-flex items-center gap-1">
                                   <Award className="w-3 h-3" />

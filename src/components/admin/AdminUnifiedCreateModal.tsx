@@ -108,6 +108,7 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
   const [lngStr, setLngStr] = useState('');
   const [photo, setPhoto] = useState('');
   const [secondaryPhoto, setSecondaryPhoto] = useState('');
+  const [onlineOnly, setOnlineOnly] = useState(false);
 
   // Crop fields (no fake defaults!)
   const [roasteryId, setRoasteryId] = useState(roasteries[0]?.id || '');
@@ -291,6 +292,7 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
             logoText: name.trim().slice(0, 8),
             logoImage: photo || undefined,
             coverImage: secondaryPhoto || undefined,
+            onlineOnly,
             lat: coords.lat,
             lng: coords.lng,
           },
@@ -437,14 +439,14 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-2xl p-5 my-auto space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-2xl p-5 space-y-4 safe-modal-panel">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FilePlus2 className="w-5 h-5 text-[#8E1B1B]" />
@@ -770,6 +772,20 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
                   />
                 </div>
               </div>
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#F6EDE0]/50 border border-[#E6D8C6] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlineOnly}
+                  onChange={(e) => setOnlineOnly(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#8E1B1B] shrink-0"
+                />
+                <span className="text-xs text-[#2A1A14]">
+                  <strong className="font-bold block">بيع أونلاين فقط</strong>
+                  <span className="text-[11px] text-[#7A675C]">
+                    لا يوجد فرع للزوار — يخفي الختم ورمز QR والخريطة، والإحداثيات اختيارية.
+                  </span>
+                </span>
+              </label>
               <div>
                 <label className="block text-xs font-medium text-[#2A1A14] mb-1">نبذة عن المحمصة (اختياري)</label>
                 <textarea

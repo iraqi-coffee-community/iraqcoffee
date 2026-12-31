@@ -23,12 +23,17 @@ import { MemberCardModal } from './MemberCardModal';
 
 interface LayoutShellProps {
   pageTitle: string;
+  hasTopAlertBanner?: boolean;
   children: React.ReactNode;
 }
 
 const PULL_TRIGGER_PX = 54;
 
-export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children }) => {
+export const LayoutShell: React.FC<LayoutShellProps> = ({
+  pageTitle,
+  hasTopAlertBanner = false,
+  children,
+}) => {
   const {
     lang,
     t,
@@ -114,11 +119,15 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
     lang === 'en' ? 'Refresh data' : lang === 'ku' ? 'نوێکردنەوەی داتا' : 'تحديث البيانات';
 
   return (
-    <div className="min-h-screen bg-[#F6EDE0] text-[#2A1A14] flex flex-col">
-      {/* Compact Red Top Header (56px) */}
-      <header className="sticky top-0 z-30 bg-[#8E1B1B] text-[#FFFDF9] border-b border-[#6F1414] no-print">
-        <div className="max-w-[720px] mx-auto h-14 px-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+    <div className="min-h-[100dvh] bg-[#F6EDE0] text-[#2A1A14] flex flex-col">
+      {/* Compact Red Top Header (56px + top safe-area inset) */}
+      <header
+        className={`sticky top-0 z-30 bg-[#8E1B1B] text-[#FFFDF9] border-b border-[#6F1414] no-print ${
+          hasTopAlertBanner ? 'safe-top-header-horizontal' : 'safe-top-header'
+        }`}
+      >
+        <div className="max-w-[720px] mx-auto h-14 px-2.5 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {canGoBack ? (
               <button
                 type="button"
@@ -153,7 +162,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
               aria-label={refreshLabel}
               title={refreshLabel}
               data-testid="header-refresh-btn"
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors disabled:opacity-70"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors disabled:opacity-70"
             >
               <RefreshCw className={`w-[18px] h-[18px] ${isRefreshing ? 'animate-spin text-[#E8CFA0]' : ''}`} />
             </button>
@@ -161,11 +170,12 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
               type="button"
               onClick={() => navigate({ name: 'notifications' })}
               aria-label={t.common.notifications}
-              className="relative min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
+              data-testid="header-notifications-btn"
+              className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
             >
               <Bell className="w-5 h-5" />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute top-1 end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C49A3F] text-[#2A1A14] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute top-1.5 end-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C49A3F] text-[#2A1A14] text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {unreadNotificationsCount}
                 </span>
               )}
@@ -174,7 +184,8 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
               type="button"
               onClick={handleProfileClick}
               aria-label={t.common.profile}
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
+              data-testid="header-profile-btn"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-[#6F1414] transition-colors"
             >
               <User className="w-5 h-5" />
             </button>
@@ -187,7 +198,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="flex-1 w-full max-w-[720px] mx-auto px-4 pt-4 pb-24"
+        className="flex-1 w-full max-w-[720px] mx-auto pt-4 safe-main-content"
       >
         {(pullDistance > 10 || isRefreshing) && (
           <div
@@ -287,7 +298,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ pageTitle, children })
       {/* Fixed Bottom Tab Bar (62px height, 5 evenly distributed tabs) */}
       <nav
         aria-label="التنقل الرئيسي"
-        className="fixed bottom-0 inset-x-0 z-40 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E6D8C6] no-print"
+        className="fixed bottom-0 inset-x-0 z-40 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E6D8C6] safe-bottom-nav no-print"
       >
         <div className="max-w-[720px] mx-auto grid grid-cols-5 h-[62px]">
           {tabs.map((tab) => {

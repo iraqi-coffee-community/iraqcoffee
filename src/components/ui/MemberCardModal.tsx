@@ -22,14 +22,14 @@ export const MemberCardModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={t.cafeOffers.cardModalTitle}
       onClick={() => setMemberCardModalOpen(false)}
     >
       <div
-        className="w-full max-w-md bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl shadow-xl p-4 sm:p-5 space-y-4"
+        className="w-full max-w-md bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl shadow-xl p-4 sm:p-5 space-y-4 safe-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">

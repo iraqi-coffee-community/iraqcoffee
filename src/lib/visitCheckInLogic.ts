@@ -34,6 +34,7 @@ export type VisitCheckInErrorCode =
   | 'INVALID_COORDS'
   | 'UNAUTHENTICATED'
   | 'IMPERSONATION'
+  | 'ONLINE_ONLY_ROASTERY'
   | 'PERMISSION_DENIED';
 
 /**
@@ -373,6 +374,7 @@ export interface VisitStampRuleContext {
   placeDoc: {
     exists: boolean;
     status?: string;
+    onlineOnly?: boolean;
     lat?: number;
     lng?: number;
   };
@@ -420,6 +422,9 @@ export function evaluateVisitStampCreateRule(ctx: VisitStampRuleContext): VisitS
   }
   if (!ctx.placeDoc.exists || ctx.placeDoc.status !== 'approved') {
     return { allowed: false, reason: 'PLACE_NOT_APPROVED' };
+  }
+  if (incoming.targetType === 'roastery' && ctx.placeDoc.onlineOnly === true) {
+    return { allowed: false, reason: 'ONLINE_ONLY_ROASTERY' };
   }
   if (typeof ctx.placeDoc.lat !== 'number' || typeof ctx.placeDoc.lng !== 'number') {
     return { allowed: false, reason: 'PLACE_NO_LOCATION' };

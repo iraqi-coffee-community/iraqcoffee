@@ -750,12 +750,12 @@ export const PassportScreen: React.FC = () => {
 
       <section className="space-y-2.5">
         <h3 className="font-heading text-sm font-bold text-[#2A1A14]">المحامص في العراق</h3>
-        {roasteries.filter((r) => r.status === 'approved').length === 0 ? (
+        {roasteries.filter((r) => r.status === 'approved' && !r.onlineOnly).length === 0 ? (
           <EmptyState title="لا توجد محامص مسجلة بعد" />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {roasteries
-              .filter((r) => r.status === 'approved')
+              .filter((r) => r.status === 'approved' && !r.onlineOnly)
               .map((r) => {
                 const meta = getPlaceVisitMeta('roastery', r.id);
                 const stamped = meta.count > 0;

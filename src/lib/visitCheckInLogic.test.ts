@@ -344,3 +344,97 @@ test('12.د & 12.هـ: computeTop10Cafes and canMemberRateCafe stay intact', () 
   assert.equal(canMemberRateCafe(claimedCafe, 'manager-uid-1').allowed, false);
   assert.equal(canMemberRateCafe(claimedCafe, 'admin-uid-1').allowed, true);
 });
+
+test('onlineOnly roastery rejects visit stamps in rule mirror and firestore.rules without touching cafes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const dayKey = computeBaghdadDayKey(BASE_TIME_MS);
+
+  // 1. Rule mirror: onlineOnly roastery -> DENIED even at 0m with valid QR
+  const onlineRoasteryAttempt = evaluateVisitStampCreateRule(
+    buildValidRuleContext({
+      stampDocId: buildVisitStampDocId('member-uid-1', 'roastery-online-1', dayKey),
+      incoming: {
+        uid: 'member-uid-1',
+        targetType: 'roastery',
+        placeId: 'roastery-online-1',
+        dayKey,
+        stampedAtIsRequestTime: true,
+        userLat: PLACE_LAT,
+        userLng: PLACE_LNG,
+        accuracyMeters: 10,
+        qrVerified: true,
+        qrToken: VALID_QR_TOKEN,
+      },
+      placeDoc: {
+        exists: true,
+        status: 'approved',
+        onlineOnly: true,
+        lat: PLACE_LAT,
+        lng: PLACE_LNG,
+      },
+    })
+  );
+  assert.equal(onlineRoasteryAttempt.allowed, false);
+  assert.equal(onlineRoasteryAttempt.reason, 'ONLINE_ONLY_ROASTERY');
+
+  // 2. Rule mirror: normal roastery (onlineOnly omitted / false) -> ALLOWED
+  const physicalRoasteryAttempt = evaluateVisitStampCreateRule(
+    buildValidRuleContext({
+      stampDocId: buildVisitStampDocId('member-uid-1', 'roastery-phys-1', dayKey),
+      incoming: {
+        uid: 'member-uid-1',
+        targetType: 'roastery',
+        placeId: 'roastery-phys-1',
+        dayKey,
+        stampedAtIsRequestTime: true,
+        userLat: PLACE_LAT,
+        userLng: PLACE_LNG,
+        accuracyMeters: 10,
+        qrVerified: false,
+      },
+      placeDoc: {
+        exists: true,
+        status: 'approved',
+        lat: PLACE_LAT,
+        lng: PLACE_LNG,
+      },
+    })
+  );
+  assert.equal(physicalRoasteryAttempt.allowed, true);
+
+  // 3. Static contract check against firestore.rules
+  const rulesText = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
+
+  const visitDistMatch = rulesText.match(/function isWithinVisitStampDistance\(data\)\s*\{[\s\S]*?\n\s*\}/);
+  assert.ok(visitDistMatch, 'isWithinVisitStampDistance must exist in firestore.rules');
+  assert.ok(
+    visitDistMatch[0].includes("get(/databases/$(database)/documents/roasteries/$(data.placeId)).data.get('onlineOnly', false) != true"),
+    'visit_stamps must reject roasteries with onlineOnly == true'
+  );
+  assert.equal(
+    visitDistMatch[0].includes("cafes/$(data.placeId)).data.get('onlineOnly'"),
+    false,
+    'cafe visit stamp distance rule must not be changed'
+  );
+
+  const validRoasteryMatch = rulesText.match(/function isValidRoastery\(data\)\s*\{[\s\S]*?\n\s*\}/);
+  assert.ok(validRoasteryMatch, 'isValidRoastery must exist in firestore.rules');
+  assert.ok(validRoasteryMatch[0].includes("'onlineOnly'"), 'isValidRoastery hasOnly must include onlineOnly');
+  assert.ok(
+    validRoasteryMatch[0].includes("isValidOptionalBool(data, 'onlineOnly')"),
+    'isValidRoastery must validate onlineOnly as optional bool'
+  );
+
+  const roasteryMatchBlock = rulesText.match(/match \/roasteries\/\{roasteryId\}\s*\{[\s\S]*?allow delete:[^\n]*\n\s*\}/);
+  assert.ok(roasteryMatchBlock, 'match /roasteries/{roasteryId} must exist in firestore.rules');
+  assert.ok(
+    roasteryMatchBlock[0].includes("'onlineOnly', 'updatedAt'"),
+    'owner/manager update allowlist on roasteries must include onlineOnly'
+  );
+
+  const validCafeMatch = rulesText.match(/function isValidCafe\(data\)\s*\{[\s\S]*?\n\s*\}/);
+  assert.ok(validCafeMatch, 'isValidCafe must exist in firestore.rules');
+  assert.equal(validCafeMatch[0].includes('onlineOnly'), false, 'isValidCafe must remain unchanged');
+});
+

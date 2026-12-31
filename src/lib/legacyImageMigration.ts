@@ -1,26 +1,20 @@
 import {
-  ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
-  type LegacyImageMigrationCollection,
   listCollectionDocsForImageMigration,
   updateLegacyImageFieldInCloud,
 } from '../data/firebaseSync';
 import {
   uploadImageToBlob,
   verifyImageUrlOpens,
-  type UploadImageEntityType,
 } from './imageUpload';
+import {
+  isLegacyBase64Image,
+  scanLegacyBase64ImagesWithFetcher,
+  type LegacyImageCandidate,
+  type LegacyImageScanFailure,
+  type LegacyImageScanResult,
+} from './legacyImageMigrationConfig';
 
-export interface LegacyImageCandidate {
-  key: string;
-  collection: LegacyImageMigrationCollection;
-  docId: string;
-  label: string;
-  field: string;
-  arrayIndex?: number;
-  entityType: UploadImageEntityType;
-  dataUrl: string;
-  alsoStoreThumb?: boolean;
-}
+export type { LegacyImageCandidate, LegacyImageScanFailure, LegacyImageScanResult };
 
 export interface LegacyMigrationBatchProgress {
   totalFound: number;
@@ -31,84 +25,13 @@ export interface LegacyMigrationBatchProgress {
   errors: Array<{ key: string; message: string }>;
 }
 
-const isLegacyBase64Image = (val: unknown): val is string =>
-  typeof val === 'string' && /^data:image\/(webp|jpeg|jpg|png|gif);base64,/i.test(val.trim());
-
-const COLLECTION_ENTITY_MAP: Record<LegacyImageMigrationCollection, UploadImageEntityType> = {
-  roasteries: 'roastery',
-  crops: 'crop',
-  cafes: 'cafe',
-  recipes: 'recipe',
-  market_listings: 'market',
-  members_public: 'member',
-  posts: 'post',
-};
-
-const COLLECTION_IMAGE_FIELDS: Record<
-  LegacyImageMigrationCollection,
-  Array<{ field: string; isArray?: boolean; alsoStoreThumb?: boolean }>
-> = {
-  roasteries: [{ field: 'logoImage' }, { field: 'coverImage' }],
-  crops: [{ field: 'photo', alsoStoreThumb: true }],
-  cafes: [{ field: 'photo', alsoStoreThumb: true }],
-  recipes: [{ field: 'photo', alsoStoreThumb: true }],
-  market_listings: [{ field: 'photos', isArray: true }],
-  members_public: [{ field: 'photo' }, { field: 'portfolioPhotos', isArray: true }],
-  posts: [{ field: 'photo' }],
-};
-
 /**
  * Scans public Firestore collections for legacy `data:image/*;base64,...` fields.
  * Strictly excludes `ownership_claims` so private proof images are NEVER uploaded to public Blob storage.
+ * Continues scanning remaining collections if any individual collection fails, reporting failures explicitly.
  */
-export async function scanLegacyBase64Images(): Promise<LegacyImageCandidate[]> {
-  const candidates: LegacyImageCandidate[] = [];
-
-  for (const col of ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS) {
-    const docs = await listCollectionDocsForImageMigration(col);
-    const fields = COLLECTION_IMAGE_FIELDS[col];
-    const entityType = COLLECTION_ENTITY_MAP[col];
-
-    for (const item of docs) {
-      const displayName = String(
-        item.data.name || item.data.title || item.data.fullName || item.id
-      ).slice(0, 60);
-
-      for (const spec of fields) {
-        const raw = item.data[spec.field];
-        if (spec.isArray) {
-          if (!Array.isArray(raw)) continue;
-          raw.forEach((entry, idx) => {
-            if (isLegacyBase64Image(entry)) {
-              candidates.push({
-                key: `${col}/${item.id}/${spec.field}[${idx}]`,
-                collection: col,
-                docId: item.id,
-                label: `${displayName} (${spec.field}#${idx + 1})`,
-                field: spec.field,
-                arrayIndex: idx,
-                entityType,
-                dataUrl: entry.trim(),
-              });
-            }
-          });
-        } else if (isLegacyBase64Image(raw)) {
-          candidates.push({
-            key: `${col}/${item.id}/${spec.field}`,
-            collection: col,
-            docId: item.id,
-            label: `${displayName} (${spec.field})`,
-            field: spec.field,
-            entityType,
-            dataUrl: raw.trim(),
-            alsoStoreThumb: spec.alsoStoreThumb,
-          });
-        }
-      }
-    }
-  }
-
-  return candidates;
+export async function scanLegacyBase64Images(): Promise<LegacyImageScanResult> {
+  return scanLegacyBase64ImagesWithFetcher(listCollectionDocsForImageMigration);
 }
 
 function dataUrlToFile(dataUrl: string, filenameBase: string): File {

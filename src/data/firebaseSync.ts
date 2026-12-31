@@ -44,6 +44,11 @@ import {
   hasAdminPermission,
 } from '../lib/coffeeLogic';
 import {
+  ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
+  LEGACY_IMAGE_MIGRATION_LIST_FILTERS,
+  type LegacyImageMigrationCollection,
+} from '../lib/legacyImageMigrationConfig';
+import {
   AdminAccessProfile,
   AdminPermission,
   AdminRole,
@@ -360,6 +365,7 @@ const mapRoastery = (id: string, d: Record<string, unknown>): Roastery => {
     logoText: String(d.logoText || name.slice(0, 2)),
     logoImage: d.logoImage ? String(d.logoImage) : undefined,
     coverImage: d.coverImage ? String(d.coverImage) : undefined,
+    onlineOnly: d.onlineOnly === true,
     isOfficialSponsor,
     ownerUid,
     addedByAdminUid: d.addedByAdminUid ? String(d.addedByAdminUid) : undefined,
@@ -605,7 +611,7 @@ async function fetchAllCafeRatingsDocs(): Promise<QueryDocumentSnapshot<Document
   return allDocs;
 }
 
-async function fetchCachedPublicEndpoint<T>(endpoint: string): Promise<T[] | null> {
+export async function fetchCachedPublicEndpoint<T>(endpoint: string): Promise<T[] | null> {
   if (typeof fetch !== 'function') return null;
   try {
     const resp = await fetch(endpoint, { method: 'GET' });
@@ -620,12 +626,24 @@ async function fetchCachedPublicEndpoint<T>(endpoint: string): Promise<T[] | nul
   }
 }
 
+export interface PrefetchedPublicApiPromises {
+  roasteries?: Promise<Roastery[] | null>;
+  crops?: Promise<Crop[] | null>;
+  grinders?: Promise<Grinder[] | null>;
+  recipes?: Promise<Recipe[] | null>;
+  cafes?: Promise<Cafe[] | null>;
+  suppliers?: Promise<Supplier[] | null>;
+}
+
 export async function fetchPublicDirectoryData(options?: {
   bypassPublicApiCache?: boolean;
+  prefetchedPublicApi?: PrefetchedPublicApiPromises;
 }): Promise<PublicDirectoryPayload> {
   const bypass = options?.bypassPublicApiCache === true;
+  const pre = options?.prefetchedPublicApi;
 
   // Rule ج.1–ج.3: Fetch the 6 core public collections via CDN-cached /api/public/* routes first,
+  // reusing already-in-flight progressive boot fetches when available,
   // with automatic per-collection fallback to direct Firestore reads if any API route fails.
   const [
     apiRoasteries,
@@ -637,12 +655,12 @@ export async function fetchPublicDirectoryData(options?: {
   ] = bypass
     ? [null, null, null, null, null, null]
     : await Promise.all([
-        fetchCachedPublicEndpoint<Roastery>('/api/public/roasteries'),
-        fetchCachedPublicEndpoint<Crop>('/api/public/crops'),
-        fetchCachedPublicEndpoint<Grinder>('/api/public/grinders'),
-        fetchCachedPublicEndpoint<Recipe>('/api/public/recipes'),
-        fetchCachedPublicEndpoint<Cafe>('/api/public/cafes'),
-        fetchCachedPublicEndpoint<Supplier>('/api/public/suppliers'),
+        pre?.roasteries ?? fetchCachedPublicEndpoint<Roastery>('/api/public/roasteries'),
+        pre?.crops ?? fetchCachedPublicEndpoint<Crop>('/api/public/crops'),
+        pre?.grinders ?? fetchCachedPublicEndpoint<Grinder>('/api/public/grinders'),
+        pre?.recipes ?? fetchCachedPublicEndpoint<Recipe>('/api/public/recipes'),
+        pre?.cafes ?? fetchCachedPublicEndpoint<Cafe>('/api/public/cafes'),
+        pre?.suppliers ?? fetchCachedPublicEndpoint<Supplier>('/api/public/suppliers'),
       ]);
 
   const [
@@ -1766,6 +1784,7 @@ export async function createRoasteryInCloud(uid: string, roastery: Roastery, isA
         logoText: (roastery.logoText || roastery.name.slice(0, 2)).slice(0, 10),
         logoImage: roastery.logoImage ? roastery.logoImage.slice(0, 210000) : undefined,
         coverImage: roastery.coverImage ? roastery.coverImage.slice(0, 210000) : undefined,
+        onlineOnly: Boolean(roastery.onlineOnly),
         isOfficialSponsor: isAdmin ? Boolean(roastery.isOfficialSponsor) : false,
         status: isAdmin ? roastery.status : 'pending',
         createdAt: serverTimestamp(),
@@ -1811,6 +1830,9 @@ export async function updateRoasteryInCloud(id: string, patch: Partial<Roastery>
     if ('coverImage' in patch) {
       const cleaned = (patch.coverImage || '').trim().slice(0, 210000);
       update.coverImage = cleaned ? cleaned : deleteField();
+    }
+    if (patch.onlineOnly !== undefined) {
+      update.onlineOnly = Boolean(patch.onlineOnly);
     }
     if (patch.isOfficialSponsor !== undefined) {
       update.isOfficialSponsor = Boolean(patch.isOfficialSponsor);
@@ -4566,22 +4588,20 @@ export function subscribeCommunityLive(
  * Rule ب.8: Super Admin helper to replace legacy base64 data URLs with verified Vercel Blob URLs
  * in public collections ONLY (never touches ownership_claims or private proofs).
  */
-export const ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS = [
-  'roasteries',
-  'crops',
-  'cafes',
-  'recipes',
-  'market_listings',
-  'members_public',
-  'posts',
-] as const;
-
-export type LegacyImageMigrationCollection = (typeof ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS)[number];
+export { ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS, type LegacyImageMigrationCollection };
 
 export async function listCollectionDocsForImageMigration(
   collectionName: LegacyImageMigrationCollection
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
-  const snap = await getDocs(query(collection(db, collectionName), limit(300)));
+  const filter = LEGACY_IMAGE_MIGRATION_LIST_FILTERS[collectionName];
+  const q = filter
+    ? query(
+        collection(db, collectionName),
+        where(filter.field, filter.op, filter.value),
+        limit(300)
+      )
+    : query(collection(db, collectionName), limit(300));
+  const snap = await getDocs(q);
   return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
 }
 

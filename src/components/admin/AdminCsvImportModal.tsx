@@ -66,14 +66,14 @@ export const AdminCsvImportModal: React.FC<AdminCsvImportModalProps> = ({ onClos
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-2xl p-5 my-auto space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-2xl p-5 space-y-4 safe-modal-panel">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="w-5 h-5 text-[#8E1B1B]" />

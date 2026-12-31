@@ -290,11 +290,11 @@ export const PlaceQrCodeManager: React.FC<PlaceQrCodeManagerProps> = ({
       {/* Printable Poster Modal (uses window.print without window.open) */}
       {printPreviewOpen && qrDataUrl && (
         <div
-          className="fixed inset-0 z-50 bg-[#2A1A14]/75 flex items-center justify-center p-4 print:bg-white print:p-0"
+          className="fixed inset-0 z-50 bg-[#2A1A14]/75 flex items-center justify-center safe-modal-backdrop print:bg-white print:p-0"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border-2 border-[#C49A3F] overflow-hidden shadow-2xl print:shadow-none print:max-w-md">
+          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border-2 border-[#C49A3F] overflow-x-hidden safe-modal-panel shadow-2xl print:shadow-none print:max-w-md">
             <div className="bg-[#8E1B1B] text-white px-5 py-5 text-center space-y-1 border-b-4 border-[#C49A3F]">
               <p className="text-xs font-bold text-[#E8CFA0]">مجتمع القهوة العراقي · زيارة مؤكدة</p>
               <h4 className="font-heading text-xl font-bold">{placeName}</h4>

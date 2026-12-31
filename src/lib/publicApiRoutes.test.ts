@@ -185,7 +185,7 @@ test('و.3 & ج.1–ج.2 — All 6 /api/public/* routes strip ALL private fields
     assertZeroPrivateData(state.body, '/api/public/cafes');
   }
 
-  // 2. /api/public/roasteries
+  // 2. /api/public/roasteries (including onlineOnly default=false & lat/lng omission when onlineOnly=true)
   {
     const handler = createPublicRoasteriesHandler(async () => [
       {
@@ -198,7 +198,27 @@ test('و.3 & ج.1–ج.2 — All 6 /api/public/* routes strip ALL private fields
           instagram: '@tonbon',
           address: 'المنصور',
           logoText: 'طن بن',
+          lat: 33.3152,
+          lng: 44.3661,
           isOfficialSponsor: true,
+          status: 'approved',
+          ownership: 'claimed',
+          ...POISON_PRIVATE_FIELDS,
+        },
+      },
+      {
+        id: 'r-online',
+        data: {
+          name: 'محمصة أونلاين',
+          city: 'أربيل',
+          about: 'تحميص وتوصيل فقط',
+          phone: '07703334444',
+          instagram: '@online_roast',
+          address: 'توصيل لكل العراق',
+          logoText: 'أون',
+          onlineOnly: true,
+          lat: 36.1911,
+          lng: 44.0091,
           status: 'approved',
           ownership: 'claimed',
           ...POISON_PRIVATE_FIELDS,
@@ -214,7 +234,20 @@ test('و.3 & ج.1–ج.2 — All 6 /api/public/* routes strip ALL private fields
     assert.equal(state.statusCode, 200);
     assert.equal(state.headers['cache-control'], PUBLIC_API_CACHE_CONTROL);
     const items = state.body?.items as Array<Record<string, unknown>>;
-    assert.equal(items.length, 1);
+    assert.equal(items.length, 2);
+
+    const physical = items.find((i) => i.id === 'r-1');
+    assert.ok(physical);
+    assert.equal(physical.onlineOnly, false);
+    assert.equal(physical.lat, 33.3152);
+    assert.equal(physical.lng, 44.3661);
+
+    const online = items.find((i) => i.id === 'r-online');
+    assert.ok(online);
+    assert.equal(online.onlineOnly, true);
+    assert.equal('lat' in online, false, 'onlineOnly roastery must not expose lat');
+    assert.equal('lng' in online, false, 'onlineOnly roastery must not expose lng');
+
     assertZeroPrivateData(state.body, '/api/public/roasteries');
   }
 

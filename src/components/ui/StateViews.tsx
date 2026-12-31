@@ -109,7 +109,7 @@ export const ToastBanner: React.FC = () => {
     <div
       role={isError ? 'alert' : 'status'}
       aria-live="polite"
-      className={`fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-2.5 text-sm ${
+      className={`fixed safe-fixed-toast left-1/2 -translate-x-1/2 z-50 max-w-md px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-2.5 text-sm ${
         isError
           ? 'bg-[#8E1B1B] text-[#FFFDF9] border-[#FFFDF9]/30'
           : 'bg-[#2A1A14] text-[#FFFDF9] border-[#C49A3F]/50'
@@ -161,7 +161,7 @@ export const ReportModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="report-modal-title"
@@ -169,7 +169,7 @@ export const ReportModal: React.FC = () => {
         if (e.target === e.currentTarget) closeReportModal();
       }}
     >
-      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-md p-5 space-y-4">
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-md p-5 space-y-4 safe-modal-panel">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-[#8E1B1B]">
             <Flag className="w-5 h-5" aria-hidden="true" />
@@ -400,7 +400,7 @@ export const AuthModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
@@ -408,7 +408,7 @@ export const AuthModal: React.FC = () => {
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-md p-5 my-auto space-y-4">
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-md p-5 space-y-4 safe-modal-panel">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <BrandLogo size={40} />

@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import { getActiveCafeOffers } from '../../lib/coffeeLogic';
 import { getBaghdadDateIso } from '../../lib/dateUtils';
+import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 
 interface MemberOffersSectionProps {
   onOpenCafe?: (cafeId: string) => void;
@@ -16,6 +17,7 @@ export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
 }) => {
   const {
     cafes,
+    publicLoading,
     currentMember,
     roleMode,
     setAuthModalOpen,
@@ -110,7 +112,9 @@ export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
         </div>
       </div>
 
-      {activeOffers.length === 0 ? (
+      {publicLoading.cafes && activeOffers.length === 0 ? (
+        <PublicListSkeleton variant="compact" count={2} />
+      ) : activeOffers.length === 0 ? (
         <div className="rounded-xl bg-[#F6EDE0]/55 border border-dashed border-[#E6D8C6] p-5 text-center space-y-1.5">
           <p className="text-sm font-semibold text-[#5A463B]">{t.cafeOffers.noOffersYet}</p>
         </div>

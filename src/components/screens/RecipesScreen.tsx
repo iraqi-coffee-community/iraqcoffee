@@ -22,6 +22,7 @@ import { uploadImageToBlob } from '../../lib/imageUpload';
 import { BrewMethod, GrinderType, Recipe } from '../../types';
 import { AppImage } from '../ui/AppImage';
 import { EmptyState } from '../ui/StateViews';
+import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 
 export const RecipesScreen: React.FC<{
   initialCropId?: string;
@@ -33,6 +34,7 @@ export const RecipesScreen: React.FC<{
     crops,
     roasteries,
     grinders,
+    publicLoading,
     members,
     currentMember,
     roleMode,
@@ -817,7 +819,9 @@ export const RecipesScreen: React.FC<{
               </div>
 
               {/* Recipes List */}
-              {visibleRecipes.length === 0 ? (
+              {publicLoading.recipes && visibleRecipes.length === 0 ? (
+                <PublicListSkeleton variant="recipes" />
+              ) : visibleRecipes.length === 0 ? (
                 <EmptyState
                   title="لا توجد وصفات مطابقة"
                   description="كن أول من يشارك وصفة تحضير وإعدادات طحن لهذا الاختيار."
@@ -993,7 +997,9 @@ export const RecipesScreen: React.FC<{
               </div>
 
               {/* Grinder Recipes List */}
-              {filteredGrinderRecipes.length === 0 ? (
+              {publicLoading.recipes && filteredGrinderRecipes.length === 0 ? (
+                <PublicListSkeleton variant="recipes" />
+              ) : filteredGrinderRecipes.length === 0 ? (
                 <EmptyState
                   title={
                     grinderCategoryFilter === 'الكل'
@@ -1177,55 +1183,66 @@ export const RecipesScreen: React.FC<{
               اضغط على أي طاحونة لعرض الوصفات المسجلة عليها مصنّفة بين الفلتر والإسبريسو مع درجات الطحن.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {grinders
-                .filter((g) => grinderFilter === 'الكل' || g.type === grinderFilter)
-                .map((g) => {
-                  const gRecipes = recipes.filter(
-                    (r) => r.grinderId === g.id && !blockedUserIds.includes(r.authorId)
-                  );
-                  const filterCount = gRecipes.filter((r) => getBrewCategory(r.method) === 'فلتر').length;
-                  const espressoCount = gRecipes.filter((r) => getBrewCategory(r.method) === 'إسبريسو').length;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => {
-                        setGrinderCategoryFilter('الكل');
-                        navigate({ name: 'recipes', grinderId: g.id });
-                      }}
-                      className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex items-center gap-3.5 hover:border-[#C49A3F] transition-colors"
-                    >
-                      {g.photo ? (
-                        <AppImage
-                          src={g.photo}
-                          alt={g.name}
-                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#E6D8C6]"
-                        />
-                      ) : (
-                        <div className="w-14 h-14 rounded-xl bg-[#F6EDE0] flex items-center justify-center text-[#8E1B1B] shrink-0">
-                          <Coffee className="w-6 h-6" aria-hidden="true" />
+            {(() => {
+              const filteredGrinders = grinders.filter(
+                (g) => grinderFilter === 'الكل' || g.type === grinderFilter
+              );
+              if (publicLoading.grinders && filteredGrinders.length === 0) {
+                return <PublicListSkeleton variant="grinders" />;
+              }
+              if (filteredGrinders.length === 0) {
+                return <EmptyState title="لا توجد طواحين مطابقة حالياً" />;
+              }
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {filteredGrinders.map((g) => {
+                    const gRecipes = recipes.filter(
+                      (r) => r.grinderId === g.id && !blockedUserIds.includes(r.authorId)
+                    );
+                    const filterCount = gRecipes.filter((r) => getBrewCategory(r.method) === 'فلتر').length;
+                    const espressoCount = gRecipes.filter((r) => getBrewCategory(r.method) === 'إسبريسو').length;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => {
+                          setGrinderCategoryFilter('الكل');
+                          navigate({ name: 'recipes', grinderId: g.id });
+                        }}
+                        className="w-full text-start bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex items-center gap-3.5 hover:border-[#C49A3F] transition-colors"
+                      >
+                        {g.photo ? (
+                          <AppImage
+                            src={g.photo}
+                            alt={g.name}
+                            className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#E6D8C6]"
+                          />
+                        ) : (
+                          <div className="w-14 h-14 rounded-xl bg-[#F6EDE0] flex items-center justify-center text-[#8E1B1B] shrink-0">
+                            <Coffee className="w-6 h-6" aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{g.name}</h3>
+                          <p className="text-xs text-[#7A675C]">
+                            {g.brand} · {g.type}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px] font-semibold tabular-nums">
+                            <span className="px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F]">
+                              {filterCount} فلتر
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B]">
+                              {espressoCount} إسبريسو
+                            </span>
+                          </div>
                         </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-heading text-sm font-bold text-[#2A1A14] truncate">{g.name}</h3>
-                        <p className="text-xs text-[#7A675C]">
-                          {g.brand} · {g.type}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px] font-semibold tabular-nums">
-                          <span className="px-2 py-0.5 rounded-md bg-[#C49A3F]/20 text-[#6F4F0F]">
-                            {filterCount} فلتر
-                          </span>
-                          <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/10 text-[#8E1B1B]">
-                            {espressoCount} إسبريسو
-                          </span>
-                        </div>
-                      </div>
-                      <ChevronLeft className="w-4 h-4 text-[#7A675C] shrink-0" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-            </div>
+                        <ChevronLeft className="w-4 h-4 text-[#7A675C] shrink-0" aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         );
       })()}

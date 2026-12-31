@@ -95,9 +95,9 @@ const InstallGuideModal: React.FC<InstallGuideModalProps> = ({
       aria-modal="true"
       aria-label={copy.modalAria}
       data-testid="pwa-install-modal"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 safe-modal-backdrop"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E6D8C6] p-5 space-y-4 shadow-xl text-[#2A1A14]">
+      <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E6D8C6] p-5 space-y-4 shadow-xl text-[#2A1A14] safe-modal-panel">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <BrandLogo size={46} className="shrink-0" />
@@ -110,7 +110,7 @@ const InstallGuideModal: React.FC<InstallGuideModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.common.close}
-            className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E6D8C6] flex items-center justify-center text-[#7A675C] hover:bg-[#F6EDE0]"
+            className="min-w-[44px] min-h-[44px] rounded-xl border border-[#E6D8C6] flex items-center justify-center text-[#7A675C] hover:bg-[#F6EDE0] shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -285,7 +285,7 @@ export const PWAInstallButton: React.FC = () => {
         data-testid="pwa-header-install-btn"
         aria-label={copy.headerAria}
         title={copy.headerLabel}
-        className="min-h-[40px] px-2.5 rounded-xl bg-[#C49A3F] text-[#2A1A14] hover:bg-[#d4aa4f] transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0"
+        className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-[#C49A3F] text-[#2A1A14] hover:bg-[#d4aa4f] transition-colors flex items-center justify-center gap-1.5 text-xs font-bold shrink-0"
       >
         <Download className="w-4 h-4" />
         <span className="hidden sm:inline">{copy.headerLabel}</span>
@@ -363,7 +363,7 @@ export const OfflineIndicator: React.FC = () => {
     <div
       role="status"
       data-testid="pwa-offline-banner"
-      className="fixed bottom-[70px] inset-x-4 max-w-[688px] mx-auto z-50 rounded-xl bg-[#2A1A14] text-[#FFFDF9] border border-[#C49A3F]/60 px-3.5 py-2.5 text-xs font-semibold shadow-lg flex items-center justify-center gap-2 no-print"
+      className="fixed safe-fixed-offline max-w-[688px] mx-auto z-50 rounded-xl bg-[#2A1A14] text-[#FFFDF9] border border-[#C49A3F]/60 px-3.5 py-2.5 text-xs font-semibold shadow-lg flex items-center justify-center gap-2 no-print"
     >
       <WifiOff className="w-4 h-4 text-[#C49A3F] shrink-0" />
       <span>{copy.offlineBanner}</span>
@@ -383,7 +383,7 @@ export const PWAUpdateBanner: React.FC = () => {
       role="status"
       aria-live="polite"
       data-testid="pwa-update-banner"
-      className="fixed top-16 inset-x-4 max-w-[688px] mx-auto z-50 rounded-2xl bg-[#2A1A14] text-[#FFFDF9] border border-[#C49A3F] px-4 py-3 shadow-xl flex items-center justify-between gap-3 no-print"
+      className="fixed safe-fixed-update max-w-[688px] mx-auto z-50 rounded-2xl bg-[#2A1A14] text-[#FFFDF9] border border-[#C49A3F] px-4 py-3 shadow-xl flex items-center justify-between gap-3 no-print"
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <RefreshCw className={`w-4 h-4 text-[#C49A3F] shrink-0 ${updating ? 'animate-spin' : ''}`} />

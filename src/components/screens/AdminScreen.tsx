@@ -41,6 +41,7 @@ import {
 import { uploadImageToBlob } from '../../lib/imageUpload';
 import {
   LegacyImageCandidate,
+  LegacyImageScanFailure,
   LegacyMigrationBatchProgress,
   migrateLegacyImagesBatch,
   scanLegacyBase64Images,
@@ -323,6 +324,7 @@ export const AdminScreen: React.FC = () => {
   const [legacyScanning, setLegacyScanning] = useState(false);
   const [legacyMigrating, setLegacyMigrating] = useState(false);
   const [legacyCandidates, setLegacyCandidates] = useState<LegacyImageCandidate[] | null>(null);
+  const [legacyScanFailures, setLegacyScanFailures] = useState<LegacyImageScanFailure[]>([]);
   const [legacyNextIndex, setLegacyNextIndex] = useState(0);
   const [legacyProgress, setLegacyProgress] = useState<LegacyMigrationBatchProgress | null>(null);
   const legacyStopRef = React.useRef(false);
@@ -650,9 +652,11 @@ export const AdminScreen: React.FC = () => {
                 disabled={legacyScanning || legacyMigrating}
                 onClick={async () => {
                   setLegacyScanning(true);
+                  setLegacyScanFailures([]);
                   try {
-                    const found = await scanLegacyBase64Images();
+                    const { candidates: found, failedCollections } = await scanLegacyBase64Images();
                     setLegacyCandidates(found);
+                    setLegacyScanFailures(failedCollections);
                     setLegacyNextIndex(0);
                     setLegacyProgress({
                       totalFound: found.length,
@@ -662,13 +666,26 @@ export const AdminScreen: React.FC = () => {
                       skipped: 0,
                       errors: [],
                     });
-                    showToast(
-                      found.length === 0
-                        ? 'لا توجد صور قديمة (base64) بحاجة للنقل.'
-                        : `تم العثور على ${found.length} صورة قديمة جاهزة للنقل.`
-                    );
-                  } catch {
-                    showToast('تعذّر فحص الصور القديمة.', 'error');
+                    if (failedCollections.length > 0) {
+                      const summary = failedCollections
+                        .map((f) => `${f.collection}: ${f.message}`)
+                        .join(' | ');
+                      showToast(
+                        `تعذّر فحص ${failedCollections.length} مجموعة (${summary})${
+                          found.length > 0 ? ` — تم العثور على ${found.length} صورة في باقي المجموعات.` : ''
+                        }`,
+                        'error'
+                      );
+                    } else {
+                      showToast(
+                        found.length === 0
+                          ? 'لا توجد صور قديمة (base64) بحاجة للنقل.'
+                          : `تم العثور على ${found.length} صورة قديمة جاهزة للنقل.`
+                      );
+                    }
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    showToast(`تعذّر فحص الصور القديمة: ${msg}`, 'error');
                   } finally {
                     setLegacyScanning(false);
                   }
@@ -756,6 +773,27 @@ export const AdminScreen: React.FC = () => {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {legacyScanFailures.length > 0 && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-[#FDF2F2] border border-[#8E1B1B]/30 space-y-1.5 text-[11px] text-[#8E1B1B]"
+            >
+              <div className="font-bold">
+                مجموعات تعذّر فحصها ({legacyScanFailures.length}) — تم إكمال فحص باقي المجموعات:
+              </div>
+              <ul className="space-y-1 list-disc list-inside">
+                {legacyScanFailures.map((f) => (
+                  <li key={f.collection} className="break-words">
+                    <code className="font-mono font-bold bg-white/80 px-1 rounded" dir="ltr">
+                      {f.collection}
+                    </code>
+                    : <span>{f.message}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </div>

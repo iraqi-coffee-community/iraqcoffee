@@ -190,6 +190,7 @@ export function serializePublicRoastery(
   d: Record<string, unknown>
 ): Record<string, unknown> | null {
   if (d.status !== 'approved') return null;
+  const onlineOnly = d.onlineOnly === true;
   const out: Record<string, unknown> = {
     id,
     name: asString(d.name),
@@ -199,6 +200,7 @@ export function serializePublicRoastery(
     instagram: asString(d.instagram),
     address: asString(d.address),
     logoText: asString(d.logoText),
+    onlineOnly,
     isOfficialSponsor: d.isOfficialSponsor === true,
     ownership: asOwnership(d.ownership),
     status: 'approved',
@@ -208,11 +210,13 @@ export function serializePublicRoastery(
   if (logoImage) out.logoImage = logoImage;
   const coverImage = asOptionalString(d.coverImage);
   if (coverImage) out.coverImage = coverImage;
-  const lat = asOptionalNumber(d.lat);
-  const lng = asOptionalNumber(d.lng);
-  if (lat !== undefined && lng !== undefined) {
-    out.lat = lat;
-    out.lng = lng;
+  if (!onlineOnly) {
+    const lat = asOptionalNumber(d.lat);
+    const lng = asOptionalNumber(d.lng);
+    if (lat !== undefined && lng !== undefined) {
+      out.lat = lat;
+      out.lng = lng;
+    }
   }
   return out;
 }

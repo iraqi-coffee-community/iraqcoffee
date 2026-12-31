@@ -118,14 +118,14 @@ export const AdminPlaceOwnershipModal: React.FC<AdminPlaceOwnershipModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-lg p-5 my-auto space-y-4">
+      <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl w-full max-w-lg p-5 space-y-4 safe-modal-panel">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="font-heading text-base font-bold text-[#2A1A14]">

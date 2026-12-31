@@ -128,6 +128,7 @@ export interface Roastery {
   logoText: string;
   logoImage?: string;
   coverImage?: string;
+  onlineOnly?: boolean;
   isOfficialSponsor?: boolean;
   ownerUid?: string | null;
   addedByAdminUid?: string;

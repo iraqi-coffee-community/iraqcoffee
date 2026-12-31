@@ -275,12 +275,12 @@ export const VisitCheckInModal: React.FC<VisitCheckInModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#2A1A14]/65 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#2A1A14]/65 backdrop-blur-xs flex items-center justify-center safe-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="visit-checkin-title"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E6D8C6] shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
+      <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E6D8C6] shadow-2xl overflow-x-hidden safe-modal-panel">
         <div className="bg-[#8E1B1B] text-white px-5 py-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Stamp className="w-5 h-5 text-[#E8CFA0] shrink-0" />
