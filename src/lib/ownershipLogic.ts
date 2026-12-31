@@ -36,7 +36,13 @@ export function getEffectivePlaceOwnership(
 ): PlaceOwnershipStatus {
   if (!place) return 'unclaimed';
   const ownerUid = getPlaceOwnerUid(place);
-  if (place.ownership === 'claimed' && ownerUid) return 'claimed';
+  const hasExplicitNullOwner =
+    (place.ownerUid === null || place.ownerMemberId === null) && !ownerUid;
+  if (place.ownership === 'claimed') {
+    // Public API responses intentionally omit ownerUid/ownerMemberId and precompute ownership on the server.
+    // Trust `ownership === 'claimed'` unless an explicit null owner is present on a full Firestore record.
+    return hasExplicitNullOwner ? 'unclaimed' : 'claimed';
+  }
   if (place.ownership === 'claim_pending') return 'claim_pending';
   if (place.ownership === 'unclaimed') {
     if (
@@ -69,6 +75,36 @@ export function getEffectivePlaceOwnership(
     return 'claim_pending';
   }
   return 'unclaimed';
+}
+
+/**
+ * Claim button ("هل هذا مكانك؟ استلم إدارته") must ONLY appear on strictly unclaimed places.
+ */
+export function canShowPlaceClaimButton(
+  place: OwnablePlaceLike | null | undefined,
+  claims?: OwnershipClaim[],
+  entityType?: PlaceEntityType,
+  currentUid?: string | null
+): boolean {
+  if (!place) return false;
+  if (getEffectivePlaceOwnership(place, claims, entityType) !== 'unclaimed') {
+    return false;
+  }
+  if (
+    currentUid &&
+    claims &&
+    entityType &&
+    claims.some(
+      (c) =>
+        c.entityType === entityType &&
+        c.entityId === place.id &&
+        c.applicantUid === currentUid &&
+        (c.status === 'pending' || c.status === 'info_requested')
+    )
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function isPlaceOwner(place: OwnablePlaceLike | null | undefined, uid?: string | null): boolean {
@@ -138,6 +174,61 @@ export function getPlaceOwnershipVisitorLabel(place: OwnablePlaceLike | null | u
     claimed,
     label: claimed ? 'يديرها المالك' : 'أضافته إدارة المجتمع',
   };
+}
+
+/**
+ * Merges CDN-cached public places (which omit ownerUid & managers) with Firestore records
+ * fetched for the signed-in owner/manager/admin, preserving public sub-collections (ratings, offers, posts).
+ */
+export function mergePublicAndMemberRoasteries(
+  publicRoasteries: Roastery[],
+  memberRoasteries: Roastery[]
+): Roastery[] {
+  const map = new Map<string, Roastery>();
+  for (const r of publicRoasteries) map.set(r.id, r);
+  for (const fresh of memberRoasteries) map.set(fresh.id, fresh);
+  return Array.from(map.values());
+}
+
+export function mergePublicAndMemberCafes(
+  publicCafes: Cafe[],
+  memberCafes: Cafe[],
+  privatePhones: Record<string, string> = {}
+): Cafe[] {
+  const pubById = new Map(publicCafes.map((c) => [c.id, c]));
+  const map = new Map<string, Cafe>();
+  for (const c of publicCafes) map.set(c.id, c);
+  for (const fresh of memberCafes) {
+    const pubMatch = pubById.get(fresh.id);
+    map.set(fresh.id, {
+      ...fresh,
+      ratings: pubMatch ? pubMatch.ratings : fresh.ratings,
+      offers: pubMatch ? pubMatch.offers : fresh.offers,
+    });
+  }
+  return Array.from(map.values()).map((c) =>
+    privatePhones[c.id] ? { ...c, ownerPhone: privatePhones[c.id] } : c
+  );
+}
+
+export function mergePublicAndMemberSuppliers(
+  publicSuppliers: Supplier[],
+  memberSuppliers: Supplier[],
+  privatePhones: Record<string, string> = {}
+): Supplier[] {
+  const pubById = new Map(publicSuppliers.map((s) => [s.id, s]));
+  const map = new Map<string, Supplier>();
+  for (const s of publicSuppliers) map.set(s.id, s);
+  for (const fresh of memberSuppliers) {
+    const pubMatch = pubById.get(fresh.id);
+    map.set(fresh.id, {
+      ...fresh,
+      posts: pubMatch ? pubMatch.posts : fresh.posts,
+    });
+  }
+  return Array.from(map.values()).map((s) =>
+    privatePhones[s.id] ? { ...s, ownerPhone: privatePhones[s.id] } : s
+  );
 }
 
 /**

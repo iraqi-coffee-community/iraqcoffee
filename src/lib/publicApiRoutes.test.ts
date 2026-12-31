@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PUBLIC_API_CACHE_CONTROL, type PublicApiResponse } from '../../api/_lib/firestoreRest';
+import {
+  PUBLIC_API_CACHE_CONTROL,
+  resolvePublicOwnership,
+  type PublicApiResponse,
+} from '../../api/_lib/firestoreRest';
 import { createPublicCafesHandler } from '../../api/public/cafes';
 import { createPublicRoasteriesHandler } from '../../api/public/roasteries';
 import { createPublicCropsHandler } from '../../api/public/crops';
@@ -397,3 +401,76 @@ test('و.3 & ج.1–ج.2 — All 6 /api/public/* routes strip ALL private fields
     assertZeroPrivateData(state.body, '/api/public/grinders');
   }
 });
+
+test('Public API computes ownership strictly from real ownerUid on server without exposing ownerUid or managers', async () => {
+  // Unit assertions on resolvePublicOwnership
+  assert.equal(resolvePublicOwnership({ ownerUid: 'u1', ownership: 'claimed' }), 'claimed');
+  assert.equal(resolvePublicOwnership({ ownerUid: 'u1' }), 'claimed');
+  assert.equal(resolvePublicOwnership({ ownerUid: 'u1', ownership: 'unclaimed' }), 'unclaimed');
+  assert.equal(resolvePublicOwnership({ ownerUid: 'u1', ownership: 'claim_pending' }), 'claim_pending');
+  assert.equal(resolvePublicOwnership({ ownerUid: null, ownership: 'claimed' }), 'unclaimed');
+  assert.equal(resolvePublicOwnership({ ownerUid: '', ownership: 'claimed' }), 'unclaimed');
+  assert.equal(resolvePublicOwnership({ ownerUid: null }), 'unclaimed');
+  assert.equal(resolvePublicOwnership({ ownerUid: null, ownership: 'claim_pending' }), 'claim_pending');
+  assert.equal(resolvePublicOwnership({ ownerUid: null, ownership: 'unclaimed' }), 'unclaimed');
+
+  // End-to-end check on /api/public/roasteries, /api/public/cafes, and /api/public/suppliers
+  const roasteriesHandler = createPublicRoasteriesHandler(async () => [
+    {
+      id: 'r-tonbon',
+      data: { name: 'محمصة طن بن', city: 'بغداد', status: 'approved', ownerUid: 'tonbon-owner', managers: ['mgr-1'] },
+    },
+    {
+      id: 'r-corrupt-claimed-no-owner',
+      data: { name: 'محمصة بلا مالك فعلي', city: 'بغداد', status: 'approved', ownerUid: null, ownership: 'claimed' },
+    },
+    {
+      id: 'r-pending-claim',
+      data: { name: 'محمصة قيد الاستلام', city: 'أربيل', status: 'approved', ownerUid: null, ownership: 'claim_pending' },
+    },
+  ]);
+  const rRes = createMockPublicRes();
+  await roasteriesHandler({ method: 'GET' }, rRes.res);
+  const rItems = rRes.state.body?.items as Array<Record<string, unknown>>;
+  assert.equal(rItems.find((i) => i.id === 'r-tonbon')?.ownership, 'claimed');
+  assert.equal(rItems.find((i) => i.id === 'r-corrupt-claimed-no-owner')?.ownership, 'unclaimed');
+  assert.equal(rItems.find((i) => i.id === 'r-pending-claim')?.ownership, 'claim_pending');
+  assertZeroPrivateData(rRes.state.body, '/api/public/roasteries ownership');
+
+  const suppliersHandler = createPublicSuppliersHandler(async (col) =>
+    col === 'suppliers'
+      ? [
+          {
+            id: 'sup-owned',
+            data: {
+              name: 'مجهّز مملوك',
+              category: 'بن ومحاصيل',
+              governorate: 'بغداد',
+              status: 'approved',
+              ownerUid: 'sup-owner-1',
+              ownership: 'claimed',
+              managers: ['mgr-2'],
+            },
+          },
+          {
+            id: 'sup-unclaimed',
+            data: {
+              name: 'مجهّز بلا مالك',
+              category: 'مكائن ومعدات',
+              governorate: 'أربيل',
+              status: 'approved',
+              ownerUid: null,
+              ownership: 'unclaimed',
+            },
+          },
+        ]
+      : []
+  );
+  const sRes = createMockPublicRes();
+  await suppliersHandler({ method: 'GET' }, sRes.res);
+  const sItems = sRes.state.body?.items as Array<Record<string, unknown>>;
+  assert.equal(sItems.find((i) => i.id === 'sup-owned')?.ownership, 'claimed');
+  assert.equal(sItems.find((i) => i.id === 'sup-unclaimed')?.ownership, 'unclaimed');
+  assertZeroPrivateData(sRes.state.body, '/api/public/suppliers ownership');
+});
+

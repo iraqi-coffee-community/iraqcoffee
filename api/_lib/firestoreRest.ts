@@ -76,9 +76,30 @@ function asDateIso(val: unknown): string {
   return '';
 }
 
-function asOwnership(val: unknown): 'unclaimed' | 'claim_pending' | 'claimed' {
-  if (val === 'unclaimed' || val === 'claim_pending' || val === 'claimed') return val;
-  return 'claimed';
+export function resolvePublicOwnership(
+  d: Record<string, unknown>
+): 'unclaimed' | 'claim_pending' | 'claimed' {
+  const rawOwner =
+    typeof d.ownerUid === 'string' && d.ownerUid.trim().length > 0
+      ? d.ownerUid.trim()
+      : typeof d.ownerMemberId === 'string' && d.ownerMemberId.trim().length > 0
+      ? d.ownerMemberId.trim()
+      : '';
+  const hasRealOwner = rawOwner.length > 0;
+  const rawOwnership = d.ownership;
+  if (
+    hasRealOwner &&
+    (rawOwnership === 'claimed' ||
+      rawOwnership === undefined ||
+      rawOwnership === null ||
+      rawOwnership === '')
+  ) {
+    return 'claimed';
+  }
+  if (rawOwnership === 'claim_pending') {
+    return 'claim_pending';
+  }
+  return 'unclaimed';
 }
 
 /**
@@ -103,7 +124,7 @@ export function serializePublicCafe(
     neighborhood: asString(d.neighborhood),
     about: asString(d.about),
     specialty: asString(d.specialty),
-    ownership: asOwnership(d.ownership),
+    ownership: resolvePublicOwnership(d),
     status: 'approved',
     ratings,
     offers,
@@ -202,7 +223,7 @@ export function serializePublicRoastery(
     logoText: asString(d.logoText),
     onlineOnly,
     isOfficialSponsor: d.isOfficialSponsor === true,
-    ownership: asOwnership(d.ownership),
+    ownership: resolvePublicOwnership(d),
     status: 'approved',
     createdAt: asDateIso(d.createdAt),
   };
@@ -286,7 +307,7 @@ export function serializePublicSupplier(
     governorate: asString(d.governorate),
     about: asString(d.about),
     contact: asString(d.contact),
-    ownership: asOwnership(d.ownership),
+    ownership: resolvePublicOwnership(d),
     monthlyPlanIQD: Number(d.monthlyPlanIQD) || 0,
     status: 'approved',
     posts,

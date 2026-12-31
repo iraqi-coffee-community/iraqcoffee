@@ -918,6 +918,59 @@ export async function fetchPublicDirectoryData(options?: {
   };
 }
 
+/**
+ * Fetches all places owned or managed by a regular (non-admin) signed-in member directly from Firestore,
+ * so ownerUid and managers are hydrated even when the main directory came from CDN-cached /api/public/*.
+ * If the compound managers query fails (e.g. missing composite index), automatically falls back to a
+ * single-field approved query (which requires no composite index) and filters for owner/manager client-side.
+ */
+async function fetchMemberOwnedAndManagedPlaceDocs(
+  collectionName: 'roasteries' | 'cafes' | 'suppliers',
+  uid: string,
+  fallbackLimit: number
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  let ownerFailed = false;
+  let managerFailed = false;
+
+  const [ownedSnap, managedSnap] = await Promise.all([
+    getDocs(query(collection(db, collectionName), where('ownerUid', '==', uid), limit(50))).catch(() => {
+      ownerFailed = true;
+      return null;
+    }),
+    getDocs(
+      query(
+        collection(db, collectionName),
+        where('status', '==', 'approved'),
+        where('managers', 'array-contains', uid),
+        limit(50)
+      )
+    ).catch(() => {
+      managerFailed = true;
+      return null;
+    }),
+  ]);
+
+  const byId = new Map<string, QueryDocumentSnapshot<DocumentData>>();
+  for (const d of ownedSnap?.docs || []) byId.set(d.id, d);
+  for (const d of managedSnap?.docs || []) byId.set(d.id, d);
+
+  if (ownerFailed || managerFailed) {
+    const approvedSnap = await getDocs(
+      query(collection(db, collectionName), where('status', '==', 'approved'), limit(fallbackLimit))
+    ).catch(() => null);
+    for (const d of approvedSnap?.docs || []) {
+      const data = d.data();
+      const isOwner = typeof data.ownerUid === 'string' && data.ownerUid.trim() === uid;
+      const isManager = Array.isArray(data.managers) && data.managers.map(String).includes(uid);
+      if (isOwner || isManager) {
+        byId.set(d.id, d);
+      }
+    }
+  }
+
+  return Array.from(byId.values());
+}
+
 export async function fetchAuthenticatedData(
   uid: string,
   adminProfile: AdminAccessProfile
@@ -948,10 +1001,10 @@ export async function fetchAuthenticatedData(
     consultationsSnap,
     premiumReqSnap,
     reportsSnap,
-    extraRoasteriesSnap,
+    extraRoasteriesDocs,
     extraMarketSnap,
-    extraCafesSnap,
-    extraSuppliersSnap,
+    extraCafesDocs,
+    extraSuppliersDocs,
     cafesPrivSnap,
     suppliersPrivSnap,
     adminsSnap,
@@ -961,9 +1014,6 @@ export async function fetchAuthenticatedData(
     visitVerificationsSnap,
     visitStampsSnap,
     draftCropsSnap,
-    managedRoasteriesSnap,
-    managedCafesSnap,
-    managedSuppliersSnap,
   ] = await Promise.all([
     getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
@@ -991,17 +1041,17 @@ export async function fetchAuthenticatedData(
       ? getDocs(query(collection(db, 'reports'), limit(150)))
       : getDocs(query(collection(db, 'reports'), where('reporterUid', '==', uid), limit(50))),
     canRoasteries
-      ? getDocs(query(collection(db, 'roasteries'), limit(150)))
-      : getDocs(query(collection(db, 'roasteries'), where('ownerUid', '==', uid), limit(50))),
+      ? getDocs(query(collection(db, 'roasteries'), limit(150))).then((s) => s.docs)
+      : fetchMemberOwnedAndManagedPlaceDocs('roasteries', uid, 150),
     canMarket
       ? getDocs(query(collection(db, 'market_listings'), limit(200)))
       : getDocs(query(collection(db, 'market_listings'), where('sellerUid', '==', uid), limit(50))),
     canCafes
-      ? getDocs(query(collection(db, 'cafes'), limit(200)))
-      : getDocs(query(collection(db, 'cafes'), where('ownerUid', '==', uid), limit(50))),
+      ? getDocs(query(collection(db, 'cafes'), limit(200))).then((s) => s.docs)
+      : fetchMemberOwnedAndManagedPlaceDocs('cafes', uid, 250),
     canSuppliers
-      ? getDocs(query(collection(db, 'suppliers'), limit(200)))
-      : getDocs(query(collection(db, 'suppliers'), where('ownerUid', '==', uid), limit(50))),
+      ? getDocs(query(collection(db, 'suppliers'), limit(200))).then((s) => s.docs)
+      : fetchMemberOwnedAndManagedPlaceDocs('suppliers', uid, 200),
     canCafes ? getDocs(query(collection(db, 'cafes_private'), limit(200))) : Promise.resolve(null),
     canSuppliers ? getDocs(query(collection(db, 'suppliers_private'), limit(200))) : Promise.resolve(null),
     adminProfile.isSuperAdmin
@@ -1025,36 +1075,6 @@ export async function fetchAuthenticatedData(
     canRoasteries
       ? getDocs(query(collection(db, 'crop_drafts'), limit(200))).catch(() => null)
       : getDocs(query(collection(db, 'crop_drafts'), where('authorUid', '==', uid), limit(100))).catch(() => null),
-    canRoasteries
-      ? Promise.resolve(null)
-      : getDocs(
-          query(
-            collection(db, 'roasteries'),
-            where('status', '==', 'approved'),
-            where('managers', 'array-contains', uid),
-            limit(50)
-          )
-        ).catch(() => null),
-    canCafes
-      ? Promise.resolve(null)
-      : getDocs(
-          query(
-            collection(db, 'cafes'),
-            where('status', '==', 'approved'),
-            where('managers', 'array-contains', uid),
-            limit(50)
-          )
-        ).catch(() => null),
-    canSuppliers
-      ? Promise.resolve(null)
-      : getDocs(
-          query(
-            collection(db, 'suppliers'),
-            where('status', '==', 'approved'),
-            where('managers', 'array-contains', uid),
-            limit(50)
-          )
-        ).catch(() => null),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
@@ -1470,26 +1490,9 @@ export async function fetchAuthenticatedData(
   }
   const visitVerifications: VisitVerificationRecord[] = Array.from(verMap.values());
 
-  const mergeDocsById = <T extends { id: string }>(...lists: T[][]): T[] => {
-    const map = new Map<string, T>();
-    for (const list of lists) {
-      for (const item of list) map.set(item.id, item);
-    }
-    return Array.from(map.values());
-  };
-
-  const extraRoasteries = mergeDocsById(
-    extraRoasteriesSnap.docs.map((d) => mapRoastery(d.id, d.data())),
-    (managedRoasteriesSnap?.docs || []).map((d) => mapRoastery(d.id, d.data()))
-  );
-  const extraCafes = mergeDocsById(
-    extraCafesSnap.docs.map((d) => mapCafeBase(d.id, d.data())),
-    (managedCafesSnap?.docs || []).map((d) => mapCafeBase(d.id, d.data()))
-  );
-  const extraSuppliers = mergeDocsById(
-    extraSuppliersSnap.docs.map((d) => mapSupplierBase(d.id, d.data())),
-    (managedSuppliersSnap?.docs || []).map((d) => mapSupplierBase(d.id, d.data()))
-  );
+  const extraRoasteries = extraRoasteriesDocs.map((d) => mapRoastery(d.id, d.data()));
+  const extraCafes = extraCafesDocs.map((d) => mapCafeBase(d.id, d.data()));
+  const extraSuppliers = extraSuppliersDocs.map((d) => mapSupplierBase(d.id, d.data()));
 
   // Also fetch crop drafts belonging to any roastery owned/managed by this member
   const draftCropMap = new Map<string, Crop>();

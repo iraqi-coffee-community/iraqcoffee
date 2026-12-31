@@ -20,6 +20,7 @@ import { compressImageFile } from '../../lib/imageUpload';
 import {
   canManagePlace,
   canManagePlaceManagers,
+  canShowPlaceClaimButton,
   getEffectivePlaceOwnership,
   getPlaceOwnerUid,
   getPlaceOwnershipVisitorLabel,
@@ -98,6 +99,7 @@ export const PlaceOwnershipBar: React.FC<PlaceOwnershipBarProps> = ({
 
   const effectiveOwnership = getEffectivePlaceOwnership(place, ownershipClaims, entityType);
   const visitorBadge = getPlaceOwnershipVisitorLabel(place);
+  const showClaimButton = canShowPlaceClaimButton(place, ownershipClaims, entityType, uid);
   const ownerUid = getPlaceOwnerUid(place);
   const userCanEdit = canManagePlace(place, uid, isPlaceAdmin);
   const userCanManageManagers = canManagePlaceManagers(place, uid, isPlaceAdmin);
@@ -294,8 +296,8 @@ export const PlaceOwnershipBar: React.FC<PlaceOwnershipBarProps> = ({
 
       {/* Actions row */}
       <div className="flex flex-wrap items-center gap-2">
-        {/* Claim button on every unclaimed place (7.ج) */}
-        {!visitorBadge.claimed && !myActiveClaim && (
+        {/* Claim button on unclaimed places ONLY */}
+        {showClaimButton && !myActiveClaim && (
           <button
             type="button"
             onClick={handleOpenClaim}

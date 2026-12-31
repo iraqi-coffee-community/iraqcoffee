@@ -191,6 +191,9 @@ import {
   canMemberRateCafe,
   getPlaceOwnerUid,
   isPlaceOwnerOrManager,
+  mergePublicAndMemberCafes,
+  mergePublicAndMemberRoasteries,
+  mergePublicAndMemberSuppliers,
 } from '../lib/ownershipLogic';
 import { isFirestoreReadRejectionError } from '../lib/pwaUpdateLogic';
 import {
@@ -691,6 +694,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialPublicApiPromisesRef = useRef<PrefetchedPublicApiPromises | null>(null);
   const lastFetchedAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef(false);
+  const pendingHydrationRef = useRef<{
+    user: User | null;
+    profile: AdminAccessProfile;
+    options?: { silent?: boolean };
+  } | null>(null);
   const sentSubRemindersRef = useRef<Set<string>>(new Set());
   const firebaseUserRef = useRef<User | null>(null);
   const adminProfileRef = useRef<AdminAccessProfile>(EMPTY_ADMIN_PROFILE);
@@ -799,7 +807,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Hydrate all data exclusively from Firestore (supports silent background refresh without losing scroll/drafts)
   const hydrateFromFirestore = useCallback(
     async (user: User | null, profile: AdminAccessProfile, options?: { silent?: boolean }) => {
-      if (refreshInFlightRef.current) return;
+      if (refreshInFlightRef.current) {
+        // Never drop an auth-state transition (e.g. normal owner/manager signing in while initial boot load is in flight)
+        pendingHydrationRef.current = { user, profile, options };
+        return;
+      }
       refreshInFlightRef.current = true;
       const silent = Boolean(options?.silent && hasLoadedOnceRef.current);
       if (silent) {
@@ -864,37 +876,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setVisitVerifications(priv.visitVerifications);
           setAdminStaff(priv.adminStaff);
 
-          // Owner/manager & admin Firestore records override CDN-cached public entries so edits show immediately
-          nextRoasteries = mergeById(pub.roasteries, priv.extraRoasteries);
+          // Owner/manager & admin Firestore records override CDN-cached public entries so edits & management tools show immediately
+          nextRoasteries = mergePublicAndMemberRoasteries(pub.roasteries, priv.extraRoasteries);
           nextCrops = mergeById(pub.crops, priv.draftCrops);
           nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
-
-          const pubCafesById = new Map(pub.cafes.map((c) => [c.id, c]));
-          const freshExtraCafes = priv.extraCafes.map((fresh) => {
-            const pubMatch = pubCafesById.get(fresh.id);
-            return {
-              ...fresh,
-              ratings: pubMatch ? pubMatch.ratings : fresh.ratings,
-              offers: pubMatch ? pubMatch.offers : fresh.offers,
-            };
-          });
-          nextCafes = mergeById(pub.cafes, freshExtraCafes).map((c) => ({
-            ...c,
-            ownerPhone: priv.cafePrivatePhones[c.id] || c.ownerPhone,
-          }));
-
-          const pubSuppliersById = new Map(pub.suppliers.map((s) => [s.id, s]));
-          const freshExtraSuppliers = priv.extraSuppliers.map((fresh) => {
-            const pubMatch = pubSuppliersById.get(fresh.id);
-            return {
-              ...fresh,
-              posts: pubMatch ? pubMatch.posts : fresh.posts,
-            };
-          });
-          nextSuppliers = mergeById(pub.suppliers, freshExtraSuppliers).map((s) => ({
-            ...s,
-            ownerPhone: priv.supplierPrivatePhones[s.id] || s.ownerPhone,
-          }));
+          nextCafes = mergePublicAndMemberCafes(pub.cafes, priv.extraCafes, priv.cafePrivatePhones);
+          nextSuppliers = mergePublicAndMemberSuppliers(
+            pub.suppliers,
+            priv.extraSuppliers,
+            priv.supplierPrivatePhones
+          );
         } else {
           memberPrivateCacheRef.current = new Map();
           extraRoasteriesRef.current = [];
@@ -957,16 +948,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } finally {
         refreshInFlightRef.current = false;
-        setDataLoading(false);
-        setPublicLoading({
-          roasteries: false,
-          crops: false,
-          cafes: false,
-          suppliers: false,
-          recipes: false,
-          grinders: false,
-        });
-        setIsRefreshing(false);
+        const queued = pendingHydrationRef.current;
+        if (queued) {
+          pendingHydrationRef.current = null;
+          void hydrateFromFirestore(queued.user, queued.profile, queued.options);
+        } else {
+          setDataLoading(false);
+          setPublicLoading({
+            roasteries: false,
+            crops: false,
+            cafes: false,
+            suppliers: false,
+            recipes: false,
+            grinders: false,
+          });
+          setIsRefreshing(false);
+        }
       }
     },
     []
