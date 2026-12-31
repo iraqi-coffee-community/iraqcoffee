@@ -1233,7 +1233,16 @@ service cloud.firestore {
         && isValidNotification(incoming())
         && incoming().senderUid == request.auth.uid
         && incoming().read == false
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isAnyAdmin()
+          || incoming().recipientUid == request.auth.uid
+          || incoming().type in ['comment', 'answer', 'job']
+          || (
+            incoming().type == 'system'
+            && exists(/databases/$(database)/documents/admins/$(incoming().recipientUid))
+          )
+        );
       allow update: if isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().recipientUid == existing().recipientUid

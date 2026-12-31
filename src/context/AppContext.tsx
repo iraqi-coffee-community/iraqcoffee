@@ -180,6 +180,7 @@ import {
   isCafeOfferExpired,
   isContestClosed,
   isSubscriptionExemptPlace,
+  resolveSubscriptionReminderRecipients,
   TONBON_ROASTERY_DOC_ID,
 } from '../lib/coffeeLogic';
 import {
@@ -4008,27 +4009,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const notifyAdmins = async (title: string, body: string, targetScreen?: ScreenRoute) => {
-    const adminRecipientIds = new Set<string>();
-    adminStaff.forEach((s) => {
-      if (s.uid) adminRecipientIds.add(s.uid);
-    });
-    members.forEach((m) => {
-      if (m.isAdmin) adminRecipientIds.add(m.id);
-    });
-    if (firebaseUser) {
-      adminRecipientIds.delete(firebaseUser.uid);
+    try {
+      const adminRecipientIds = new Set<string>();
+      adminStaff.forEach((s) => {
+        if (s.uid) adminRecipientIds.add(s.uid);
+      });
+      members.forEach((m) => {
+        if (m.isAdmin) adminRecipientIds.add(m.id);
+      });
+      if (firebaseUser) {
+        adminRecipientIds.delete(firebaseUser.uid);
+      }
+      await Promise.allSettled(
+        Array.from(adminRecipientIds).map((recipientId) =>
+          pushNotification({
+            recipientId,
+            type: 'system',
+            title,
+            body,
+            targetScreen,
+          })
+        )
+      );
+    } catch {
+      // Never propagate notification failures to callers
     }
-    await Promise.all(
-      Array.from(adminRecipientIds).map((recipientId) =>
-        pushNotification({
-          recipientId,
-          type: 'system',
-          title,
-          body,
-          targetScreen,
-        })
-      )
-    );
   };
 
   const submitOwnershipClaim: AppContextValue['submitOwnershipClaim'] = async (input) => {
@@ -4722,7 +4727,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `تغيير ${whatChanged} لمكان مُدار`,
           `قام ${actorName} بتحديث ${whatChanged} لـ «${String(safePatch.name || prevName)}».`,
           getPlaceTargetRoute(entityType, entityId)
-        );
+        ).catch(() => {
+          // Notification failure must never block place updates or show an error to the member
+        });
       }
 
       showToast('تم حفظ تعديلات المكان بنجاح');
@@ -5089,12 +5096,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? { name: 'suppliers', supplierId: place.id }
           : { name: 'roasteries', roasteryId: place.id };
 
-      const recipients = new Set<string>();
-      if (ownerUid) recipients.add(ownerUid);
-      adminRecipientIds.forEach((aid) => recipients.add(aid));
+      const resolvedRecipients = resolveSubscriptionReminderRecipients({
+        viewerUid: firebaseUser.uid,
+        ownerUid,
+        isAdminForType,
+        isOwnerOrManager: isPlaceOwnerOrManager(place, firebaseUser.uid),
+        adminRecipientIds,
+      });
 
-      const toSend = Array.from(recipients).filter((rid) => {
-        const docId = `sub_rem_${entityType}_${place.id}_${info.expiryDate}_${milestone}_${rid}`;
+      const toSend = resolvedRecipients.filter(({ recipientId }) => {
+        const docId = `sub_rem_${entityType}_${place.id}_${info.expiryDate}_${milestone}_${recipientId}`;
         return !existingNotifIds.has(docId);
       });
 
@@ -5105,25 +5116,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       sentSubRemindersRef.current.add(dedupeKey);
 
-      toSend.forEach((recipientId) => {
+      toSend.forEach(({ recipientId, isPlaceSide }) => {
         const docId = `sub_rem_${entityType}_${place.id}_${info.expiryDate}_${milestone}_${recipientId}`;
-        const isOwnerRecipient = recipientId === ownerUid;
         const notif: NotificationItem = {
           id: docId,
           recipientId,
           type: 'system',
-          title: isOwnerRecipient
+          title: isPlaceSide
             ? `تذكير: اشتراك «${place.name}» ينتهي خلال ${remainingLabel}`
             : `تذكير إدارة: اشتراك ${placeLabel} «${place.name}» ينتهي قريباً`,
-          body: isOwnerRecipient
+          body: isPlaceSide
             ? `تنتهي فترتك الحالية بتاريخ ${info.expiryDate}${daysExact}. تبقى صفحتك ومنشوراتك ظاهرة دائماً، ولتجنّب توقّف إضافة محتوى جديد تواصل مع الإدارة للتجديد.`
             : `ينتهي اشتراك ${placeLabel} «${place.name}» بتاريخ ${info.expiryDate}${daysExact}.`,
           read: false,
           createdAt: nowTimestampIso(),
-          targetScreen: isOwnerRecipient ? targetScreen : { name: 'admin' },
+          targetScreen: isPlaceSide ? targetScreen : { name: 'admin' },
         };
         void createNotificationInCloud(firebaseUser.uid, notif).catch(() => {
-          // ignore duplicate/offline errors
+          // ignore duplicate/offline/permission errors
         });
       });
 

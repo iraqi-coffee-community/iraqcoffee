@@ -12,6 +12,7 @@ import {
   hasRealCropPhoto,
   hasRealRoasteryCover,
   isSubscriptionExemptPlace,
+  resolveSubscriptionReminderRecipients,
   sortRoasteriesSponsorFirst,
 } from './coffeeLogic';
 import {
@@ -292,4 +293,66 @@ test('10ج.ط: computeSubscriptionReminderMilestone triggers at 14 days and 3 da
   );
   assert.equal(computeSubscriptionReminderMilestone('trial', -1, '2026-07-01'), null);
   assert.equal(computeSubscriptionReminderMilestone('exempt', 2, '2026-07-01'), null);
+});
+
+test('10ج.ط & notifications rule: manager viewer sends subscription reminders to admins and self ONLY (never to owner)', () => {
+  const admins = ['admin_1', 'admin_2'];
+
+  // Manager viewer (not owner, not admin) -> admins + manager self ONLY; ownerUid excluded
+  const managerRecipients = resolveSubscriptionReminderRecipients({
+    viewerUid: 'manager_1',
+    ownerUid: 'owner_1',
+    isAdminForType: false,
+    isOwnerOrManager: true,
+    adminRecipientIds: admins,
+  });
+  assert.deepEqual(managerRecipients, [
+    { recipientId: 'admin_1', isPlaceSide: false },
+    { recipientId: 'admin_2', isPlaceSide: false },
+    { recipientId: 'manager_1', isPlaceSide: true },
+  ]);
+  assert.equal(
+    managerRecipients.some((r) => r.recipientId === 'owner_1'),
+    false
+  );
+
+  // Owner viewer -> admins + owner (self)
+  const ownerRecipients = resolveSubscriptionReminderRecipients({
+    viewerUid: 'owner_1',
+    ownerUid: 'owner_1',
+    isAdminForType: false,
+    isOwnerOrManager: true,
+    adminRecipientIds: admins,
+  });
+  assert.deepEqual(ownerRecipients, [
+    { recipientId: 'admin_1', isPlaceSide: false },
+    { recipientId: 'admin_2', isPlaceSide: false },
+    { recipientId: 'owner_1', isPlaceSide: true },
+  ]);
+
+  // Admin viewer -> admins + owner
+  const adminRecipients = resolveSubscriptionReminderRecipients({
+    viewerUid: 'admin_1',
+    ownerUid: 'owner_1',
+    isAdminForType: true,
+    isOwnerOrManager: false,
+    adminRecipientIds: admins,
+  });
+  assert.deepEqual(adminRecipients, [
+    { recipientId: 'admin_1', isPlaceSide: false },
+    { recipientId: 'admin_2', isPlaceSide: false },
+    { recipientId: 'owner_1', isPlaceSide: true },
+  ]);
+
+  // Unrelated regular member -> no recipients
+  assert.deepEqual(
+    resolveSubscriptionReminderRecipients({
+      viewerUid: 'member_99',
+      ownerUid: 'owner_1',
+      isAdminForType: false,
+      isOwnerOrManager: false,
+      adminRecipientIds: admins,
+    }),
+    []
+  );
 });

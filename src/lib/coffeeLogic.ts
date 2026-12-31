@@ -842,6 +842,50 @@ export function computeSubscriptionReminderMilestone(
   return null;
 }
 
+export interface SubscriptionReminderRecipient {
+  recipientId: string;
+  isPlaceSide: boolean;
+}
+
+/**
+ * Resolves recipients for automatic 14d/3d subscription expiry reminders (Rule 10ج.ط):
+ * - Admin viewer: notifies place owner (if any) + all admins.
+ * - Owner viewer: notifies owner (self) + all admins.
+ * - Manager-only viewer (not owner, not admin): notifies manager (self) + all admins ONLY
+ *   (never the place owner; the owner receives it when they or an admin open the app).
+ */
+export function resolveSubscriptionReminderRecipients(params: {
+  viewerUid: string;
+  ownerUid: string | null;
+  isAdminForType: boolean;
+  isOwnerOrManager: boolean;
+  adminRecipientIds: Iterable<string>;
+}): SubscriptionReminderRecipient[] {
+  const { viewerUid, ownerUid, isAdminForType, isOwnerOrManager, adminRecipientIds } = params;
+  if (!isAdminForType && !isOwnerOrManager) return [];
+
+  const isViewerOwner = Boolean(ownerUid && ownerUid === viewerUid);
+  const isViewerManagerOnly = !isAdminForType && !isViewerOwner && isOwnerOrManager;
+
+  const map = new Map<string, boolean>();
+  for (const aid of adminRecipientIds) {
+    if (aid) map.set(aid, false);
+  }
+
+  if (isAdminForType || isViewerOwner) {
+    if (ownerUid) {
+      map.set(ownerUid, true);
+    }
+  } else if (isViewerManagerOnly && viewerUid) {
+    map.set(viewerUid, true);
+  }
+
+  return Array.from(map.entries()).map(([recipientId, isPlaceSide]) => ({
+    recipientId,
+    isPlaceSide,
+  }));
+}
+
 /**
  * Unified subscription evaluator for BOTH Suppliers and Roasteries (Rules 10ج.و–10ج.ل):
  * - Official sponsor ("محمصة طن بن" & "محمصة طن بن – توريد الجملة") -> permanently exempt
