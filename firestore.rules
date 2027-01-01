@@ -590,28 +590,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidGrinderRange(ranges, key) {
-      return !(key in ranges)
-        || (
-          ranges[key] is map
-          && ranges[key].keys().hasOnly(['min', 'max'])
-          && (!('min' in ranges[key]) || (ranges[key].min is string && ranges[key].min.size() <= 30))
-          && (!('max' in ranges[key]) || (ranges[key].max is string && ranges[key].max.size() <= 30))
-        );
+    // Low-cost range check (stays under the 1000-expression limit for moderators)
+    function isValidGrinderRange(r) {
+      let min = r.get('min', '');
+      let max = r.get('max', '');
+      return r.keys().hasOnly(['min', 'max'])
+        && min is string && min.size() <= 30
+        && max is string && max.size() <= 30;
     }
 
     function isValidGrinderRangesMap(data) {
-      return !('ranges' in data)
+      let r = data.get('ranges', {});
+      return r.size() == 0
         || (
-          data.ranges is map
-          && data.ranges.keys().hasOnly(['espresso', 'moka', 'aeropress', 'pour_over', 'chemex', 'french_press', 'cold_brew'])
-          && isValidGrinderRange(data.ranges, 'espresso')
-          && isValidGrinderRange(data.ranges, 'moka')
-          && isValidGrinderRange(data.ranges, 'aeropress')
-          && isValidGrinderRange(data.ranges, 'pour_over')
-          && isValidGrinderRange(data.ranges, 'chemex')
-          && isValidGrinderRange(data.ranges, 'french_press')
-          && isValidGrinderRange(data.ranges, 'cold_brew')
+          r.keys().hasOnly(['espresso', 'moka', 'aeropress', 'pour_over', 'chemex', 'french_press', 'cold_brew'])
+          && isValidGrinderRange(r.get('espresso', {}))
+          && isValidGrinderRange(r.get('moka', {}))
+          && isValidGrinderRange(r.get('aeropress', {}))
+          && isValidGrinderRange(r.get('pour_over', {}))
+          && isValidGrinderRange(r.get('chemex', {}))
+          && isValidGrinderRange(r.get('french_press', {}))
+          && isValidGrinderRange(r.get('cold_brew', {}))
         );
     }
 
@@ -1606,12 +1605,13 @@ service cloud.firestore {
         && incoming().addedByMemberId == request.auth.uid
         && incoming().createdAt == request.time
         && (
-          isValidGrinderBasic(incoming())
-          || (
-            hasAdminPerm('manage_content')
-            && isValidGrinder(incoming())
-            && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
-          )
+          incoming().keys().size() == 5
+            ? isValidGrinderBasic(incoming())
+            : (
+              hasAdminPerm('manage_content')
+              && isValidGrinder(incoming())
+              && incoming().get('updatedAt', request.time) == request.time
+            )
         );
       allow update: if isValidId(grinderId)
         && hasAdminPerm('manage_content')
