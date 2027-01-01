@@ -111,12 +111,15 @@ export const FORBIDDEN_PUBLIC_BLOB_ENTITY_TYPES = new Set([
   'private',
 ]);
 
+export const MAX_GRINDER_IMAGE_BYTES = 40 * 1024; // 40 KB strict cap for grinder photos (16.ج)
+
 export const ALLOWED_PUBLIC_BLOB_ENTITY_TYPES = new Set([
   'cafe',
   'roastery',
   'supplier',
   'crop',
   'recipe',
+  'grinder',
   'post',
   'market',
   'member',

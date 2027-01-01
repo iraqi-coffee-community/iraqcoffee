@@ -37,6 +37,7 @@ import {
   PlaceStatus,
   PlaceSubscriptionStatus,
   PremiumPaymentRequest,
+  PrivateRecipe,
   Recipe,
   ReportItem,
   Roastery,
@@ -64,6 +65,7 @@ import {
   adminSetPremiumRequestStatusInCloud,
   adminSetReportStatusInCloud,
   adminUpdateCafeInCloud,
+  adminUpdateGrinderInCloud,
   adminUpdateMemberInCloud,
   adminUpdateSupplierInCloud,
   clearPhoneRecaptcha,
@@ -87,6 +89,7 @@ import {
   createPostCommentInCloud,
   createPostInCloud,
   createPremiumRequestInCloud,
+  createPrivateRecipeInCloud,
   createQuestionAnswerInCloud,
   createQuestionInCloud,
   createRecipeInCloud,
@@ -100,11 +103,13 @@ import {
   deleteContestInCloud,
   deleteCropInCloud,
   deleteEventInCloud,
+  deleteGrinderInCloud,
   deleteJobInCloud,
   deleteLessonInCloud,
   deleteMarketListingInCloud,
   deletePersonalBeanInCloud,
   deletePostInCloud,
+  deletePrivateRecipeInCloud,
   deleteQuestionAnswerInCloud,
   deleteRecipeInCloud,
   deleteRoasteryInCloud,
@@ -149,12 +154,17 @@ import {
   updateMemberProfileInCloud,
   updatePersonalBeanInCloud,
   updatePostInCloud,
+  updatePrivateRecipeInCloud,
   updateQuestionAnswerInCloud,
   updateRecipeInCloud,
   updateRoasteryInCloud,
   upsertAdminStaffInCloud,
   upsertCafeRatingInCloud,
 } from '../data/firebaseSync';
+import {
+  findDuplicateGrinderByName,
+  type GrinderCsvPreviewRow,
+} from '../lib/grindersLogic';
 import { SEED_CONFIG } from '../data/seed';
 import {
   adminApproveOwnershipClaimInTransaction,
@@ -294,6 +304,7 @@ interface AppContextValue {
   contests: Contest[];
   lessons: Lesson[];
   personalBeans: PersonalBean[];
+  privateRecipes: PrivateRecipe[];
   passportStamps: PassportStamp[];
   journalEntries: TastingJournalEntry[];
   notifications: NotificationItem[];
@@ -331,11 +342,20 @@ interface AppContextValue {
   updateCrop: (id: string, patch: Partial<Crop>) => Promise<boolean>;
   deleteCrop: (id: string) => Promise<boolean>;
 
-  // Recipes & Grinders
+  // Recipes, Private Notebook ("دفتري") & Grinders
   addRecipe: (recipe: Omit<Recipe, 'id' | 'createdAt'>) => Promise<boolean>;
   updateRecipe: (id: string, patch: Partial<Recipe>) => Promise<boolean>;
   deleteRecipe: (id: string) => Promise<boolean>;
+  addPrivateRecipe: (recipe: Omit<PrivateRecipe, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<boolean>;
+  updatePrivateRecipe: (id: string, patch: Partial<PrivateRecipe>) => Promise<boolean>;
+  deletePrivateRecipe: (id: string) => Promise<boolean>;
   addGrinder: (grinder: Omit<Grinder, 'id'>) => Promise<boolean>;
+  adminUpdateGrinder: (id: string, patch: Partial<Grinder>) => Promise<boolean>;
+  adminDeleteGrinder: (id: string) => Promise<boolean>;
+  adminBulkImportGrindersCsv: (
+    rows: GrinderCsvPreviewRow[],
+    onProgress?: (done: number, total: number) => void
+  ) => Promise<{ created: number; updated: number; failed: number }>;
 
   // Community
   addPost: (content: string, photo?: string) => Promise<boolean>;
@@ -739,6 +759,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [contests, setContests] = useState<Contest[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [personalBeans, setPersonalBeans] = useState<PersonalBean[]>([]);
+  const [privateRecipes, setPrivateRecipes] = useState<PrivateRecipe[]>([]);
   const [passportStamps, setPassportStamps] = useState<PassportStamp[]>([]);
   const [journalEntries, setJournalEntries] = useState<TastingJournalEntry[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -909,6 +930,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setSalaries(priv.salaries);
           setConsultations(priv.consultations);
           setPersonalBeans(priv.personalBeans);
+          setPrivateRecipes(priv.privateRecipes);
           setPassportStamps(priv.passportStamps);
           setJournalEntries(priv.journalEntries);
           setNotifications(priv.notifications);
@@ -957,6 +979,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setSalaries([]);
           setConsultations([]);
           setPersonalBeans([]);
+          setPrivateRecipes([]);
           setPassportStamps([]);
           setJournalEntries([]);
           setNotifications([]);
@@ -1691,8 +1714,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateRecipe = async (id: string, patch: Partial<Recipe>): Promise<boolean> => {
     const user = requireSignedIn();
     if (!user) return false;
+    const existing = recipes.find((r) => r.id === id);
     try {
-      await updateRecipeInCloud(id, patch);
+      await updateRecipeInCloud(id, patch, existing);
       setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
       showToast('تم تعديل الوصفة بنجاح');
       return true;
@@ -1718,13 +1742,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const addPrivateRecipe: AppContextValue['addPrivateRecipe'] = async (recipe) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const nowIso = todayIso();
+    const item: PrivateRecipe = {
+      ...recipe,
+      ownerId: user.uid,
+      id: uid('prec'),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    try {
+      await createPrivateRecipeInCloud(user.uid, item);
+      setPrivateRecipes((prev) => [item, ...prev]);
+      showToast('تم حفظ الوصفة في دفتري الخاص');
+      return true;
+    } catch (err) {
+      console.error('addPrivateRecipe failed:', err);
+      const raw = String(err || '');
+      if (raw.includes('permission-denied') || raw.includes('PERMISSION_DENIED')) {
+        showToast('تعذّر الحفظ في دفتري حالياً. تأكد من نشر قواعد Firestore المحدّثة.', 'error');
+      } else {
+        showToast(formatWriteError(err), 'error');
+      }
+      return false;
+    }
+  };
+
+  const updatePrivateRecipe: AppContextValue['updatePrivateRecipe'] = async (id, patch) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    const existing = privateRecipes.find((r) => r.id === id);
+    try {
+      await updatePrivateRecipeInCloud(id, patch, existing);
+      const nowIso = todayIso();
+      setPrivateRecipes((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, ...patch, updatedAt: nowIso } : r))
+      );
+      showToast('تم تحديث الوصفة في دفتري');
+      return true;
+    } catch (err) {
+      console.error('updatePrivateRecipe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const deletePrivateRecipe = async (id: string): Promise<boolean> => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await deletePrivateRecipeInCloud(id);
+      setPrivateRecipes((prev) => prev.filter((r) => r.id !== id));
+      showToast('تم حذف الوصفة من دفتري');
+      return true;
+    } catch (err) {
+      console.error('deletePrivateRecipe failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
   const addGrinder: AppContextValue['addGrinder'] = async (grinder) => {
     const user = requireSignedIn();
     if (!user) return false;
-    const item: Grinder = { ...grinder, addedByMemberId: user.uid, id: uid('gr') };
+    const dup = findDuplicateGrinderByName(grinders, grinder.name);
+    if (dup) {
+      showToast(`الطاحونة «${dup.name}» موجودة بالفعل في الدليل.`, 'error');
+      return false;
+    }
+    const isContentAdmin = hasAdminPerm('manage_content');
+    const sanitizedGrinder: Grinder = isContentAdmin
+      ? { ...grinder, addedByMemberId: user.uid, id: uid('gr') }
+      : {
+          id: uid('gr'),
+          name: grinder.name.trim(),
+          brand: grinder.brand.trim(),
+          type: grinder.type,
+          addedByMemberId: user.uid,
+        };
     try {
-      await createGrinderInCloud(user.uid, item);
-      setGrinders((prev) => [...prev, item]);
+      await createGrinderInCloud(user.uid, sanitizedGrinder, { isAdmin: isContentAdmin });
+      setGrinders((prev) => [...prev, sanitizedGrinder]);
       showToast('تمت إضافة الطاحونة إلى الدليل');
       return true;
     } catch (err) {
@@ -1732,6 +1832,100 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(formatWriteError(err), 'error');
       return false;
     }
+  };
+
+  const adminUpdateGrinder: AppContextValue['adminUpdateGrinder'] = async (id, patch) => {
+    if (!requirePerm('manage_content')) return false;
+    const existing = grinders.find((g) => g.id === id);
+    if (!existing) return false;
+    if (patch.name !== undefined) {
+      const dup = findDuplicateGrinderByName(grinders, patch.name, id);
+      if (dup) {
+        showToast(`يوجد بالفعل موديل بنفس الاسم «${dup.name}».`, 'error');
+        return false;
+      }
+    }
+    try {
+      await adminUpdateGrinderInCloud(id, patch, existing);
+      setGrinders((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+      showToast('تم تحديث بيانات الطاحونة بنجاح');
+      return true;
+    } catch (err) {
+      console.error('adminUpdateGrinder failed:', err);
+      const raw = String(err || '');
+      if (raw.includes('permission-denied') || raw.includes('PERMISSION_DENIED')) {
+        showToast('تعديل الطواحين يحتاج نشر قواعد Firestore المحدّثة أولاً.', 'error');
+      } else {
+        showToast(formatWriteError(err), 'error');
+      }
+      return false;
+    }
+  };
+
+  const adminDeleteGrinder = async (id: string): Promise<boolean> => {
+    if (!requirePerm('manage_content')) return false;
+    try {
+      await deleteGrinderInCloud(id);
+      setGrinders((prev) => prev.filter((g) => g.id !== id));
+      showToast('تم حذف الطاحونة من الدليل');
+      return true;
+    } catch (err) {
+      console.error('adminDeleteGrinder failed:', err);
+      showToast(formatWriteError(err), 'error');
+      return false;
+    }
+  };
+
+  const adminBulkImportGrindersCsv: AppContextValue['adminBulkImportGrindersCsv'] = async (
+    rows,
+    onProgress
+  ) => {
+    const user = requireSignedIn();
+    if (!user || !requirePerm('manage_content')) {
+      return { created: 0, updated: 0, failed: 0 };
+    }
+    const actionable = rows.filter((r) => (r.status === 'new' || r.status === 'update') && r.mergedGrinder);
+    let created = 0;
+    let updated = 0;
+    let failed = 0;
+    const nextGrinders = [...grinders];
+
+    for (let idx = 0; idx < actionable.length; idx++) {
+      const row = actionable[idx];
+      const data = row.mergedGrinder!;
+      try {
+        if (row.status === 'new') {
+          const item: Grinder = {
+            ...data,
+            id: uid('gr'),
+            addedByMemberId: user.uid,
+          };
+          await createGrinderInCloud(user.uid, item, { isAdmin: true });
+          nextGrinders.push(item);
+          created++;
+        } else if (row.status === 'update' && row.existingGrinderId) {
+          const existing = nextGrinders.find((g) => g.id === row.existingGrinderId);
+          await adminUpdateGrinderInCloud(row.existingGrinderId, data, existing);
+          const pos = nextGrinders.findIndex((g) => g.id === row.existingGrinderId);
+          if (pos >= 0) {
+            nextGrinders[pos] = { ...nextGrinders[pos], ...data };
+          }
+          updated++;
+        }
+      } catch (err) {
+        console.error('CSV grinder row failed:', row.model, err);
+        failed++;
+      }
+      onProgress?.(idx + 1, actionable.length);
+    }
+
+    setGrinders(nextGrinders);
+    if (created > 0 || updated > 0) {
+      showToast(`اكتمل استيراد الطواحين: ${created} جديد، ${updated} تحديث${failed ? `، ${failed} فشل` : ''}.`);
+    } else if (failed > 0) {
+      showToast('فشل حفظ صفوف CSV. تأكد من نشر قواعد Firestore المحدّثة.', 'error');
+    }
+    return { created, updated, failed };
   };
 
   // ============================================================================
@@ -5415,6 +5609,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     contests,
     lessons,
     personalBeans,
+    privateRecipes,
     passportStamps,
     journalEntries,
     notifications,
@@ -5439,7 +5634,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addRecipe,
     updateRecipe,
     deleteRecipe,
+    addPrivateRecipe,
+    updatePrivateRecipe,
+    deletePrivateRecipe,
     addGrinder,
+    adminUpdateGrinder,
+    adminDeleteGrinder,
+    adminBulkImportGrindersCsv,
     addPost,
     deletePost,
     toggleLikePost,

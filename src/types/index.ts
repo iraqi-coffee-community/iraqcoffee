@@ -181,13 +181,36 @@ export interface Crop {
 
 export type GrinderType = 'يدوية' | 'كهربائية' | 'تجارية';
 
+export type GrinderRangeMethodKey =
+  | 'espresso'
+  | 'moka'
+  | 'aeropress'
+  | 'pour_over'
+  | 'chemex'
+  | 'french_press'
+  | 'cold_brew';
+
+export interface GrinderMethodRange {
+  min?: string;
+  max?: string;
+}
+
+export type GrinderRanges = Partial<Record<GrinderRangeMethodKey, GrinderMethodRange>>;
+
 export interface Grinder {
   id: string;
   name: string;
   brand: string;
   type: GrinderType;
   photo?: string;
+  photoThumb?: string;
   addedByMemberId: string;
+  unit?: string;
+  clicksPerRotation?: string;
+  ranges?: GrinderRanges;
+  note?: string;
+  sourceType?: string;
+  sourceUrl?: string;
 }
 
 export type BrewMethod =
@@ -211,6 +234,7 @@ export interface Recipe {
   method: BrewMethod;
   doseGrams: number;
   yieldGrams?: number;
+  yieldGramsMax?: number;
   waterMl: number;
   tempC: number;
   timeDisplay: string;
@@ -221,6 +245,29 @@ export interface Recipe {
   photo?: string;
   photoThumb?: string;
   createdAt: string;
+}
+
+export interface PrivateRecipe {
+  id: string;
+  ownerId: string;
+  title: string;
+  cropId?: string;
+  customCoffeeName?: string;
+  method: BrewMethod;
+  doseGrams: number;
+  yieldGrams?: number;
+  yieldGramsMax?: number;
+  waterMl: number;
+  tempC: number;
+  timeDisplay: string;
+  grinderId?: string;
+  customGrinderName?: string;
+  grindSetting: string;
+  steps: string[];
+  notes?: string;
+  rating?: number;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PostComment {
@@ -649,7 +696,7 @@ export type AdminPanelTab = 'requests' | 'claims' | 'manage' | 'members' | 'tonb
 
 export type ScreenRoute =
   | { name: 'home' }
-  | { name: 'recipes'; cropId?: string; recipeId?: string; grinderId?: string }
+  | { name: 'recipes'; cropId?: string; recipeId?: string; grinderId?: string; subTab?: 'recipes' | 'notebook' | 'grinders' }
   | { name: 'community'; subTab?: 'posts' | 'ask' }
   | { name: 'jobs'; subTab?: 'openings' | 'shifts' | 'seekers' | 'baristas' | 'salaries' }
   | { name: 'tools'; subTab?: 'ratio' | 'cost' | 'timer' | 'dialin' | 'water' | 'mybeans'; recipeId?: string }

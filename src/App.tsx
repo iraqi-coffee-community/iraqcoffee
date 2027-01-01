@@ -106,6 +106,7 @@ const AppRouter: React.FC<{ hasTopAlertBanner?: boolean }> = ({ hasTopAlertBanne
             initialCropId={route.cropId}
             initialRecipeId={route.recipeId}
             initialGrinderId={route.grinderId}
+            initialSubTab={route.subTab}
           />
         );
       case 'community':

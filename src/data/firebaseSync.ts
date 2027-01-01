@@ -74,6 +74,7 @@ import {
   ExpertRequest,
   ExpertSpecialty,
   Grinder,
+  GrinderRanges,
   GrinderType,
   IraqiGovernorate,
   JobPosting,
@@ -92,6 +93,7 @@ import {
   PlaceSubscriptionStatus,
   PostComment,
   PremiumPaymentRequest,
+  PrivateRecipe,
   Recipe,
   ReportItem,
   Roastery,
@@ -303,6 +305,7 @@ export interface AuthenticatedPayload {
   salaries: SalaryEntry[];
   consultations: ConsultationRequest[];
   personalBeans: PersonalBean[];
+  privateRecipes: PrivateRecipe[];
   passportStamps: PassportStamp[];
   journalEntries: TastingJournalEntry[];
   notifications: NotificationItem[];
@@ -463,13 +466,55 @@ const mapCrop = (id: string, d: Record<string, unknown>): Crop => {
   };
 };
 
-const mapGrinder = (id: string, d: Record<string, unknown>): Grinder => ({
-  id,
-  name: String(d.name || ''),
-  brand: String(d.brand || ''),
-  type: (d.type || 'يدوية') as GrinderType,
-  addedByMemberId: String(d.addedByMemberId || ''),
-});
+const GRINDER_RANGE_KEYS_LIST = [
+  'espresso',
+  'moka',
+  'aeropress',
+  'pour_over',
+  'chemex',
+  'french_press',
+  'cold_brew',
+] as const;
+
+function sanitizeGrinderRangesForCloud(ranges?: GrinderRanges): GrinderRanges | undefined {
+  if (!ranges || typeof ranges !== 'object') return undefined;
+  const out: GrinderRanges = {};
+  for (const key of GRINDER_RANGE_KEYS_LIST) {
+    const entry = ranges[key];
+    if (!entry || typeof entry !== 'object') continue;
+    const min = typeof entry.min === 'string' ? entry.min.trim().slice(0, 30) : '';
+    const max = typeof entry.max === 'string' ? entry.max.trim().slice(0, 30) : '';
+    if (min || max) {
+      out[key] = {
+        ...(min ? { min } : {}),
+        ...(max ? { max } : {}),
+      };
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const mapGrinder = (id: string, d: Record<string, unknown>): Grinder => {
+  const ranges = sanitizeGrinderRangesForCloud(d.ranges as GrinderRanges | undefined);
+  return {
+    id,
+    name: String(d.name || ''),
+    brand: String(d.brand || ''),
+    type: (d.type || 'يدوية') as GrinderType,
+    photo: typeof d.photo === 'string' && d.photo.trim() ? d.photo.trim() : undefined,
+    photoThumb: typeof d.photoThumb === 'string' && d.photoThumb.trim() ? d.photoThumb.trim() : undefined,
+    addedByMemberId: String(d.addedByMemberId || ''),
+    unit: typeof d.unit === 'string' && d.unit.trim() ? d.unit.trim() : undefined,
+    clicksPerRotation:
+      typeof d.clicksPerRotation === 'string' && d.clicksPerRotation.trim()
+        ? d.clicksPerRotation.trim()
+        : undefined,
+    ranges,
+    note: typeof d.note === 'string' && d.note.trim() ? d.note.trim() : undefined,
+    sourceType: typeof d.sourceType === 'string' && d.sourceType.trim() ? d.sourceType.trim() : undefined,
+    sourceUrl: typeof d.sourceUrl === 'string' && d.sourceUrl.trim() ? d.sourceUrl.trim() : undefined,
+  };
+};
 
 const mapRecipe = (id: string, d: Record<string, unknown>): Recipe => ({
   id,
@@ -481,6 +526,7 @@ const mapRecipe = (id: string, d: Record<string, unknown>): Recipe => ({
   method: (d.method || 'V60') as BrewMethod,
   doseGrams: Number(d.doseGrams || 16),
   yieldGrams: typeof d.yieldGrams === 'number' ? d.yieldGrams : undefined,
+  yieldGramsMax: typeof d.yieldGramsMax === 'number' ? d.yieldGramsMax : undefined,
   waterMl: Number(d.waterMl || 250),
   tempC: Number(d.tempC || 92),
   timeDisplay: String(d.timeDisplay || '2:45'),
@@ -491,6 +537,29 @@ const mapRecipe = (id: string, d: Record<string, unknown>): Recipe => ({
   photo: d.photo ? String(d.photo) : undefined,
   photoThumb: d.photoThumb ? String(d.photoThumb) : undefined,
   createdAt: toIsoDate(d.createdAt),
+});
+
+const mapPrivateRecipe = (id: string, d: Record<string, unknown>, fallbackUid: string): PrivateRecipe => ({
+  id,
+  ownerId: String(d.ownerUid || fallbackUid),
+  title: String(d.title || ''),
+  cropId: d.cropId ? String(d.cropId) : undefined,
+  customCoffeeName: d.customCoffeeName ? String(d.customCoffeeName) : undefined,
+  method: (d.method || 'V60') as BrewMethod,
+  doseGrams: Number(d.doseGrams || 16),
+  yieldGrams: typeof d.yieldGrams === 'number' ? d.yieldGrams : undefined,
+  yieldGramsMax: typeof d.yieldGramsMax === 'number' ? d.yieldGramsMax : undefined,
+  waterMl: Number(d.waterMl || 250),
+  tempC: Number(d.tempC || 92),
+  timeDisplay: String(d.timeDisplay || '2:45'),
+  grinderId: d.grinderId ? String(d.grinderId) : undefined,
+  customGrinderName: d.customGrinderName ? String(d.customGrinderName) : undefined,
+  grindSetting: String(d.grindSetting || ''),
+  steps: Array.isArray(d.steps) ? d.steps.map(String) : [],
+  notes: d.notes ? String(d.notes) : undefined,
+  rating: typeof d.rating === 'number' ? d.rating : undefined,
+  createdAt: toIsoDate(d.createdAt),
+  updatedAt: d.updatedAt ? toIsoDate(d.updatedAt) : undefined,
 });
 
 const mapMarketListing = (id: string, d: Record<string, unknown>): UsedListing => ({
@@ -754,6 +823,71 @@ async function fetchAllPublicGrindersDocs(): Promise<QueryDocumentSnapshot<Docum
   );
 }
 
+/**
+ * Public fallback pagination for `recipes` in batches of 200 keeping `where('doseGrams', '>', 0)`.
+ */
+async function fetchAllPublicRecipesDocs(): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  return paginateBatchedDocs<QueryDocumentSnapshot<DocumentData>>(
+    async (cursor, batchSize) => {
+      const q: Query<DocumentData> = cursor
+        ? query(
+            collection(db, 'recipes'),
+            where('doseGrams', '>', 0),
+            orderBy('doseGrams'),
+            orderBy(documentId()),
+            startAfter(cursor),
+            limit(batchSize)
+          )
+        : query(
+            collection(db, 'recipes'),
+            where('doseGrams', '>', 0),
+            orderBy('doseGrams'),
+            orderBy(documentId()),
+            limit(batchSize)
+          );
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      return snap.docs;
+    },
+    200,
+    50
+  );
+}
+
+/**
+ * Paginated fetch of the signed-in owner's private recipes ("دفتري") in batches of 100.
+ * Returns [] silently if `private_recipes` rules are not yet deployed so the live app keeps working.
+ */
+async function fetchAllOwnPrivateRecipesDocs(
+  uid: string
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  try {
+    return await paginateBatchedDocs<QueryDocumentSnapshot<DocumentData>>(
+      async (cursor, batchSize) => {
+        const q: Query<DocumentData> = cursor
+          ? query(
+              collection(db, 'private_recipes'),
+              where('ownerUid', '==', uid),
+              orderBy(documentId()),
+              startAfter(cursor),
+              limit(batchSize)
+            )
+          : query(
+              collection(db, 'private_recipes'),
+              where('ownerUid', '==', uid),
+              orderBy(documentId()),
+              limit(batchSize)
+            );
+        const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+        return snap.docs;
+      },
+      100,
+      30
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchCachedPublicEndpoint<T>(endpoint: string): Promise<T[] | null> {
   if (typeof fetch !== 'function') return null;
   try {
@@ -810,7 +944,7 @@ export async function fetchPublicDirectoryData(options?: {
     roasteriesSnap,
     cropsDocs,
     grindersDocs,
-    recipesSnap,
+    recipesDocs,
     marketSnap,
     cafesDocs,
     cafeRatingsDocs,
@@ -830,9 +964,7 @@ export async function fetchPublicDirectoryData(options?: {
       : getDocs(query(collection(db, 'roasteries'), where('status', '==', 'approved'), limit(100))),
     apiCrops ? Promise.resolve(null) : fetchAllPublicCropsDocs(),
     apiGrinders ? Promise.resolve(null) : fetchAllPublicGrindersDocs(),
-    apiRecipes
-      ? Promise.resolve(null)
-      : getDocs(query(collection(db, 'recipes'), where('doseGrams', '>', 0), limit(150))),
+    apiRecipes ? Promise.resolve(null) : fetchAllPublicRecipesDocs(),
     getDocs(query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150))),
     apiCafes ? Promise.resolve(null) : fetchAllPublicCafesDocs(),
     apiCafes ? Promise.resolve(null) : fetchAllCafeRatingsDocs(),
@@ -1044,7 +1176,7 @@ export async function fetchPublicDirectoryData(options?: {
     roasteries: apiRoasteries || (roasteriesSnap?.docs || []).map((d) => mapRoastery(d.id, d.data())),
     crops: apiCrops || (cropsDocs || []).map((d) => mapCrop(d.id, d.data())),
     grinders: apiGrinders || (grindersDocs || []).map((d) => mapGrinder(d.id, d.data())),
-    recipes: apiRecipes || (recipesSnap?.docs || []).map((d) => mapRecipe(d.id, d.data())),
+    recipes: apiRecipes || (recipesDocs || []).map((d) => mapRecipe(d.id, d.data())),
     marketListings: marketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
     cafes,
     suppliers,
@@ -1290,6 +1422,7 @@ export async function fetchAuthenticatedData(
     ownPrivSnap,
     allPrivSnap,
     personalBeansSnap,
+    privateRecipesDocs,
     passportSnap,
     journalSnap,
     notificationsSnap,
@@ -1321,6 +1454,7 @@ export async function fetchAuthenticatedData(
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
     canMembers ? getDocs(query(collection(db, 'members_private'), limit(250))) : Promise.resolve(null),
     getDocs(query(collection(db, 'members_private', uid, 'personal_beans'), where('ownerUid', '==', uid), limit(100))).catch(() => null),
+    fetchAllOwnPrivateRecipesDocs(uid),
     getDocs(query(collection(db, 'members_private', uid, 'passport_stamps'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
     getDocs(query(collection(db, 'members_private', uid, 'tasting_journals'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
     canAnyAdmin
@@ -1568,6 +1702,10 @@ export async function fetchAuthenticatedData(
     };
   });
 
+  const privateRecipes: PrivateRecipe[] = (privateRecipesDocs || [])
+    .map((docSnap) => mapPrivateRecipe(docSnap.id, docSnap.data(), uid))
+    .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+
   const legacyPassportStamps: PassportStamp[] = (passportSnap?.docs || []).map((docSnap) => {
     const d = docSnap.data();
     return {
@@ -1771,6 +1909,7 @@ export async function fetchAuthenticatedData(
     salaries,
     consultations,
     personalBeans,
+    privateRecipes,
     passportStamps,
     journalEntries,
     notifications,
@@ -2325,72 +2464,235 @@ export async function updateCropInCloud(
 }
 
 // Grinders & Recipes
-export async function createGrinderInCloud(uid: string, grinder: Grinder): Promise<void> {
+export async function createGrinderInCloud(
+  uid: string,
+  grinder: Grinder,
+  options?: { isAdmin?: boolean }
+): Promise<void> {
   const safeId = sanitizeId(grinder.id);
+  const basePayload: Record<string, unknown> = {
+    addedByMemberId: uid,
+    name: grinder.name.trim().slice(0, 100),
+    brand: grinder.brand.trim().slice(0, 80),
+    type: grinder.type,
+    createdAt: serverTimestamp(),
+  };
+
+  if (options?.isAdmin) {
+    const cleanRanges = sanitizeGrinderRangesForCloud(grinder.ranges);
+    const cleanPhoto = grinder.photo && /^https:\/\/.+/i.test(grinder.photo.trim()) ? grinder.photo.trim().slice(0, 2048) : undefined;
+    const cleanThumb = grinder.photoThumb && /^https:\/\/.+/i.test(grinder.photoThumb.trim()) ? grinder.photoThumb.trim().slice(0, 2048) : undefined;
+    const cleanUnit = grinder.unit?.trim().slice(0, 40) || undefined;
+    const cleanCpr = grinder.clicksPerRotation?.trim().slice(0, 30) || undefined;
+    const cleanNote = grinder.note?.trim().slice(0, 500) || undefined;
+    const cleanSourceType = grinder.sourceType?.trim().slice(0, 60) || undefined;
+    const cleanSourceUrl =
+      grinder.sourceUrl && /^https:\/\/.+/i.test(grinder.sourceUrl.trim())
+        ? grinder.sourceUrl.trim().slice(0, 500)
+        : undefined;
+
+    const hasExtraFields = Boolean(
+      cleanRanges || cleanPhoto || cleanThumb || cleanUnit || cleanCpr || cleanNote || cleanSourceType || cleanSourceUrl
+    );
+    if (hasExtraFields) {
+      if (cleanPhoto) basePayload.photo = cleanPhoto;
+      if (cleanThumb) basePayload.photoThumb = cleanThumb;
+      if (cleanUnit) basePayload.unit = cleanUnit;
+      if (cleanCpr) basePayload.clicksPerRotation = cleanCpr;
+      if (cleanRanges) basePayload.ranges = cleanRanges;
+      if (cleanNote) basePayload.note = cleanNote;
+      if (cleanSourceType) basePayload.sourceType = cleanSourceType;
+      if (cleanSourceUrl) basePayload.sourceUrl = cleanSourceUrl;
+      basePayload.updatedAt = serverTimestamp();
+    }
+  }
+
   try {
-    await setDoc(doc(db, 'grinders', safeId), {
-      addedByMemberId: uid,
-      name: grinder.name.trim().slice(0, 100),
-      brand: grinder.brand.trim().slice(0, 80),
-      type: grinder.type,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'grinders', safeId), basePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `grinders/${safeId}`);
   }
 }
 
+export async function adminUpdateGrinderInCloud(
+  id: string,
+  patch: Partial<Grinder>,
+  existing?: Grinder
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.name !== undefined) update.name = patch.name.trim().slice(0, 100);
+  if (patch.brand !== undefined) update.brand = patch.brand.trim().slice(0, 80);
+  if (patch.type !== undefined) update.type = patch.type;
+
+  const applyOptStr = (
+    key: 'unit' | 'clicksPerRotation' | 'note' | 'sourceType',
+    maxLen: number
+  ) => {
+    if (key in patch) {
+      const v = (patch[key] || '').trim().slice(0, maxLen);
+      if (v) update[key] = v;
+      else if (existing?.[key]) update[key] = deleteField();
+    }
+  };
+
+  applyOptStr('unit', 40);
+  applyOptStr('clicksPerRotation', 30);
+  applyOptStr('note', 500);
+  applyOptStr('sourceType', 60);
+
+  if ('sourceUrl' in patch) {
+    const raw = (patch.sourceUrl || '').trim().slice(0, 500);
+    if (raw && /^https:\/\/.+/i.test(raw)) update.sourceUrl = raw;
+    else if (existing?.sourceUrl) update.sourceUrl = deleteField();
+  }
+  if ('photo' in patch) {
+    const raw = (patch.photo || '').trim().slice(0, 2048);
+    if (raw && /^https:\/\/.+/i.test(raw)) update.photo = raw;
+    else if (existing?.photo) update.photo = deleteField();
+  }
+  if ('photoThumb' in patch) {
+    const raw = (patch.photoThumb || '').trim().slice(0, 2048);
+    if (raw && /^https:\/\/.+/i.test(raw)) update.photoThumb = raw;
+    else if (existing?.photoThumb) update.photoThumb = deleteField();
+  }
+  if ('ranges' in patch) {
+    const clean = sanitizeGrinderRangesForCloud(patch.ranges);
+    if (clean) update.ranges = clean;
+    else if (existing?.ranges) update.ranges = deleteField();
+  }
+
+  try {
+    await updateDoc(doc(db, 'grinders', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `grinders/${safeId}`);
+  }
+}
+
+export async function deleteGrinderInCloud(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'grinders', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `grinders/${safeId}`);
+  }
+}
+
 export async function createRecipeInCloud(uid: string, authorName: string, recipe: Recipe): Promise<void> {
   const safeId = sanitizeId(recipe.id);
+  const validYield =
+    typeof recipe.yieldGrams === 'number' && Number.isFinite(recipe.yieldGrams) && recipe.yieldGrams > 0
+      ? Math.min(5000, recipe.yieldGrams)
+      : undefined;
+  const validYieldMax =
+    validYield !== undefined &&
+    typeof recipe.yieldGramsMax === 'number' &&
+    Number.isFinite(recipe.yieldGramsMax) &&
+    recipe.yieldGramsMax > validYield
+      ? Math.min(5000, recipe.yieldGramsMax)
+      : undefined;
+
+  const basePayload = stripUndefined({
+    authorUid: uid,
+    authorName: authorName.trim().slice(0, 100),
+    title: recipe.title.trim().slice(0, 140),
+    method: recipe.method.slice(0, 40),
+    cropId: (recipe.cropId || '').slice(0, 128),
+    customCoffeeName: (recipe.customCoffeeName || '').slice(0, 120),
+    doseGrams: Math.max(1, Math.min(500, Number(recipe.doseGrams) || 16)),
+    yieldGrams: validYield,
+    yieldGramsMax: validYieldMax,
+    waterMl: Math.max(1, Math.min(5000, Number(recipe.waterMl) || validYield || 250)),
+    tempC: Math.max(1, Math.min(100, Number(recipe.tempC) || 92)),
+    timeDisplay: (recipe.timeDisplay || '2:45').slice(0, 20),
+    grinderId: (recipe.grinderId || '').slice(0, 128),
+    customGrinderName: (recipe.customGrinderName || '').trim().slice(0, 100),
+    grindSetting: (recipe.grindSetting || 'متوسط').slice(0, 80),
+    steps: (recipe.steps || []).slice(0, 12).map((s) => s.slice(0, 250)),
+    photo: recipe.photo ? recipe.photo.slice(0, 210000) : '',
+    photoThumb: recipe.photoThumb ? recipe.photoThumb.slice(0, 2048) : undefined,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
   try {
-    await setDoc(
-      doc(db, 'recipes', safeId),
-      stripUndefined({
-        authorUid: uid,
-        authorName: authorName.trim().slice(0, 100),
-        title: recipe.title.trim().slice(0, 140),
-        method: recipe.method.slice(0, 40),
-        cropId: (recipe.cropId || '').slice(0, 128),
-        customCoffeeName: (recipe.customCoffeeName || '').slice(0, 120),
-        doseGrams: Math.max(1, Math.min(500, Number(recipe.doseGrams) || 16)),
-        yieldGrams: typeof recipe.yieldGrams === 'number' ? Math.max(0, Math.min(5000, recipe.yieldGrams)) : undefined,
-        waterMl: Math.max(1, Math.min(5000, Number(recipe.waterMl) || 250)),
-        tempC: Math.max(1, Math.min(100, Number(recipe.tempC) || 92)),
-        timeDisplay: (recipe.timeDisplay || '2:45').slice(0, 20),
-        grinderId: (recipe.grinderId || '').slice(0, 128),
-        customGrinderName: (recipe.customGrinderName || '').trim().slice(0, 100),
-        grindSetting: (recipe.grindSetting || 'متوسط').slice(0, 80),
-        steps: (recipe.steps || []).slice(0, 12).map((s) => s.slice(0, 250)),
-        photo: recipe.photo ? recipe.photo.slice(0, 210000) : '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
+    await setDoc(doc(db, 'recipes', safeId), basePayload);
   } catch (error) {
+    // Backwards compatibility before Phase 5 firestore.rules are deployed: retry without yieldGramsMax
+    const code = (error as { code?: string })?.code || '';
+    if (validYieldMax !== undefined && (code === 'permission-denied' || String(error).includes('permission-denied'))) {
+      const legacyPayload = { ...basePayload };
+      delete legacyPayload.yieldGramsMax;
+      try {
+        await setDoc(doc(db, 'recipes', safeId), legacyPayload);
+        return;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.CREATE, `recipes/${safeId}`);
+      }
+    }
     handleFirestoreError(error, OperationType.CREATE, `recipes/${safeId}`);
   }
 }
 
-export async function updateRecipeInCloud(id: string, patch: Partial<Recipe>): Promise<void> {
+export async function updateRecipeInCloud(
+  id: string,
+  patch: Partial<Recipe>,
+  existing?: Recipe
+): Promise<void> {
   const safeId = sanitizeId(id);
+  const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
+  if (patch.method !== undefined) update.method = patch.method.slice(0, 40);
+  if (patch.cropId !== undefined) update.cropId = (patch.cropId || '').slice(0, 128);
+  if (patch.customCoffeeName !== undefined) update.customCoffeeName = (patch.customCoffeeName || '').slice(0, 120);
+  if (patch.doseGrams !== undefined) update.doseGrams = Math.max(1, Math.min(500, Number(patch.doseGrams) || 16));
+  if ('yieldGrams' in patch) {
+    if (typeof patch.yieldGrams === 'number' && Number.isFinite(patch.yieldGrams) && patch.yieldGrams > 0) {
+      update.yieldGrams = Math.min(5000, patch.yieldGrams);
+    } else if (existing?.yieldGrams !== undefined) {
+      update.yieldGrams = deleteField();
+    }
+  }
+  let wroteYieldMax = false;
+  if ('yieldGramsMax' in patch) {
+    const baseMin = typeof patch.yieldGrams === 'number' ? patch.yieldGrams : existing?.yieldGrams;
+    if (
+      typeof patch.yieldGramsMax === 'number' &&
+      Number.isFinite(patch.yieldGramsMax) &&
+      patch.yieldGramsMax > 0 &&
+      (baseMin === undefined || patch.yieldGramsMax > baseMin)
+    ) {
+      update.yieldGramsMax = Math.min(5000, patch.yieldGramsMax);
+      wroteYieldMax = true;
+    } else if (existing?.yieldGramsMax !== undefined) {
+      update.yieldGramsMax = deleteField();
+      wroteYieldMax = true;
+    }
+  }
+  if (patch.waterMl !== undefined) update.waterMl = Math.max(1, Math.min(5000, Number(patch.waterMl) || 250));
+  if (patch.tempC !== undefined) update.tempC = Math.max(1, Math.min(100, Number(patch.tempC) || 92));
+  if (patch.timeDisplay !== undefined) update.timeDisplay = patch.timeDisplay.slice(0, 20);
+  if (patch.grinderId !== undefined) update.grinderId = (patch.grinderId || '').slice(0, 128);
+  if (patch.customGrinderName !== undefined) update.customGrinderName = (patch.customGrinderName || '').trim().slice(0, 100);
+  if (patch.grindSetting !== undefined) update.grindSetting = patch.grindSetting.slice(0, 80);
+  if (patch.steps !== undefined) update.steps = patch.steps.slice(0, 12).map((s) => s.slice(0, 250));
+  if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
+  if (patch.photoThumb !== undefined) update.photoThumb = (patch.photoThumb || '').slice(0, 2048);
+
   try {
-    const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
-    if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
-    if (patch.method !== undefined) update.method = patch.method.slice(0, 40);
-    if (patch.cropId !== undefined) update.cropId = (patch.cropId || '').slice(0, 128);
-    if (patch.customCoffeeName !== undefined) update.customCoffeeName = (patch.customCoffeeName || '').slice(0, 120);
-    if (patch.doseGrams !== undefined) update.doseGrams = Math.max(1, Math.min(500, Number(patch.doseGrams) || 16));
-    if (patch.yieldGrams !== undefined) update.yieldGrams = Math.max(0, Math.min(5000, Number(patch.yieldGrams) || 0));
-    if (patch.waterMl !== undefined) update.waterMl = Math.max(1, Math.min(5000, Number(patch.waterMl) || 250));
-    if (patch.tempC !== undefined) update.tempC = Math.max(1, Math.min(100, Number(patch.tempC) || 92));
-    if (patch.timeDisplay !== undefined) update.timeDisplay = patch.timeDisplay.slice(0, 20);
-    if (patch.grinderId !== undefined) update.grinderId = (patch.grinderId || '').slice(0, 128);
-    if (patch.customGrinderName !== undefined) update.customGrinderName = (patch.customGrinderName || '').trim().slice(0, 100);
-    if (patch.grindSetting !== undefined) update.grindSetting = patch.grindSetting.slice(0, 80);
-    if (patch.steps !== undefined) update.steps = patch.steps.slice(0, 12).map((s) => s.slice(0, 250));
-    if (patch.photo !== undefined) update.photo = (patch.photo || '').slice(0, 210000);
     await updateDoc(doc(db, 'recipes', safeId), update);
   } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (wroteYieldMax && (code === 'permission-denied' || String(error).includes('permission-denied'))) {
+      const legacyUpdate = { ...update };
+      delete legacyUpdate.yieldGramsMax;
+      try {
+        await updateDoc(doc(db, 'recipes', safeId), legacyUpdate);
+        return;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.UPDATE, `recipes/${safeId}`);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, `recipes/${safeId}`);
   }
 }
@@ -2401,6 +2703,121 @@ export async function deleteRecipeInCloud(id: string): Promise<void> {
     await deleteDoc(doc(db, 'recipes', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `recipes/${safeId}`);
+  }
+}
+
+// Private Recipes ("دفتري") — owner-only separate collection (Item 18ب)
+export async function createPrivateRecipeInCloud(
+  uid: string,
+  recipe: PrivateRecipe
+): Promise<void> {
+  const safeId = sanitizeId(recipe.id);
+  const validYield =
+    typeof recipe.yieldGrams === 'number' && Number.isFinite(recipe.yieldGrams) && recipe.yieldGrams > 0
+      ? Math.min(5000, recipe.yieldGrams)
+      : undefined;
+  const validYieldMax =
+    validYield !== undefined &&
+    typeof recipe.yieldGramsMax === 'number' &&
+    Number.isFinite(recipe.yieldGramsMax) &&
+    recipe.yieldGramsMax > validYield
+      ? Math.min(5000, recipe.yieldGramsMax)
+      : undefined;
+
+  try {
+    await setDoc(
+      doc(db, 'private_recipes', safeId),
+      stripUndefined({
+        ownerUid: uid,
+        title: recipe.title.trim().slice(0, 140),
+        method: recipe.method.slice(0, 40),
+        cropId: (recipe.cropId || '').slice(0, 128),
+        customCoffeeName: (recipe.customCoffeeName || '').slice(0, 120),
+        doseGrams: Math.max(1, Math.min(500, Number(recipe.doseGrams) || 16)),
+        yieldGrams: validYield,
+        yieldGramsMax: validYieldMax,
+        waterMl: Math.max(1, Math.min(5000, Number(recipe.waterMl) || validYield || 250)),
+        tempC: Math.max(1, Math.min(100, Number(recipe.tempC) || 92)),
+        timeDisplay: (recipe.timeDisplay || '2:45').slice(0, 20),
+        grinderId: (recipe.grinderId || '').slice(0, 128),
+        customGrinderName: (recipe.customGrinderName || '').trim().slice(0, 100),
+        grindSetting: (recipe.grindSetting || '').trim().slice(0, 80),
+        steps: (recipe.steps || []).slice(0, 12).map((s) => s.slice(0, 250)),
+        notes: (recipe.notes || '').trim().slice(0, 1000),
+        rating:
+          typeof recipe.rating === 'number' && recipe.rating >= 1 && recipe.rating <= 5
+            ? Math.round(recipe.rating)
+            : undefined,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `private_recipes/${safeId}`);
+  }
+}
+
+export async function updatePrivateRecipeInCloud(
+  id: string,
+  patch: Partial<PrivateRecipe>,
+  existing?: PrivateRecipe
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 140);
+  if (patch.method !== undefined) update.method = patch.method.slice(0, 40);
+  if (patch.cropId !== undefined) update.cropId = (patch.cropId || '').slice(0, 128);
+  if (patch.customCoffeeName !== undefined) update.customCoffeeName = (patch.customCoffeeName || '').slice(0, 120);
+  if (patch.doseGrams !== undefined) update.doseGrams = Math.max(1, Math.min(500, Number(patch.doseGrams) || 16));
+  if ('yieldGrams' in patch) {
+    if (typeof patch.yieldGrams === 'number' && Number.isFinite(patch.yieldGrams) && patch.yieldGrams > 0) {
+      update.yieldGrams = Math.min(5000, patch.yieldGrams);
+    } else if (existing?.yieldGrams !== undefined) {
+      update.yieldGrams = deleteField();
+    }
+  }
+  if ('yieldGramsMax' in patch) {
+    const baseMin = typeof patch.yieldGrams === 'number' ? patch.yieldGrams : existing?.yieldGrams;
+    if (
+      typeof patch.yieldGramsMax === 'number' &&
+      Number.isFinite(patch.yieldGramsMax) &&
+      patch.yieldGramsMax > 0 &&
+      (baseMin === undefined || patch.yieldGramsMax > baseMin)
+    ) {
+      update.yieldGramsMax = Math.min(5000, patch.yieldGramsMax);
+    } else if (existing?.yieldGramsMax !== undefined) {
+      update.yieldGramsMax = deleteField();
+    }
+  }
+  if (patch.waterMl !== undefined) update.waterMl = Math.max(1, Math.min(5000, Number(patch.waterMl) || 250));
+  if (patch.tempC !== undefined) update.tempC = Math.max(1, Math.min(100, Number(patch.tempC) || 92));
+  if (patch.timeDisplay !== undefined) update.timeDisplay = patch.timeDisplay.slice(0, 20);
+  if (patch.grinderId !== undefined) update.grinderId = (patch.grinderId || '').slice(0, 128);
+  if (patch.customGrinderName !== undefined) update.customGrinderName = (patch.customGrinderName || '').trim().slice(0, 100);
+  if (patch.grindSetting !== undefined) update.grindSetting = patch.grindSetting.trim().slice(0, 80);
+  if (patch.steps !== undefined) update.steps = patch.steps.slice(0, 12).map((s) => s.slice(0, 250));
+  if (patch.notes !== undefined) update.notes = patch.notes.trim().slice(0, 1000);
+  if ('rating' in patch) {
+    if (typeof patch.rating === 'number' && patch.rating >= 1 && patch.rating <= 5) {
+      update.rating = Math.round(patch.rating);
+    } else if (existing?.rating !== undefined) {
+      update.rating = deleteField();
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, 'private_recipes', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `private_recipes/${safeId}`);
+  }
+}
+
+export async function deletePrivateRecipeInCloud(id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'private_recipes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `private_recipes/${safeId}`);
   }
 }
 

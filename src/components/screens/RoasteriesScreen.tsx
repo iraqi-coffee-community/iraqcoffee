@@ -39,6 +39,7 @@ import {
   sortRoasteriesSponsorFirst,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
+import { formatEspressoYieldValue } from '../../lib/grindersLogic';
 import { uploadImageToBlob } from '../../lib/imageUpload';
 import { canManagePlace, getEffectivePlaceOwnership } from '../../lib/ownershipLogic';
 import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
@@ -522,7 +523,11 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
                               {rec.method} · <strong className="text-[#8E1B1B]">{rec.grindSetting}</strong>
                             </span>
                             <span className="text-[#7A675C] tabular-nums">
-                              {rec.doseGrams}g / {rec.yieldGrams ? `${rec.yieldGrams}g` : `${rec.waterMl}ml`} ({author?.fullName || 'عضو'})
+                              {rec.doseGrams}g /{' '}
+                              {rec.yieldGrams
+                                ? formatEspressoYieldValue(rec.yieldGrams, rec.yieldGramsMax, 'short')
+                                : `${rec.waterMl}ml`}{' '}
+                              ({author?.fullName || 'عضو'})
                             </span>
                           </div>
                         );

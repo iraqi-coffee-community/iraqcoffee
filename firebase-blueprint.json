@@ -191,14 +191,23 @@
     },
     "Grinder": {
       "title": "Grinder",
-      "description": "Coffee grinder entry in the community guide.",
+      "description": "Coffee grinder entry in the community guide with optional admin-managed image and per-method grind ranges.",
       "type": "object",
       "properties": {
         "addedByMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 2, "maxLength": 100 },
         "brand": { "type": "string", "minLength": 2, "maxLength": 80 },
         "type": { "type": "string", "enum": ["يدوية", "كهربائية", "تجارية"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "photo": { "type": "string", "maxLength": 2048 },
+        "photoThumb": { "type": "string", "maxLength": 2048 },
+        "unit": { "type": "string", "maxLength": 40 },
+        "clicksPerRotation": { "type": "string", "maxLength": 30 },
+        "ranges": { "type": "object" },
+        "note": { "type": "string", "maxLength": 500 },
+        "sourceType": { "type": "string", "maxLength": 60 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["addedByMemberId", "name", "brand", "type", "createdAt"]
     },
@@ -215,6 +224,7 @@
         "customCoffeeName": { "type": "string", "maxLength": 120 },
         "doseGrams": { "type": "number" },
         "yieldGrams": { "type": "number" },
+        "yieldGramsMax": { "type": "number" },
         "waterMl": { "type": "number" },
         "tempC": { "type": "number" },
         "timeDisplay": { "type": "string", "minLength": 2, "maxLength": 20 },
@@ -223,10 +233,38 @@
         "grindSetting": { "type": "string", "minLength": 1, "maxLength": 80 },
         "steps": { "type": "array" },
         "photo": { "type": "string", "maxLength": 210000 },
+        "photoThumb": { "type": "string", "maxLength": 2048 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorUid", "authorName", "title", "method", "doseGrams", "waterMl", "tempC", "timeDisplay", "grindSetting", "createdAt", "updatedAt"]
+    },
+    "PrivateRecipe": {
+      "title": "PrivateRecipe",
+      "description": "Strictly owner-only personal notebook recipe (\"دفتري\").",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "method": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "cropId": { "type": "string", "maxLength": 128 },
+        "customCoffeeName": { "type": "string", "maxLength": 120 },
+        "doseGrams": { "type": "number" },
+        "yieldGrams": { "type": "number" },
+        "yieldGramsMax": { "type": "number" },
+        "waterMl": { "type": "number" },
+        "tempC": { "type": "number" },
+        "timeDisplay": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "grinderId": { "type": "string", "maxLength": 128 },
+        "customGrinderName": { "type": "string", "maxLength": 100 },
+        "grindSetting": { "type": "string", "maxLength": 80 },
+        "steps": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "rating": { "type": "number", "minimum": 1, "maximum": 5 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "title", "method", "doseGrams", "waterMl", "tempC", "timeDisplay", "createdAt", "updatedAt"]
     },
     "CommunityPost": {
       "title": "CommunityPost",
@@ -779,6 +817,7 @@
     "/crops/{cropId}": { "schema": { "$ref": "#/entities/Crop" }, "description": "Roastery crops." },
     "/grinders/{grinderId}": { "schema": { "$ref": "#/entities/Grinder" }, "description": "Community grinder directory." },
     "/recipes/{recipeId}": { "schema": { "$ref": "#/entities/Recipe" }, "description": "Specialty coffee brewing recipes." },
+    "/private_recipes/{recipeId}": { "schema": { "$ref": "#/entities/PrivateRecipe" }, "description": "Strictly owner-only personal recipes (دفتري)." },
     "/posts/{postId}": { "schema": { "$ref": "#/entities/CommunityPost" }, "description": "Member community feed posts." },
     "/post_comments/{commentId}": { "schema": { "$ref": "#/entities/PostComment" }, "description": "Comments on community posts." },
     "/post_likes/{likeId}": { "schema": { "$ref": "#/entities/PostLike" }, "description": "Per-user post likes." },

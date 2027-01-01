@@ -28,6 +28,7 @@ import {
   getBrewCategory,
 } from '../../lib/coffeeLogic';
 import { exportBrewRatioPdf, exportCupCostPdf } from '../../lib/canvasExport';
+import { formatEspressoYieldValue } from '../../lib/grindersLogic';
 import { getBaghdadDateIso } from '../../lib/dateUtils';
 import { BrewMethod, PersonalBean, PersonalBeanRecipe, Recipe } from '../../types';
 import { EmptyState } from '../ui/StateViews';
@@ -430,7 +431,11 @@ export const ToolsScreen: React.FC<{ initialSubTab?: ToolTab; initialRecipeId?: 
                 <optgroup label="من وصفات المجتمع">
                   {recipes.map((r) => (
                     <option key={r.id} value={`community:${r.id}`}>
-                      {r.title} ({r.method} · {r.doseGrams}g / {r.yieldGrams ? `${r.yieldGrams}g` : `${r.waterMl}ml`})
+                      {r.title} ({r.method} · {r.doseGrams}g /{' '}
+                      {r.yieldGrams
+                        ? formatEspressoYieldValue(r.yieldGrams, r.yieldGramsMax, 'short')
+                        : `${r.waterMl}ml`}
+                      )
                     </option>
                   ))}
                 </optgroup>

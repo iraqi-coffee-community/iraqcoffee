@@ -169,6 +169,7 @@ function getRequiredAdminPermForEntity(entityType: string): string | null {
     case 'contest':
     case 'contest_entry':
     case 'recipe':
+    case 'grinder':
     case 'post':
       return 'manage_content';
     case 'market':
@@ -263,6 +264,10 @@ export async function authorizeImageUploadViaFirestoreRest(
 
   if (target.entityType === 'contest') {
     return { authorized: false, reason: 'رفع صور المسابقات متاح للإدارة فقط.' };
+  }
+
+  if (target.entityType === 'grinder') {
+    return { authorized: false, reason: 'رفع صور الطواحين متاح للإدارة فقط.' };
   }
 
   if (target.entityType === 'member') {

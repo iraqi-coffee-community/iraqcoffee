@@ -10,6 +10,7 @@ import {
   decodeBase64Payload,
   detectImageMimeFromMagicBytes,
   FORBIDDEN_PUBLIC_BLOB_ENTITY_TYPES,
+  MAX_GRINDER_IMAGE_BYTES,
   MAX_UPLOAD_REQUEST_BYTES,
   sanitizePathSegment,
 } from './_lib/imageValidation.js';
@@ -209,6 +210,15 @@ export function createUploadImageHandler(deps: UploadImageDeps = {}) {
         ok: false,
         code: 'FILE_TOO_LARGE',
         error: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (4 ميغابايت).',
+      });
+      return;
+    }
+
+    if (entityType === 'grinder' && fullBuf.length > MAX_GRINDER_IMAGE_BYTES) {
+      res.status(413).json({
+        ok: false,
+        code: 'GRINDER_IMAGE_TOO_LARGE',
+        error: 'صورة الطاحونة يجب أن تكون أقل من 40 كيلوبايت وبعرض 400 بكسل.',
       });
       return;
     }

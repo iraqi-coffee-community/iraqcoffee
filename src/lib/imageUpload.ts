@@ -11,6 +11,8 @@ import { auth } from '../firebase';
 
 export const PUBLIC_IMAGE_FULL_MAX_PX = 1400;
 export const PUBLIC_IMAGE_THUMB_MAX_PX = 400;
+export const GRINDER_IMAGE_MAX_PX = 400;
+export const GRINDER_IMAGE_MAX_BYTES = 40 * 1024; // 40 KB strict target (Item 16.ج)
 export const MAX_CLIENT_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB
 export const BLOB_NOT_CONFIGURED_MESSAGE = 'مخزن الصور غير مربوط';
 
@@ -23,6 +25,7 @@ export type PublicImageEntityType =
   | 'supplier'
   | 'crop'
   | 'recipe'
+  | 'grinder'
   | 'post'
   | 'market'
   | 'member'
@@ -240,6 +243,96 @@ export async function uploadImageToBlob(
   return {
     url: data.url,
     thumbUrl: data.thumbUrl || data.url,
+  };
+}
+
+/**
+ * Compresses a grinder photo to WebP width <= 400px and size < 40KB (Item 16.ج).
+ */
+export async function compressGrinderImageToWebp(
+  source: File | string,
+  backgroundColor = '#FFFFFF'
+): Promise<{ dataUrl: string; bytes: number; mime: string }> {
+  if (typeof document === 'undefined') {
+    throw new Error('ضغط الصور يتطلب بيئة المتصفح.');
+  }
+
+  const img =
+    typeof source === 'string'
+      ? await loadImageFromDataUrl(source)
+      : (await loadImageFromFile(source)).img;
+
+  let maxDim = GRINDER_IMAGE_MAX_PX;
+  let canvas = renderToCanvas(img, maxDim, maxDim, backgroundColor);
+  let q = 0.78;
+  let encoded = encodeCanvasPreferWebp(canvas, q);
+  let bytes = estimateDataUrlBytes(encoded.dataUrl);
+
+  while (bytes >= GRINDER_IMAGE_MAX_BYTES && q > 0.32) {
+    q = Number((q - 0.08).toFixed(2));
+    encoded = encodeCanvasPreferWebp(canvas, q);
+    bytes = estimateDataUrlBytes(encoded.dataUrl);
+  }
+
+  let resizeStep = 0;
+  while (bytes >= GRINDER_IMAGE_MAX_BYTES && maxDim > 200 && resizeStep < 4) {
+    maxDim = Math.max(200, Math.round(maxDim * 0.82));
+    canvas = renderToCanvas(img, maxDim, maxDim, backgroundColor);
+    encoded = encodeCanvasPreferWebp(canvas, Math.max(0.35, q));
+    bytes = estimateDataUrlBytes(encoded.dataUrl);
+    resizeStep++;
+  }
+
+  if (bytes >= GRINDER_IMAGE_MAX_BYTES) {
+    throw new Error('تعذّر ضغط صورة الطاحونة لأقل من 40 كيلوبايت. يرجى اختيار صورة أبسط.');
+  }
+
+  return { dataUrl: encoded.dataUrl, bytes, mime: encoded.mime };
+}
+
+/**
+ * Uploads a grinder photo compressed strictly to WebP <= 400px & < 40KB (Admin manage_content only).
+ */
+export async function uploadGrinderImageToBlob(
+  source: File | string,
+  grinderId: string
+): Promise<UploadedBlobResult & { bytes: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('يجب تسجيل الدخول أولاً لرفع الصور.');
+  }
+
+  const compressed = await compressGrinderImageToWebp(source);
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch('/api/upload-image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      entityType: 'grinder',
+      entityId: grinderId || 'new',
+      isNewSubmission: false,
+      fullBase64: compressed.dataUrl,
+    }),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    url?: string;
+    thumbUrl?: string;
+    error?: string;
+  };
+
+  if (!resp.ok || !data.ok || !data.url) {
+    throw new Error(data.error || 'تعذّر رفع صورة الطاحونة حالياً.');
+  }
+
+  return {
+    url: data.url,
+    thumbUrl: data.thumbUrl || data.url,
+    bytes: compressed.bytes,
   };
 }
 

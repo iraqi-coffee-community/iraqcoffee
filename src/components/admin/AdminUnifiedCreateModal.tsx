@@ -11,6 +11,7 @@ import {
 } from '../../lib/constants';
 import { getBaghdadDateIso } from '../../lib/dateUtils';
 import { sortRoasteriesSponsorFirst } from '../../lib/coffeeLogic';
+import { findDuplicateGrinderByName } from '../../lib/grindersLogic';
 import { uploadImageToBlob, type PublicImageEntityType } from '../../lib/imageUpload';
 import {
   BrewMethod,
@@ -311,6 +312,12 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
           photo: photo || undefined,
         });
       } else if (kind === 'grinder') {
+        const duplicate = findDuplicateGrinderByName(grinders, name.trim());
+        if (duplicate) {
+          showToast(`توجد طاحونة بنفس الاسم مسبقاً (${duplicate.name}).`, 'error');
+          setSaving(false);
+          return;
+        }
         ok = await addGrinder({
           name: name.trim(),
           brand: grinderBrand.trim(),

@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Plus,
   Search,
+  Settings2,
   ShoppingBag,
   Stamp,
   Store,
@@ -52,6 +53,7 @@ import { isValidIraqCoords } from '../../config/mapConfig';
 import { MapLocationPicker } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
 import { AdminPlaceOwnershipModal } from './AdminPlaceOwnershipModal';
+import { AdminGrindersManager } from './AdminGrindersManager';
 import { CropForm } from './CropForm';
 
 type SectionKey =
@@ -60,6 +62,7 @@ type SectionKey =
   | 'suppliers'
   | 'roasteries'
   | 'visit_stamps'
+  | 'grinders'
   | 'events_contests'
   | 'community_jobs';
 
@@ -142,6 +145,7 @@ export const AdminContentManager: React.FC = () => {
     lessons,
     posts,
     recipes,
+    grinders,
     jobs,
     visitVerifications,
     adminUpdateCafe,
@@ -210,6 +214,12 @@ export const AdminContentManager: React.FC = () => {
     }
     if (hasAdminPerm('manage_content')) {
       list.push({
+        key: 'grinders',
+        label: 'الطواحين',
+        count: grinders.length,
+        icon: <Settings2 className="w-3.5 h-3.5" />,
+      });
+      list.push({
         key: 'events_contests',
         label: 'الفعاليات والمسابقات والدروس',
         count: events.length + contests.length + lessons.length,
@@ -231,6 +241,7 @@ export const AdminContentManager: React.FC = () => {
     roasteries.length,
     crops.length,
     visitVerifications,
+    grinders.length,
     events.length,
     contests.length,
     lessons.length,
@@ -397,35 +408,42 @@ export const AdminContentManager: React.FC = () => {
           })}
         </div>
 
-        {/* Search + status filter */}
-        <div className="flex flex-wrap gap-2">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-[#7A675C] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-            <input
-              aria-label="بحث في العناصر"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="ابحث بالاسم، العنوان، أو المحافظة..."
-              className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white ps-9 pe-3 text-xs"
-            />
+        {/* Search + status filter (hidden for grinders which has its own rich toolbar) */}
+        {section !== 'grinders' && (
+          <div className="flex flex-wrap gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-[#7A675C] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
+              <input
+                aria-label="بحث في العناصر"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ابحث بالاسم، العنوان، أو المحافظة..."
+                className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white ps-9 pe-3 text-xs"
+              />
+            </div>
+            {(section === 'cafes' || section === 'market' || section === 'suppliers' || section === 'roasteries') && (
+              <select
+                aria-label="تصفية حسب الحالة"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold text-[#2A1A14]"
+              >
+                <option value="all">كل الحالات</option>
+                <option value="approved">المنشورة</option>
+                <option value="draft">المسودات</option>
+                <option value="pending">قيد المراجعة</option>
+                {section === 'market' && <option value="sold">المباعة</option>}
+                <option value="rejected">المرفوضة</option>
+              </select>
+            )}
           </div>
-          {(section === 'cafes' || section === 'market' || section === 'suppliers' || section === 'roasteries') && (
-            <select
-              aria-label="تصفية حسب الحالة"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold text-[#2A1A14]"
-            >
-              <option value="all">كل الحالات</option>
-              <option value="approved">المنشورة</option>
-              <option value="draft">المسودات</option>
-              <option value="pending">قيد المراجعة</option>
-              {section === 'market' && <option value="sold">المباعة</option>}
-              <option value="rejected">المرفوضة</option>
-            </select>
-          )}
-        </div>
+        )}
       </div>
+
+      {/* GRINDERS MANAGER (Phase 5 — manage_content) */}
+      {section === 'grinders' && hasAdminPerm('manage_content') && (
+        <AdminGrindersManager />
+      )}
 
       {/* 1. CAFES MANAGER */}
       {section === 'cafes' && (

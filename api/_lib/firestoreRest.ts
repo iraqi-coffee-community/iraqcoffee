@@ -441,12 +441,26 @@ export function serializePublicRecipe(
   if (customGrinderName) out.customGrinderName = customGrinderName;
   const yieldGrams = asOptionalNumber(d.yieldGrams);
   if (yieldGrams !== undefined) out.yieldGrams = yieldGrams;
+  const yieldGramsMax = asOptionalNumber(d.yieldGramsMax);
+  if (yieldGramsMax !== undefined && (yieldGrams === undefined || yieldGramsMax >= yieldGrams)) {
+    out.yieldGramsMax = yieldGramsMax;
+  }
   const photo = asOptionalString(d.photo);
   if (photo) out.photo = photo;
   const photoThumb = asOptionalString(d.photoThumb);
   if (photoThumb) out.photoThumb = photoThumb;
   return out;
 }
+
+const PUBLIC_GRINDER_RANGE_KEYS = [
+  'espresso',
+  'moka',
+  'aeropress',
+  'pour_over',
+  'chemex',
+  'french_press',
+  'cold_brew',
+] as const;
 
 export function serializePublicGrinder(
   id: string,
@@ -464,5 +478,39 @@ export function serializePublicGrinder(
   };
   const photo = asOptionalString(d.photo);
   if (photo) out.photo = photo;
+  const photoThumb = asOptionalString(d.photoThumb);
+  if (photoThumb) out.photoThumb = photoThumb;
+  const unit = asOptionalString(d.unit);
+  if (unit) out.unit = unit.slice(0, 40);
+  const clicksPerRotation = asOptionalString(d.clicksPerRotation);
+  if (clicksPerRotation) out.clicksPerRotation = clicksPerRotation.slice(0, 30);
+  const note = asOptionalString(d.note);
+  if (note) out.note = note.slice(0, 500);
+  const sourceType = asOptionalString(d.sourceType);
+  if (sourceType) out.sourceType = sourceType.slice(0, 60);
+  const sourceUrl = asOptionalString(d.sourceUrl);
+  if (sourceUrl && /^https:\/\/.+/i.test(sourceUrl)) {
+    out.sourceUrl = sourceUrl.slice(0, 500);
+  }
+  if (d.ranges && typeof d.ranges === 'object' && !Array.isArray(d.ranges)) {
+    const rawRanges = d.ranges as Record<string, unknown>;
+    const cleanRanges: Record<string, { min?: string; max?: string }> = {};
+    for (const key of PUBLIC_GRINDER_RANGE_KEYS) {
+      const entry = rawRanges[key];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const e = entry as Record<string, unknown>;
+      const min = asOptionalString(e.min)?.slice(0, 30);
+      const max = asOptionalString(e.max)?.slice(0, 30);
+      if (min || max) {
+        cleanRanges[key] = {
+          ...(min ? { min } : {}),
+          ...(max ? { max } : {}),
+        };
+      }
+    }
+    if (Object.keys(cleanRanges).length > 0) {
+      out.ranges = cleanRanges;
+    }
+  }
   return out;
 }

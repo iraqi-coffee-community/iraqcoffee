@@ -590,7 +590,32 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidGrinder(data) {
+    function isValidGrinderRange(ranges, key) {
+      return !(key in ranges)
+        || (
+          ranges[key] is map
+          && ranges[key].keys().hasOnly(['min', 'max'])
+          && (!('min' in ranges[key]) || (ranges[key].min is string && ranges[key].min.size() <= 30))
+          && (!('max' in ranges[key]) || (ranges[key].max is string && ranges[key].max.size() <= 30))
+        );
+    }
+
+    function isValidGrinderRangesMap(data) {
+      return !('ranges' in data)
+        || (
+          data.ranges is map
+          && data.ranges.keys().hasOnly(['espresso', 'moka', 'aeropress', 'pour_over', 'chemex', 'french_press', 'cold_brew'])
+          && isValidGrinderRange(data.ranges, 'espresso')
+          && isValidGrinderRange(data.ranges, 'moka')
+          && isValidGrinderRange(data.ranges, 'aeropress')
+          && isValidGrinderRange(data.ranges, 'pour_over')
+          && isValidGrinderRange(data.ranges, 'chemex')
+          && isValidGrinderRange(data.ranges, 'french_press')
+          && isValidGrinderRange(data.ranges, 'cold_brew')
+        );
+    }
+
+    function isValidGrinderBasic(data) {
       return data.keys().hasAll(['addedByMemberId', 'name', 'brand', 'type', 'createdAt'])
         && data.keys().hasOnly(['addedByMemberId', 'name', 'brand', 'type', 'createdAt'])
         && isValidId(data.addedByMemberId)
@@ -600,6 +625,29 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidGrinder(data) {
+      return data.keys().hasAll(['addedByMemberId', 'name', 'brand', 'type', 'createdAt'])
+        && data.keys().hasOnly([
+          'addedByMemberId', 'name', 'brand', 'type', 'photo', 'photoThumb',
+          'unit', 'clicksPerRotation', 'ranges', 'note', 'sourceType', 'sourceUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.addedByMemberId)
+        && isValidString(data.name, 2, 100)
+        && isValidString(data.brand, 2, 80)
+        && data.type in ['يدوية', 'كهربائية', 'تجارية']
+        && isValidOptionalHttpsUrl(data, 'photo', 2048)
+        && isValidOptionalHttpsUrl(data, 'photoThumb', 2048)
+        && isValidOptionalString(data, 'unit', 40)
+        && isValidOptionalString(data, 'clicksPerRotation', 30)
+        && isValidGrinderRangesMap(data)
+        && isValidOptionalString(data, 'note', 500)
+        && isValidOptionalString(data, 'sourceType', 60)
+        && isValidOptionalHttpsUrl(data, 'sourceUrl', 500)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     function isValidRecipe(data) {
       return data.keys().hasAll([
           'authorUid', 'authorName', 'title', 'method', 'doseGrams',
@@ -607,7 +655,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'authorUid', 'authorName', 'title', 'method', 'cropId', 'customCoffeeName',
-          'doseGrams', 'yieldGrams', 'waterMl', 'tempC', 'timeDisplay', 'grinderId',
+          'doseGrams', 'yieldGrams', 'yieldGramsMax', 'waterMl', 'tempC', 'timeDisplay', 'grinderId',
           'customGrinderName', 'grindSetting', 'steps', 'photo', 'photoThumb', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorUid)
@@ -620,6 +668,8 @@ service cloud.firestore {
         && isValidOptionalString(data, 'customGrinderName', 100)
         && data.doseGrams is number && data.doseGrams > 0 && data.doseGrams <= 500
         && isValidOptionalNumber(data, 'yieldGrams', 0, 5000)
+        && isValidOptionalNumber(data, 'yieldGramsMax', 0, 5000)
+        && (!('yieldGramsMax' in data) || ('yieldGrams' in data && data.yieldGramsMax >= data.yieldGrams))
         && data.waterMl is number && data.waterMl > 0 && data.waterMl <= 5000
         && data.tempC is number && data.tempC >= 1 && data.tempC <= 100
         && isValidString(data.timeDisplay, 2, 20)
@@ -627,6 +677,39 @@ service cloud.firestore {
         && isValidStringList(data, 'steps', 12)
         && isValidOptionalString(data, 'photo', 210000)
         && isValidOptionalString(data, 'photoThumb', 2048)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateRecipe(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'title', 'method', 'doseGrams',
+          'waterMl', 'tempC', 'timeDisplay', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'title', 'method', 'cropId', 'customCoffeeName',
+          'doseGrams', 'yieldGrams', 'yieldGramsMax', 'waterMl', 'tempC', 'timeDisplay',
+          'grinderId', 'customGrinderName', 'grindSetting', 'steps', 'notes', 'rating',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidString(data.title, 2, 140)
+        && isValidString(data.method, 2, 40)
+        && isValidOptionalString(data, 'cropId', 128)
+        && isValidOptionalString(data, 'customCoffeeName', 120)
+        && isValidOptionalString(data, 'grinderId', 128)
+        && isValidOptionalString(data, 'customGrinderName', 100)
+        && isValidOptionalString(data, 'grindSetting', 80)
+        && data.doseGrams is number && data.doseGrams > 0 && data.doseGrams <= 500
+        && isValidOptionalNumber(data, 'yieldGrams', 0, 5000)
+        && isValidOptionalNumber(data, 'yieldGramsMax', 0, 5000)
+        && (!('yieldGramsMax' in data) || ('yieldGrams' in data && data.yieldGramsMax >= data.yieldGrams))
+        && data.waterMl is number && data.waterMl > 0 && data.waterMl <= 5000
+        && data.tempC is number && data.tempC >= 1 && data.tempC <= 100
+        && isValidString(data.timeDisplay, 2, 20)
+        && isValidStringList(data, 'steps', 12)
+        && isValidOptionalString(data, 'notes', 1000)
+        && isValidOptionalNumber(data, 'rating', 1, 5)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1514,15 +1597,28 @@ service cloud.firestore {
       );
     }
 
-    // 5. Grinders & Recipes
+    // 5. Grinders, Recipes & Private Recipes ("دفتري")
     match /grinders/{grinderId} {
       allow get: if isValidId(grinderId);
       allow list: if resource.data.type in ['يدوية', 'كهربائية', 'تجارية'];
       allow create: if isValidId(grinderId)
         && isVerifiedUser()
-        && isValidGrinder(incoming())
         && incoming().addedByMemberId == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isValidGrinderBasic(incoming())
+          || (
+            hasAdminPerm('manage_content')
+            && isValidGrinder(incoming())
+            && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+          )
+        );
+      allow update: if isValidId(grinderId)
+        && hasAdminPerm('manage_content')
+        && isValidGrinder(incoming())
+        && incoming().addedByMemberId == existing().addedByMemberId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
       allow delete: if isValidId(grinderId) && (hasAdminPerm('manage_content') || isOwner(existing().addedByMemberId));
     }
 
@@ -1545,12 +1641,31 @@ service cloud.firestore {
           || (
             isOwner(existing().authorUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'method', 'cropId', 'customCoffeeName', 'doseGrams', 'yieldGrams',
+              'title', 'method', 'cropId', 'customCoffeeName', 'doseGrams', 'yieldGrams', 'yieldGramsMax',
               'waterMl', 'tempC', 'timeDisplay', 'grinderId', 'customGrinderName', 'grindSetting', 'steps', 'photo', 'photoThumb', 'updatedAt'
             ])
           )
         );
       allow delete: if isValidId(recipeId) && (hasAdminPerm('manage_content') || isOwner(existing().authorUid));
+    }
+
+    // Strictly owner-only personal recipes ("دفتري") — never readable or writable by others or admins
+    match /private_recipes/{recipeId} {
+      allow get: if isValidId(recipeId) && isOwner(existing().ownerUid);
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(recipeId)
+        && isVerifiedUser()
+        && isValidPrivateRecipe(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recipeId)
+        && isOwner(existing().ownerUid)
+        && isValidPrivateRecipe(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(recipeId) && isOwner(existing().ownerUid);
     }
 
     // 6. Community Posts, Comments & Likes (Members only)

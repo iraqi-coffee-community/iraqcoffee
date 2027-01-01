@@ -13,6 +13,8 @@ export function routeToPath(route: ScreenRoute): string {
     case 'recipes':
       if (route.grinderId) return `/recipes/grinders/${encodeURIComponent(route.grinderId)}`;
       if (route.recipeId) return `/recipes/${encodeURIComponent(route.recipeId)}`;
+      if (route.subTab === 'notebook') return '/recipes/notebook';
+      if (route.subTab === 'grinders') return '/recipes/grinders';
       return route.cropId ? `/recipes?crop=${encodeURIComponent(route.cropId)}` : '/recipes';
     case 'community':
       return route.subTab ? `/community/${encodeURIComponent(route.subTab)}` : '/community';
@@ -69,8 +71,13 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
 
   switch (first) {
     case 'recipes':
-      if (segments[1] === 'grinders' && segments[2]) {
-        return { name: 'recipes', grinderId: segments[2] };
+      if (segments[1] === 'notebook') {
+        return { name: 'recipes', subTab: 'notebook' };
+      }
+      if (segments[1] === 'grinders') {
+        return segments[2]
+          ? { name: 'recipes', grinderId: segments[2] }
+          : { name: 'recipes', subTab: 'grinders' };
       }
       if (segments[1]) {
         return { name: 'recipes', recipeId: segments[1] };

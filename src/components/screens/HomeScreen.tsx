@@ -214,7 +214,7 @@ export const HomeScreen: React.FC = () => {
                       <button
                         key={r.id}
                         type="button"
-                        onClick={() => navigate({ name: 'recipes', cropId: r.cropId })}
+                        onClick={() => navigate({ name: 'recipes', recipeId: r.id })}
                         className="w-full min-h-[48px] px-3 py-2 rounded-xl hover:bg-[#F6EDE0] flex items-center justify-between text-start"
                       >
                         <span className="text-sm font-medium text-[#2A1A14] truncate">{r.title}</span>
