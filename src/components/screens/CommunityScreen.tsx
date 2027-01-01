@@ -14,7 +14,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ASSETS } from '../../lib/constants';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { uploadImageToBlob } from '../../lib/imageUpload';
 import { AppImage } from '../ui/AppImage';
@@ -195,13 +194,6 @@ export const CommunityScreen: React.FC<{ initialSubTab?: 'posts' | 'ask' }> = ({
                   <span>{t.community.attachPhoto}</span>
                   <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setPostPhoto(ASSETS.v60Brew)}
-                  className="min-h-[44px] px-3 rounded-xl border border-[#E6D8C6] text-xs text-[#7A675C] hover:text-[#2A1A14]"
-                >
-                  {t.community.samplePhoto}
-                </button>
               </div>
               <button
                 type="submit"

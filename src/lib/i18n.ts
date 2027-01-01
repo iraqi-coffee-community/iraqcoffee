@@ -293,7 +293,6 @@ export interface Translations {
     composerPlaceholder: string;
     attachPhoto: string;
     removePhoto: string;
-    samplePhoto: string;
     publish: string;
     emptyPostsTitle: string;
     emptyPostsDesc: string;
@@ -705,7 +704,6 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       composerPlaceholder: 'اكتب عن محصول جربته، رسمة لاتيه، أو نصيحة للباريستات...',
       attachPhoto: 'إرفاق صورة',
       removePhoto: 'إزالة الصورة',
-      samplePhoto: 'صورة تجريبية',
       publish: 'نشر',
       emptyPostsTitle: 'لا توجد منشورات بعد',
       emptyPostsDesc: 'كن أول من ينشر في مجتمع القهوة العراقي!',
@@ -1115,7 +1113,6 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       composerPlaceholder: 'لەسەر قاوەیەک، وێنەی لاتی ئارت، یان ئامۆژگارییەک بنووسە...',
       attachPhoto: 'هاوپێچکردنی وێنە',
       removePhoto: 'لابردنی وێنە',
-      samplePhoto: 'وێنەی نموونە',
       publish: 'بڵاوکردنەوە',
       emptyPostsTitle: 'تا ئێستا هیچ بڵاوکراوەیەک نییە',
       emptyPostsDesc: 'ببە بە یەکەم کەس کە لە کۆمەڵگای قاوەی عێراقی بڵاودەکاتەوە!',
@@ -1525,7 +1522,6 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       composerPlaceholder: 'Write about a crop you tried, latte art, or a barista tip...',
       attachPhoto: 'Attach Photo',
       removePhoto: 'Remove Photo',
-      samplePhoto: 'Sample Photo',
       publish: 'Publish',
       emptyPostsTitle: 'No posts yet',
       emptyPostsDesc: 'Be the first to share in the Iraqi Coffee Community!',
