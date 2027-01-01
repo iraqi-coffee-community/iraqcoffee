@@ -17,9 +17,8 @@ export function createPublicContestsHandler(
     }
 
     try {
-      // Read published contests & entries; gracefully try contest_votes for pre-rules-deploy count compatibility
-      // (after contest_votes privacy rules deploy, falls back cleanly to stored votesCount on entry doc).
-      const [contestDocs, entryDocs, voteDocs] = await Promise.all([
+      // Read published contests & entries strictly using stored votesCount (contest_votes is private).
+      const [contestDocs, entryDocs] = await Promise.all([
         queryFn('contests', {
           field: { fieldPath: 'status' },
           op: 'EQUAL',
@@ -30,29 +29,11 @@ export function createPublicContestsHandler(
           op: 'GREATER_THAN',
           value: { stringValue: '' },
         }),
-        queryFn('contest_votes', {
-          field: { fieldPath: 'voterUid' },
-          op: 'GREATER_THAN',
-          value: { stringValue: '' },
-        }).catch(() => null),
       ]);
-
-      const voteCountByEntry = new Map<string, number>();
-      if (voteDocs) {
-        for (const v of voteDocs) {
-          const entryId = typeof v.data.entryId === 'string' ? v.data.entryId : '';
-          if (!entryId) continue;
-          voteCountByEntry.set(entryId, (voteCountByEntry.get(entryId) || 0) + 1);
-        }
-      }
 
       const entriesByContest = new Map<string, Array<Record<string, unknown>>>();
       for (const e of entryDocs) {
-        const clean = serializePublicContestEntry(
-          e.id,
-          e.data,
-          voteDocs ? voteCountByEntry.get(e.id) || 0 : undefined
-        );
+        const clean = serializePublicContestEntry(e.id, e.data);
         if (!clean) continue;
         const contestId = String(clean.contestId);
         const { contestId: _omit, ...entryWithoutContestId } = clean;

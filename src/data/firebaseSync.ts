@@ -47,6 +47,11 @@ import {
 } from '../lib/coffeeLogic';
 import { sortLessonsByLevel } from '../lib/contentLogic';
 import {
+  chunkIds,
+  extractTrulyDeletedIds,
+  parseFirestoreTimestampMs,
+} from '../lib/communitySyncLogic';
+import {
   ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
   LEGACY_IMAGE_MIGRATION_LIST_FILTERS,
   type LegacyImageMigrationCollection,
@@ -1161,6 +1166,108 @@ async function fetchNewestFeedPage(
   }
 }
 
+/**
+ * Fetches all comments and likes strictly for the given post IDs using
+ * `where('postId', 'in', chunk)` in chunks of 30 (Firestore `in` limit).
+ */
+export async function fetchPostInteractionsForIds(postIds: readonly string[]): Promise<{
+  commentsByPost: Map<string, PostComment[]>;
+  likesByPost: Map<string, string[]>;
+}> {
+  const commentsByPost = new Map<string, PostComment[]>();
+  const likesByPost = new Map<string, string[]>();
+  const chunks = chunkIds(postIds, 30);
+  if (chunks.length === 0) return { commentsByPost, likesByPost };
+
+  const chunkResults = await Promise.all(
+    chunks.map(async (chunk) => {
+      const [commentsSnap, likesSnap] = await Promise.all([
+        getDocs(query(collection(db, 'post_comments'), where('postId', 'in', chunk))).catch(() => null),
+        getDocs(query(collection(db, 'post_likes'), where('postId', 'in', chunk))).catch(() => null),
+      ]);
+      return { commentsSnap, likesSnap };
+    })
+  );
+
+  for (const { commentsSnap, likesSnap } of chunkResults) {
+    commentsSnap?.docs.forEach((docSnap) => {
+      const d = docSnap.data();
+      const postId = String(d.postId || '');
+      if (!postId) return;
+      const arr = commentsByPost.get(postId) || [];
+      arr.push({
+        id: docSnap.id,
+        authorId: String(d.authorUid || ''),
+        content: String(d.content || ''),
+        createdAt: toTimestampIso(d.createdAt),
+      });
+      commentsByPost.set(postId, arr);
+    });
+    likesSnap?.docs.forEach((docSnap) => {
+      const d = docSnap.data();
+      const postId = String(d.postId || '');
+      const userUid = String(d.userUid || '');
+      if (!postId || !userUid) return;
+      const arr = likesByPost.get(postId) || [];
+      if (!arr.includes(userUid)) arr.push(userUid);
+      likesByPost.set(postId, arr);
+    });
+  }
+
+  commentsByPost.forEach((arr, postId) => {
+    commentsByPost.set(
+      postId,
+      arr.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    );
+  });
+
+  return { commentsByPost, likesByPost };
+}
+
+/**
+ * Fetches all expert answers strictly for the given question IDs using
+ * `where('questionId', 'in', chunk)` in chunks of 30.
+ */
+export async function fetchQuestionAnswersForIds(
+  questionIds: readonly string[]
+): Promise<Map<string, ExpertAnswer[]>> {
+  const answersByQuestion = new Map<string, ExpertAnswer[]>();
+  const chunks = chunkIds(questionIds, 30);
+  if (chunks.length === 0) return answersByQuestion;
+
+  const snaps = await Promise.all(
+    chunks.map((chunk) =>
+      getDocs(query(collection(db, 'question_answers'), where('questionId', 'in', chunk))).catch(() => null)
+    )
+  );
+
+  for (const snap of snaps) {
+    snap?.docs.forEach((docSnap) => {
+      const d = docSnap.data();
+      const qId = String(d.questionId || '');
+      if (!qId) return;
+      const arr = answersByQuestion.get(qId) || [];
+      arr.push({
+        id: docSnap.id,
+        expertId: String(d.expertUid || ''),
+        content: String(d.content || ''),
+        createdAt: toTimestampIso(d.createdAt),
+        updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
+      });
+      answersByQuestion.set(qId, arr);
+    });
+  }
+
+  answersByQuestion.forEach((arr, qId) => {
+    answersByQuestion.set(
+      qId,
+      arr.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    );
+  });
+
+  return answersByQuestion;
+}
+
 export async function fetchMorePostsPage(
   cursor: QueryDocumentSnapshot<DocumentData> | null,
   pageSize = 20
@@ -1169,10 +1276,9 @@ export async function fetchMorePostsPage(
   hasMore: boolean;
   nextCursor: QueryDocumentSnapshot<DocumentData> | null;
 }> {
-  const page = await fetchNewestFeedPage('posts', pageSize, cursor, {
-    fallbackConstraint: where('content', '>', ''),
-    fallbackOrderField: 'content',
-  });
+  const page = await fetchNewestFeedPage('posts', pageSize, cursor);
+  const postIds = page.docs.map((docSnap) => docSnap.id);
+  const { commentsByPost, likesByPost } = await fetchPostInteractionsForIds(postIds);
   const posts: CommunityPost[] = page.docs.map((docSnap) => {
     const d = docSnap.data();
     return {
@@ -1180,8 +1286,8 @@ export async function fetchMorePostsPage(
       authorId: String(d.authorUid || ''),
       content: String(d.content || ''),
       photo: d.photo ? String(d.photo) : undefined,
-      likes: [],
-      comments: [],
+      likes: likesByPost.get(docSnap.id) || [],
+      comments: commentsByPost.get(docSnap.id) || [],
       createdAt: toTimestampIso(d.createdAt),
     };
   });
@@ -1781,10 +1887,7 @@ export async function fetchAuthenticatedData(
     journalDocs,
     notificationsPage,
     postsPage,
-    commentsPage,
-    likesDocs,
-    questionsDocs,
-    answersDocs,
+    questionsPage,
     jobsDocs,
     salariesDocs,
     consultationsDocs,
@@ -1835,23 +1938,8 @@ export async function fetchAuthenticatedData(
       whereConstraint: canAnyAdmin ? undefined : where('recipientUid', '==', uid),
       fallbackConstraint: canAnyAdmin ? undefined : where('recipientUid', '==', uid),
     }),
-    fetchNewestFeedPage('posts', 20, null, {
-      fallbackConstraint: where('content', '>', ''),
-      fallbackOrderField: 'content',
-    }),
-    includeCommunityDetails
-      ? fetchNewestFeedPage('post_comments', 60, null, {
-          fallbackConstraint: where('content', '>', ''),
-          fallbackOrderField: 'content',
-        })
-      : Promise.resolve({ docs: [], hasMore: false, nextCursor: null }),
-    includeCommunityDetails
-      ? fetchAllFilteredDocs('post_likes', where('userUid', '>', ''), 'userUid', 250).catch(() => [])
-      : Promise.resolve([]),
-    fetchAllFilteredDocs('questions', where('title', '>', ''), 'title', 150).catch(() => []),
-    includeCommunityDetails
-      ? fetchAllFilteredDocs('question_answers', where('content', '>', ''), 'content', 200).catch(() => [])
-      : Promise.resolve([]),
+    fetchNewestFeedPage('posts', 25, null),
+    fetchNewestFeedPage('questions', 50, null),
     fetchAllFilteredDocs('jobs', where('type', 'in', ['opening', 'shift']), undefined, 150).catch(() => []),
     fetchAllFilteredDocs('salaries', where('monthlyIQD', '>=', 50000), 'monthlyIQD', 200).catch(() => []),
     canConsultReports
@@ -1962,31 +2050,18 @@ export async function fetchAuthenticatedData(
     ? (ownPrivData.blockedUserIds as unknown[]).map(String)
     : [];
 
-  const commentsByPost = new Map<string, PostComment[]>();
-  commentsPage.docs.forEach((docSnap) => {
-    const d = docSnap.data();
-    const postId = String(d.postId || '');
-    if (!postId) return;
-    const arr = commentsByPost.get(postId) || [];
-    arr.push({
-      id: docSnap.id,
-      authorId: String(d.authorUid || ''),
-      content: String(d.content || ''),
-      createdAt: toTimestampIso(d.createdAt),
-    });
-    commentsByPost.set(postId, arr);
-  });
-
-  const likesByPost = new Map<string, string[]>();
-  likesDocs.forEach((docSnap) => {
-    const d = docSnap.data();
-    const postId = String(d.postId || '');
-    const userUid = String(d.userUid || '');
-    if (!postId || !userUid) return;
-    const arr = likesByPost.get(postId) || [];
-    if (!arr.includes(userUid)) arr.push(userUid);
-    likesByPost.set(postId, arr);
-  });
+  const [{ commentsByPost, likesByPost }, answersByQuestion] = includeCommunityDetails
+    ? await Promise.all([
+        fetchPostInteractionsForIds(postsPage.docs.map((d) => d.id)),
+        fetchQuestionAnswersForIds(questionsPage.docs.map((d) => d.id)),
+      ])
+    : [
+        {
+          commentsByPost: new Map<string, PostComment[]>(),
+          likesByPost: new Map<string, string[]>(),
+        },
+        new Map<string, ExpertAnswer[]>(),
+      ];
 
   const posts: CommunityPost[] = postsPage.docs
     .map((docSnap) => {
@@ -1997,42 +2072,28 @@ export async function fetchAuthenticatedData(
         content: String(d.content || ''),
         photo: d.photo ? String(d.photo) : undefined,
         likes: likesByPost.get(docSnap.id) || [],
-        comments: (commentsByPost.get(docSnap.id) || []).sort((a, b) =>
-          b.createdAt.localeCompare(a.createdAt)
+        comments: (commentsByPost.get(docSnap.id) || []).slice().sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt)
         ),
         createdAt: toTimestampIso(d.createdAt),
       };
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  const answersByQuestion = new Map<string, ExpertAnswer[]>();
-  answersDocs.forEach((docSnap) => {
-    const d = docSnap.data();
-    const qId = String(d.questionId || '');
-    if (!qId) return;
-    const arr = answersByQuestion.get(qId) || [];
-    arr.push({
-      id: docSnap.id,
-      expertId: String(d.expertUid || ''),
-      content: String(d.content || ''),
-      createdAt: toTimestampIso(d.createdAt),
-      updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
-    });
-    answersByQuestion.set(qId, arr);
-  });
-
-  const questions: ExpertQuestion[] = questionsDocs.map((docSnap) => {
-    const d = docSnap.data();
-    return {
-      id: docSnap.id,
-      authorId: String(d.authorUid || ''),
-      title: String(d.title || ''),
-      details: String(d.details || ''),
-      bestAnswerId: d.bestAnswerId ? String(d.bestAnswerId) : undefined,
-      answers: answersByQuestion.get(docSnap.id) || [],
-      createdAt: toTimestampIso(d.createdAt),
-    };
-  });
+  const questions: ExpertQuestion[] = questionsPage.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        id: docSnap.id,
+        authorId: String(d.authorUid || ''),
+        title: String(d.title || ''),
+        details: String(d.details || ''),
+        bestAnswerId: d.bestAnswerId ? String(d.bestAnswerId) : undefined,
+        answers: answersByQuestion.get(docSnap.id) || [],
+        createdAt: toTimestampIso(d.createdAt),
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const jobs: JobPosting[] = jobsDocs.map((docSnap) => {
     const d = docSnap.data();
@@ -4344,8 +4405,7 @@ export async function setEventRsvpInCloud(eventId: string, uid: string, attendin
   const rsvpRef = doc(db, 'event_rsvps', rsvpId);
   const eventRef = doc(db, 'events', safeEventId);
   try {
-    // Atomic batch keeps aggregate attendeesCount in sync with event_rsvps (Phase 7 rules).
-    // Falls back seamlessly to single-doc write if Phase 7 rules are not yet deployed.
+    // Strictly atomic batch: keeps attendeesCount in sync with event_rsvps under v7 rules.
     const batch = writeBatch(db);
     if (attending) {
       batch.set(rsvpRef, {
@@ -4358,19 +4418,7 @@ export async function setEventRsvpInCloud(eventId: string, uid: string, attendin
       batch.delete(rsvpRef);
       batch.update(eventRef, { attendeesCount: increment(-1) });
     }
-    try {
-      await batch.commit();
-    } catch {
-      if (attending) {
-        await setDoc(rsvpRef, {
-          eventId: safeEventId,
-          userUid: uid,
-          createdAt: serverTimestamp(),
-        });
-      } else {
-        await deleteDoc(rsvpRef);
-      }
-    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, attending ? OperationType.CREATE : OperationType.DELETE, `event_rsvps/${rsvpId}`);
   }
@@ -4435,8 +4483,7 @@ export async function setContestVoteInCloud(
   const voteRef = doc(db, 'contest_votes', voteId);
   const entryRef = doc(db, 'contest_entries', safeEntryId);
   try {
-    // Atomic batch keeps aggregate votesCount in sync with contest_votes (Phase 7 rules).
-    // Falls back seamlessly to single-doc write if Phase 7 rules are not yet deployed.
+    // Strictly atomic batch: keeps votesCount in sync with contest_votes under v7 rules.
     const batch = writeBatch(db);
     if (shouldVote) {
       batch.set(voteRef, {
@@ -4450,20 +4497,7 @@ export async function setContestVoteInCloud(
       batch.delete(voteRef);
       batch.update(entryRef, { votesCount: increment(-1) });
     }
-    try {
-      await batch.commit();
-    } catch {
-      if (shouldVote) {
-        await setDoc(voteRef, {
-          contestId: safeContestId,
-          entryId: safeEntryId,
-          voterUid: uid,
-          createdAt: serverTimestamp(),
-        });
-      } else {
-        await deleteDoc(voteRef);
-      }
-    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, shouldVote ? OperationType.CREATE : OperationType.DELETE, `contest_votes/${voteId}`);
   }
@@ -5003,7 +5037,12 @@ export function subscribeNotificationsLive(
   return onSnapshot(
     canAnyAdmin
       ? query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(30))
-      : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(30)),
+      : query(
+          collection(db, 'notifications'),
+          where('recipientUid', '==', uid),
+          orderBy('createdAt', 'desc'),
+          limit(30)
+        ),
     (snap) => {
       const items = snap.docs
         .map((docSnap) => {
@@ -5027,61 +5066,251 @@ export function subscribeNotificationsLive(
   );
 }
 
+const COMMUNITY_POSTS_LIVE_LIMIT = 25;
+const COMMUNITY_QUESTIONS_LIVE_LIMIT = 50;
+
 /**
- * Rule ج.5 / Phase 7: Live listener strictly scoped to the Community screen while mounted,
- * capped to newest slices so initial load never downloads all posts/comments.
+ * Rule ج.5 / Phase 7: Live listener strictly scoped to the Community screen while mounted.
+ * - Posts and questions ordered by `createdAt desc`
+ * - Comments, likes, and answers scoped ONLY to displayed IDs via `in` chunks of 30
+ * - Genuinely deleted items reported via `docChanges()` without misclassifying top-N evictions
  */
 export function subscribeCommunityLive(
   callbacks: {
-    onPosts: (posts: CommunityPost[]) => void;
-    onQuestions: (questions: ExpertQuestion[]) => void;
+    onPosts: (posts: CommunityPost[], deletedIds?: string[]) => void;
+    onQuestions: (questions: ExpertQuestion[], deletedIds?: string[]) => void;
     onError?: (err: Error, col: string) => void;
   }
 ): Unsubscribe {
-  const unsubs: Unsubscribe[] = [];
+  const rootUnsubs: Unsubscribe[] = [];
+  let postInteractionUnsubs: Unsubscribe[] = [];
+  let questionAnswerUnsubs: Unsubscribe[] = [];
+  let disposed = false;
+
+  const safeUnsubList = (list: Unsubscribe[]) => {
+    list.forEach((u) => {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe cleanup errors
+      }
+    });
+  };
+
   const onErr = (col: string) => (err: Error) => {
     callbacks.onError?.(err, col);
   };
 
   let postsBase: Omit<CommunityPost, 'likes' | 'comments'>[] = [];
+  let activePostIdsKey = '';
+  const commentsByChunk = new Map<number, Map<string, PostComment[]>>();
+  const likesByChunk = new Map<number, Map<string, string[]>>();
   let commentsByPost = new Map<string, PostComment[]>();
   let likesByPost = new Map<string, string[]>();
   let postsReady = false;
 
-  const emitPosts = () => {
-    if (!postsReady) return;
+  const rebuildPostInteractions = () => {
+    const mergedComments = new Map<string, PostComment[]>();
+    commentsByChunk.forEach((chunkMap) => {
+      chunkMap.forEach((arr, postId) => {
+        const list = mergedComments.get(postId) || [];
+        list.push(...arr);
+        mergedComments.set(postId, list);
+      });
+    });
+    const mergedLikes = new Map<string, string[]>();
+    likesByChunk.forEach((chunkMap) => {
+      chunkMap.forEach((uids, postId) => {
+        const list = mergedLikes.get(postId) || [];
+        for (const u of uids) {
+          if (!list.includes(u)) list.push(u);
+        }
+        mergedLikes.set(postId, list);
+      });
+    });
+    commentsByPost = mergedComments;
+    likesByPost = mergedLikes;
+  };
+
+  const emitPosts = (deletedIds: string[] = []) => {
+    if (!postsReady || disposed) return;
     callbacks.onPosts(
       postsBase
         .map((p) => ({
           ...p,
           likes: likesByPost.get(p.id) || [],
-          comments: (commentsByPost.get(p.id) || []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+          comments: (commentsByPost.get(p.id) || [])
+            .slice()
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
         }))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      deletedIds
     );
   };
 
+  const syncPostInteractionListeners = (postIds: string[]) => {
+    const nextKey = postIds.slice().sort().join(',');
+    if (nextKey === activePostIdsKey) return;
+    activePostIdsKey = nextKey;
+
+    safeUnsubList(postInteractionUnsubs);
+    postInteractionUnsubs = [];
+    commentsByChunk.clear();
+    likesByChunk.clear();
+
+    const chunks = chunkIds(postIds, 30);
+    if (chunks.length === 0) {
+      commentsByPost = new Map();
+      likesByPost = new Map();
+      return;
+    }
+
+    chunks.forEach((chunk, chunkIdx) => {
+      const unsubComments = onSnapshot(
+        query(collection(db, 'post_comments'), where('postId', 'in', chunk)),
+        (snap) => {
+          const chunkMap = new Map<string, PostComment[]>();
+          snap.docs.forEach((docSnap) => {
+            const d = docSnap.data();
+            const postId = String(d.postId || '');
+            if (!postId) return;
+            const arr = chunkMap.get(postId) || [];
+            arr.push({
+              id: docSnap.id,
+              authorId: String(d.authorUid || ''),
+              content: String(d.content || ''),
+              createdAt: toTimestampIso(d.createdAt),
+            });
+            chunkMap.set(postId, arr);
+          });
+          commentsByChunk.set(chunkIdx, chunkMap);
+          rebuildPostInteractions();
+          emitPosts([]);
+        },
+        onErr('post_comments')
+      );
+
+      const unsubLikes = onSnapshot(
+        query(collection(db, 'post_likes'), where('postId', 'in', chunk)),
+        (snap) => {
+          const chunkMap = new Map<string, string[]>();
+          snap.docs.forEach((docSnap) => {
+            const d = docSnap.data();
+            const postId = String(d.postId || '');
+            const userUid = String(d.userUid || '');
+            if (!postId || !userUid) return;
+            const arr = chunkMap.get(postId) || [];
+            if (!arr.includes(userUid)) arr.push(userUid);
+            chunkMap.set(postId, arr);
+          });
+          likesByChunk.set(chunkIdx, chunkMap);
+          rebuildPostInteractions();
+          emitPosts([]);
+        },
+        onErr('post_likes')
+      );
+
+      postInteractionUnsubs.push(unsubComments, unsubLikes);
+    });
+  };
+
   let questionsBase: Omit<ExpertQuestion, 'answers'>[] = [];
+  let activeQuestionIdsKey = '';
+  const answersByChunk = new Map<number, Map<string, ExpertAnswer[]>>();
   let answersByQuestion = new Map<string, ExpertAnswer[]>();
   let questionsReady = false;
 
-  const emitQuestions = () => {
-    if (!questionsReady) return;
+  const rebuildQuestionAnswers = () => {
+    const merged = new Map<string, ExpertAnswer[]>();
+    answersByChunk.forEach((chunkMap) => {
+      chunkMap.forEach((arr, qId) => {
+        const list = merged.get(qId) || [];
+        list.push(...arr);
+        merged.set(qId, list);
+      });
+    });
+    answersByQuestion = merged;
+  };
+
+  const emitQuestions = (deletedIds: string[] = []) => {
+    if (!questionsReady || disposed) return;
     callbacks.onQuestions(
       questionsBase
         .map((q) => ({
           ...q,
-          answers: answersByQuestion.get(q.id) || [],
+          answers: (answersByQuestion.get(q.id) || [])
+            .slice()
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
         }))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      deletedIds
     );
   };
 
-  unsubs.push(
+  const syncQuestionAnswerListeners = (questionIds: string[]) => {
+    const nextKey = questionIds.slice().sort().join(',');
+    if (nextKey === activeQuestionIdsKey) return;
+    activeQuestionIdsKey = nextKey;
+
+    safeUnsubList(questionAnswerUnsubs);
+    questionAnswerUnsubs = [];
+    answersByChunk.clear();
+
+    const chunks = chunkIds(questionIds, 30);
+    if (chunks.length === 0) {
+      answersByQuestion = new Map();
+      return;
+    }
+
+    chunks.forEach((chunk, chunkIdx) => {
+      const unsubAnswers = onSnapshot(
+        query(collection(db, 'question_answers'), where('questionId', 'in', chunk)),
+        (snap) => {
+          const chunkMap = new Map<string, ExpertAnswer[]>();
+          snap.docs.forEach((docSnap) => {
+            const d = docSnap.data();
+            const qId = String(d.questionId || '');
+            if (!qId) return;
+            const arr = chunkMap.get(qId) || [];
+            arr.push({
+              id: docSnap.id,
+              expertId: String(d.expertUid || ''),
+              content: String(d.content || ''),
+              createdAt: toTimestampIso(d.createdAt),
+              updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
+            });
+            chunkMap.set(qId, arr);
+          });
+          answersByChunk.set(chunkIdx, chunkMap);
+          rebuildQuestionAnswers();
+          emitQuestions([]);
+        },
+        onErr('question_answers')
+      );
+      questionAnswerUnsubs.push(unsubAnswers);
+    });
+  };
+
+  rootUnsubs.push(
     onSnapshot(
-      query(collection(db, 'posts'), where('content', '>', ''), limit(25)),
+      query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(COMMUNITY_POSTS_LIVE_LIMIT)),
       (snap) => {
         postsReady = true;
+        const currentDocsMeta = snap.docs.map((docSnap) => ({
+          id: docSnap.id,
+          createdAtMs: parseFirestoreTimestampMs(docSnap.data().createdAt),
+        }));
+        const changesMeta = snap.docChanges().map((chg) => ({
+          type: chg.type,
+          id: chg.doc.id,
+          createdAtMs: parseFirestoreTimestampMs(chg.doc.data().createdAt),
+        }));
+        const deletedPostIds = extractTrulyDeletedIds(
+          changesMeta,
+          currentDocsMeta,
+          COMMUNITY_POSTS_LIVE_LIMIT
+        );
+
         postsBase = snap.docs.map((docSnap) => {
           const d = docSnap.data();
           return {
@@ -5092,54 +5321,34 @@ export function subscribeCommunityLive(
             createdAt: toTimestampIso(d.createdAt),
           };
         });
-        emitPosts();
+        syncPostInteractionListeners(postsBase.map((p) => p.id));
+        emitPosts(deletedPostIds);
       },
       onErr('posts')
     ),
     onSnapshot(
-      query(collection(db, 'post_comments'), where('content', '>', ''), limit(80)),
-      (snap) => {
-        const nextMap = new Map<string, PostComment[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const postId = String(d.postId || '');
-          if (!postId) return;
-          const arr = nextMap.get(postId) || [];
-          arr.push({
-            id: docSnap.id,
-            authorId: String(d.authorUid || ''),
-            content: String(d.content || ''),
-            createdAt: toTimestampIso(d.createdAt),
-          });
-          nextMap.set(postId, arr);
-        });
-        commentsByPost = nextMap;
-        emitPosts();
-      },
-      onErr('post_comments')
-    ),
-    onSnapshot(
-      query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(200)),
-      (snap) => {
-        const nextMap = new Map<string, string[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const postId = String(d.postId || '');
-          const userUid = String(d.userUid || '');
-          if (!postId || !userUid) return;
-          const arr = nextMap.get(postId) || [];
-          if (!arr.includes(userUid)) arr.push(userUid);
-          nextMap.set(postId, arr);
-        });
-        likesByPost = nextMap;
-        emitPosts();
-      },
-      onErr('post_likes')
-    ),
-    onSnapshot(
-      query(collection(db, 'questions'), where('title', '>', ''), limit(50)),
+      query(
+        collection(db, 'questions'),
+        orderBy('createdAt', 'desc'),
+        limit(COMMUNITY_QUESTIONS_LIVE_LIMIT)
+      ),
       (snap) => {
         questionsReady = true;
+        const currentDocsMeta = snap.docs.map((docSnap) => ({
+          id: docSnap.id,
+          createdAtMs: parseFirestoreTimestampMs(docSnap.data().createdAt),
+        }));
+        const changesMeta = snap.docChanges().map((chg) => ({
+          type: chg.type,
+          id: chg.doc.id,
+          createdAtMs: parseFirestoreTimestampMs(chg.doc.data().createdAt),
+        }));
+        const deletedQuestionIds = extractTrulyDeletedIds(
+          changesMeta,
+          currentDocsMeta,
+          COMMUNITY_QUESTIONS_LIVE_LIMIT
+        );
+
         questionsBase = snap.docs.map((docSnap) => {
           const d = docSnap.data();
           return {
@@ -5151,43 +5360,20 @@ export function subscribeCommunityLive(
             createdAt: toTimestampIso(d.createdAt),
           };
         });
-        emitQuestions();
+        syncQuestionAnswerListeners(questionsBase.map((q) => q.id));
+        emitQuestions(deletedQuestionIds);
       },
       onErr('questions')
-    ),
-    onSnapshot(
-      query(collection(db, 'question_answers'), where('content', '>', ''), limit(150)),
-      (snap) => {
-        const nextMap = new Map<string, ExpertAnswer[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const qId = String(d.questionId || '');
-          if (!qId) return;
-          const arr = nextMap.get(qId) || [];
-          arr.push({
-            id: docSnap.id,
-            expertId: String(d.expertUid || ''),
-            content: String(d.content || ''),
-            createdAt: toTimestampIso(d.createdAt),
-            updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
-          });
-          nextMap.set(qId, arr);
-        });
-        answersByQuestion = nextMap;
-        emitQuestions();
-      },
-      onErr('question_answers')
     )
   );
 
   return () => {
-    unsubs.forEach((u) => {
-      try {
-        u();
-      } catch {
-        // ignore unsubscribe cleanup errors
-      }
-    });
+    disposed = true;
+    safeUnsubList(postInteractionUnsubs);
+    safeUnsubList(questionAnswerUnsubs);
+    safeUnsubList(rootUnsubs);
+    postInteractionUnsubs = [];
+    questionAnswerUnsubs = [];
   };
 }
 

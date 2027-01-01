@@ -1054,6 +1054,17 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Attendance and vote records must always move together with their counter (same atomic batch)
+    function eventCountMoved(eventId, step) {
+      let path = /databases/$(database)/documents/events/$(eventId);
+      return getAfter(path).data.get('attendeesCount', 0) == get(path).data.get('attendeesCount', 0) + step;
+    }
+
+    function entryCountMoved(entryId, step) {
+      let path = /databases/$(database)/documents/contest_entries/$(entryId);
+      return getAfter(path).data.get('votesCount', 0) == get(path).data.get('votesCount', 0) + step;
+    }
+
     function isContestOpen(contestId) {
       let c = get(/databases/$(database)/documents/contests/$(contestId)).data;
       return c.active == true && c.status == 'published';
@@ -1751,7 +1762,7 @@ service cloud.firestore {
 
     match /post_likes/{likeId} {
       allow get: if isValidId(likeId) && isVerifiedUser();
-      allow list: if isVerifiedUser() && resource.data.userUid > '';
+      allow list: if isVerifiedUser();
       allow create: if isValidId(likeId)
         && isVerifiedUser()
         && isValidPostLike(incoming())
@@ -1765,7 +1776,7 @@ service cloud.firestore {
     // 7. Ask-an-Expert Questions & Answers (Members only)
     match /questions/{questionId} {
       allow get: if isValidId(questionId) && isVerifiedUser();
-      allow list: if isVerifiedUser() && resource.data.title > '';
+      allow list: if isVerifiedUser();
       allow create: if isValidId(questionId)
         && isVerifiedUser()
         && isValidQuestion(incoming())
@@ -1789,7 +1800,7 @@ service cloud.firestore {
 
     match /question_answers/{answerId} {
       allow get: if isValidId(answerId) && isVerifiedUser();
-      allow list: if isVerifiedUser() && resource.data.content > '';
+      allow list: if isVerifiedUser();
       allow create: if isValidId(answerId)
         && (isSuperAdmin() || isExpertUser())
         && isValidQuestionAnswer(incoming())
@@ -2259,7 +2270,7 @@ service cloud.firestore {
           )
           || (
             isVerifiedUser()
-            && existing().status == 'published'
+            && (existing().status == 'published' || incoming().attendeesCount < existing().get('attendeesCount', 0))
             && incoming().diff(existing()).affectedKeys().hasOnly(['attendeesCount'])
             && incoming().attendeesCount is int
             && incoming().attendeesCount >= 0
@@ -2294,8 +2305,19 @@ service cloud.firestore {
         && incoming().userUid == request.auth.uid
         && rsvpId == incoming().eventId + '_' + request.auth.uid
         && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.status == 'published'
+        && eventCountMoved(incoming().eventId, 1)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(rsvpId) && (hasAdminPerm('manage_content') || isOwner(existing().userUid));
+      allow delete: if isValidId(rsvpId)
+        && (
+          (
+            isOwner(existing().userUid)
+            && (
+              !exists(/databases/$(database)/documents/events/$(existing().eventId))
+              || eventCountMoved(existing().eventId, -1)
+            )
+          )
+          || hasAdminPerm('manage_content')
+        );
     }
 
     // 14. Contests, Entries & Votes
@@ -2370,9 +2392,20 @@ service cloud.firestore {
         && incoming().voterUid == request.auth.uid
         && voteId == incoming().contestId + '_' + incoming().entryId + '_' + request.auth.uid
         && isContestOpen(incoming().contestId)
-        && exists(/databases/$(database)/documents/contest_entries/$(incoming().entryId))
+        && get(/databases/$(database)/documents/contest_entries/$(incoming().entryId)).data.contestId == incoming().contestId
+        && entryCountMoved(incoming().entryId, 1)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(voteId) && (hasAdminPerm('manage_content') || isOwner(existing().voterUid));
+      allow delete: if isValidId(voteId)
+        && (
+          (
+            isOwner(existing().voterUid)
+            && (
+              !exists(/databases/$(database)/documents/contest_entries/$(existing().entryId))
+              || entryCountMoved(existing().entryId, -1)
+            )
+          )
+          || hasAdminPerm('manage_content')
+        );
     }
 
     // 15. Lessons

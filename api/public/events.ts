@@ -16,38 +16,15 @@ export function createPublicEventsHandler(
     }
 
     try {
-      // Read published events; gracefully try event_rsvps for pre-rules-deploy count compatibility
-      // (after event_rsvps privacy rules deploy, falls back cleanly to stored attendeesCount on event doc).
-      const [eventDocs, rsvpDocs] = await Promise.all([
-        queryFn('events', {
-          field: { fieldPath: 'status' },
-          op: 'EQUAL',
-          value: { stringValue: 'published' },
-        }),
-        queryFn('event_rsvps', {
-          field: { fieldPath: 'userUid' },
-          op: 'GREATER_THAN',
-          value: { stringValue: '' },
-        }).catch(() => null),
-      ]);
-
-      const rsvpCountByEvent = new Map<string, number>();
-      if (rsvpDocs) {
-        for (const r of rsvpDocs) {
-          const eventId = typeof r.data.eventId === 'string' ? r.data.eventId : '';
-          if (!eventId) continue;
-          rsvpCountByEvent.set(eventId, (rsvpCountByEvent.get(eventId) || 0) + 1);
-        }
-      }
+      // Read published events strictly using stored attendeesCount (event_rsvps is private).
+      const eventDocs = await queryFn('events', {
+        field: { fieldPath: 'status' },
+        op: 'EQUAL',
+        value: { stringValue: 'published' },
+      });
 
       const items = eventDocs
-        .map((e) =>
-          serializePublicEvent(
-            e.id,
-            e.data,
-            rsvpDocs ? rsvpCountByEvent.get(e.id) || 0 : undefined
-          )
-        )
+        .map((e) => serializePublicEvent(e.id, e.data))
         .filter((x): x is Record<string, unknown> => x !== null);
 
       res.setHeader?.('Cache-Control', PUBLIC_API_CACHE_CONTROL);

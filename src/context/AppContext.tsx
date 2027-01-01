@@ -60,6 +60,11 @@ import {
   isEventFull,
 } from '../lib/contentLogic';
 import {
+  applyCommunityLiveUpdate,
+  executeContestVoteToggle,
+  executeEventRsvpToggle,
+} from '../lib/communitySyncLogic';
+import {
   adminDeleteCafeInCloud,
   adminDeleteMemberInCloud,
   adminDeleteSupplierInCloud,
@@ -1302,15 +1307,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsub();
   }, [authReady, firebaseUser, adminProfile]);
 
-  // Rule ج.5 / Phase 7: Community live listener ONLY while viewing Community (preserves older loaded pages)
+  // Rule ج.5 / Phase 7: Community live listener ONLY while viewing Community (preserves older loaded pages & drops truly deleted docs)
   useEffect(() => {
     if (!authReady || !firebaseUser || route.name !== 'community') return;
     const unsub = subscribeCommunityLive({
-      onPosts: (liveItems) =>
-        setPosts((prev) =>
-          mergeById(prev, liveItems).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        ),
-      onQuestions: (items) => setQuestions(items),
+      onPosts: (liveItems, deletedIds = []) =>
+        setPosts((prev) => applyCommunityLiveUpdate(prev, liveItems, deletedIds)),
+      onQuestions: (liveItems, deletedIds = []) =>
+        setQuestions((prev) => applyCommunityLiveUpdate(prev, liveItems, deletedIds)),
       onError: (err) => {
         if (isFirestoreReadRejectionError(err)) {
           setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
@@ -3453,32 +3457,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!target) return false;
     const attending = target.attendeeIds.includes(user.uid);
     if (!attending && isEventFull(target)) {
-      showToast('اكتمل العدد لهذه الفعالية', 'error');
+      showToast('اكتمل العدد', 'error');
       return false;
     }
-    try {
-      await setEventRsvpInCloud(eventId, user.uid, !attending);
-      setEvents((prev) =>
-        prev.map((ev) => {
-          if (ev.id !== eventId) return ev;
-          const nextIds = attending
-            ? ev.attendeeIds.filter((id) => id !== user.uid)
-            : [...ev.attendeeIds, user.uid];
-          const nextCount = Math.max(0, getEventAttendeesCount(ev) + (attending ? -1 : 1));
-          return {
-            ...ev,
-            attendeeIds: nextIds,
-            attendeesCount: nextCount,
-          };
-        })
-      );
-      showToast(attending ? 'تم إلغاء تسجيلك في الفعالية' : 'تم تأكيد حضورك في الفعالية');
-      return true;
-    } catch (err) {
-      console.error('toggleEventRsvp failed:', err);
-      showToast(formatWriteError(err), 'error');
-      return false;
-    }
+    return executeEventRsvpToggle({
+      eventId,
+      uid: user.uid,
+      target,
+      attending,
+      applyState: setEvents,
+      commitToCloud: setEventRsvpInCloud,
+      onSuccessMessage: (msg) => showToast(msg),
+      onErrorMessage: (msg) => showToast(msg, 'error'),
+      refreshData,
+      formatFallbackError: (err) => {
+        console.error('toggleEventRsvp failed:', err);
+        return formatWriteError(err);
+      },
+    });
   };
 
   const submitContestEntry = async (
@@ -3536,41 +3532,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!user) return false;
     const targetContest = contests.find((c) => c.id === contestId);
     if (!targetContest || isContestClosed(targetContest)) {
-      showToast('انتهى موعد التصويت لهذه المسابقة', 'error');
+      showToast('المسابقة مغلقة', 'error');
       return false;
     }
     const targetEntry = targetContest.entries.find((e) => e.id === entryId);
     if (!targetEntry) return false;
     const voted = targetEntry.voterIds.includes(user.uid);
-    try {
-      await setContestVoteInCloud(contestId, entryId, user.uid, !voted);
-      setContests((prev) =>
-        prev.map((ct) =>
-          ct.id !== contestId
-            ? ct
-            : {
-                ...ct,
-                entries: ct.entries.map((ent) => {
-                  if (ent.id !== entryId) return ent;
-                  const nextVoterIds = voted
-                    ? ent.voterIds.filter((id) => id !== user.uid)
-                    : [...ent.voterIds, user.uid];
-                  const nextCount = Math.max(0, getContestEntryVotesCount(ent) + (voted ? -1 : 1));
-                  return {
-                    ...ent,
-                    voterIds: nextVoterIds,
-                    votesCount: nextCount,
-                  };
-                }),
-              }
-        )
-      );
-      return true;
-    } catch (err) {
-      console.error('toggleContestVote failed:', err);
-      showToast(formatWriteError(err), 'error');
-      return false;
-    }
+    return executeContestVoteToggle({
+      contestId,
+      entryId,
+      uid: user.uid,
+      targetEntry,
+      voted,
+      applyState: setContests,
+      commitToCloud: setContestVoteInCloud,
+      onErrorMessage: (msg) => showToast(msg, 'error'),
+      refreshData,
+      formatFallbackError: (err) => {
+        console.error('toggleContestVote failed:', err);
+        return formatWriteError(err);
+      },
+    });
   };
 
   // ============================================================================
