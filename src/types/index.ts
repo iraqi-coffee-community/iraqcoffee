@@ -487,8 +487,17 @@ export interface EventItem {
   title: string;
   date: string;
   time: string;
+  startTime?: string;
+  endTime?: string;
   governorate: IraqiGovernorate;
   location: string;
+  lat?: number;
+  lng?: number;
+  priceIQD?: number;
+  capacity?: number;
+  registrationUrl?: string;
+  photo?: string;
+  photoThumb?: string;
   description: string;
   status?: 'draft' | 'published';
   attendeeIds: string[];
@@ -508,10 +517,14 @@ export interface Contest {
   title: string;
   category: 'لاتيه آرت' | 'وصفات تقطير' | 'إسبريسو';
   prize: string;
+  startDate?: string;
   deadline: string;
   description: string;
+  rules?: string;
   bannerImage?: string;
+  bannerThumb?: string;
   active: boolean;
+  status?: 'draft' | 'published';
   entries: ContestEntry[];
 }
 
@@ -523,6 +536,9 @@ export interface Lesson {
   instructor: string;
   summary: string;
   body: string[];
+  photo?: string;
+  photoThumb?: string;
+  videoUrl?: string;
   status?: 'draft' | 'published';
 }
 

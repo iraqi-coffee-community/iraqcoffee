@@ -9,11 +9,13 @@ import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 interface MemberOffersSectionProps {
   onOpenCafe?: (cafeId: string) => void;
   defaultGovernorate?: string;
+  hideWhenEmpty?: boolean;
 }
 
 export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
   onOpenCafe,
   defaultGovernorate = 'الكل',
+  hideWhenEmpty = false,
 }) => {
   const {
     cafes,
@@ -28,7 +30,7 @@ export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
 
   const [govFilter, setGovFilter] = useState<string>(defaultGovernorate);
 
-  const activeOffers = useMemo(() => {
+  const allActiveOffers = useMemo(() => {
     const todayIso = getBaghdadDateIso();
     const items: Array<{
       id: string;
@@ -44,7 +46,6 @@ export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
 
     for (const cafe of cafes) {
       if (cafe.status && cafe.status !== 'approved') continue;
-      if (govFilter !== 'الكل' && cafe.governorate !== govFilter) continue;
       const valid = getActiveCafeOffers(cafe.offers, todayIso);
       for (const offer of valid) {
         items.push({
@@ -62,7 +63,19 @@ export const MemberOffersSection: React.FC<MemberOffersSectionProps> = ({
     }
 
     return items.sort((a, b) => a.validUntil.localeCompare(b.validUntil));
-  }, [cafes, govFilter]);
+  }, [cafes]);
+
+  const activeOffers = useMemo(
+    () =>
+      govFilter === 'الكل'
+        ? allActiveOffers
+        : allActiveOffers.filter((item) => item.governorate === govFilter),
+    [allActiveOffers, govFilter]
+  );
+
+  if (hideWhenEmpty && allActiveOffers.length === 0) {
+    return null;
+  }
 
   const handleOpenCafe = (cafeId: string) => {
     if (onOpenCafe) {

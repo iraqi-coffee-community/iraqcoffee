@@ -93,7 +93,7 @@ export const HomeScreen: React.FC = () => {
   const upcomingEvents = useMemo(() => getUpcomingEvents(events), [events]);
 
   const activeContest = useMemo(
-    () => contests.find((c) => !isContestClosed(c)) || null,
+    () => contests.find((c) => c.status !== 'draft' && !isContestClosed(c)) || null,
     [contests]
   );
 
@@ -561,6 +561,12 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
 
+      {/* Member Offers from Approved Cafes (hidden when empty) */}
+      <MemberOffersSection hideWhenEmpty />
+
+      {/* Top 10 Cafes in Iraq / By Governorate */}
+      <Top10CafesSection />
+
       {/* Settings Card: Language, Real Cloud Account, PWA Install, Privacy, Blocked */}
       <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
         <h2 className="font-heading text-base font-bold text-[#2A1A14]">{t.home.settings}</h2>
@@ -671,12 +677,6 @@ export const HomeScreen: React.FC = () => {
           </button>
         </div>
       </section>
-
-      {/* Member Offers from Approved Cafes */}
-      <MemberOffersSection />
-
-      {/* Top 10 Cafes in Iraq / By Governorate */}
-      <Top10CafesSection />
     </div>
   );
 };

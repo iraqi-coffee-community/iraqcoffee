@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ASSETS, EXPERT_SPECIALTIES, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
+import { EXPERT_SPECIALTIES, IRAQI_GOVERNORATES, MEMBER_CATEGORIES } from '../../lib/constants';
 import {
   ADMIN_PERMISSION_META,
   evaluateTonBonPinStatus,
@@ -51,7 +51,6 @@ import {
   Crop,
   ExpertSpecialty,
   IraqiGovernorate,
-  MemberLevel,
   PlaceSubscriptionStatus,
   Roastery,
   Supplier,
@@ -63,7 +62,7 @@ import { AdminContentManager } from '../admin/AdminContentManager';
 import { AdminCsvImportModal } from '../admin/AdminCsvImportModal';
 import { AdminOwnershipClaimsTab } from '../admin/AdminOwnershipClaimsTab';
 import { AdminStaffManager } from '../admin/AdminStaffManager';
-import { AdminUnifiedCreateModal } from '../admin/AdminUnifiedCreateModal';
+import { AdminCreateEntityKind, AdminUnifiedCreateModal } from '../admin/AdminUnifiedCreateModal';
 import { CropForm } from '../admin/CropForm';
 
 function addMonthsToDateIso(baseIso: string, months: number): string {
@@ -309,9 +308,6 @@ export const AdminScreen: React.FC = () => {
     updateRoastery,
     addCrop,
     updateCrop,
-    adminCreateEvent,
-    adminCreateContest,
-    adminCreateLesson,
     showToast,
     lang,
     t,
@@ -321,6 +317,7 @@ export const AdminScreen: React.FC = () => {
   const [tab, setTab] = useState<AdminPanelTab>(() => allowedTabs[0] || 'requests');
   const [signingIn, setSigningIn] = useState(false);
   const [showUnifiedCreate, setShowUnifiedCreate] = useState(false);
+  const [createModalKind, setCreateModalKind] = useState<AdminCreateEntityKind | undefined>(undefined);
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [pinningTonBon, setPinningTonBon] = useState(false);
   const [selectedTonBonSupplierId, setSelectedTonBonSupplierId] = useState<string>('');
@@ -422,15 +419,6 @@ export const AdminScreen: React.FC = () => {
   // Barista of the week
   const [botwId, setBotwId] = useState(config.baristaOfTheWeekId);
   const [botwNote, setBotwNote] = useState(config.baristaOfTheWeekNote);
-
-  // Create Event / Contest / Lesson
-  const [evTitle, setEvTitle] = useState('');
-  const [evDate, setEvDate] = useState(getBaghdadDateIso(new Date(Date.now() + 7 * 86400000)));
-  const [evGov, setEvGov] = useState<IraqiGovernorate>('البصرة');
-  const [ctTitle, setCtTitle] = useState('');
-  const [ctPrize, setCtPrize] = useState('500,000 د.ع + محاصيل طن بن');
-  const [lesTitle, setLesTitle] = useState('');
-  const [lesLevel, setLesLevel] = useState<MemberLevel>('متمرس');
 
   const filteredMembers = useMemo(
     () =>
@@ -900,7 +888,15 @@ export const AdminScreen: React.FC = () => {
       )}
 
       {/* Unified +Add Modal (All 12 sections) & CSV Import Modal */}
-      {showUnifiedCreate && <AdminUnifiedCreateModal onClose={() => setShowUnifiedCreate(false)} />}
+      {showUnifiedCreate && (
+        <AdminUnifiedCreateModal
+          initialKind={createModalKind}
+          onClose={() => {
+            setShowUnifiedCreate(false);
+            setCreateModalKind(undefined);
+          }}
+        />
+      )}
       {showCsvImport && <AdminCsvImportModal onClose={() => setShowCsvImport(false)} />}
 
       {/* Dynamic Permission-Scoped Admin Tabs */}
@@ -2328,130 +2324,50 @@ export const AdminScreen: React.FC = () => {
             </div>
           )}
 
-          {/* Create Event / Contest / Lesson */}
+          {/* Create Event / Contest / Lesson via Full Zero-Default Forms */}
           {canContent && (
-          <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-4">
-            <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">إنشاء فعالية / مسابقة / درس جديد</h3>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!evTitle.trim()) return;
-                adminCreateEvent({
-                  title: evTitle.trim(),
-                  date: evDate,
-                  time: '5:00 مساءً',
-                  governorate: evGov,
-                  location: `مقر اللقاء – ${evGov}`,
-                  description: 'فعالية رسمية بتنظيم مجتمع القهوة العراقي.',
-                });
-                setEvTitle('');
-              }}
-              className="flex flex-wrap gap-2"
-            >
-              <input
-                aria-label="عنوان فعالية جديدة"
-                value={evTitle}
-                onChange={(e) => setEvTitle(e.target.value)}
-                placeholder="عنوان فعالية جديدة..."
-                className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-              />
-              <input
-                type="date"
-                aria-label="تاريخ الفعالية"
-                value={evDate}
-                onChange={(e) => setEvDate(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2 text-xs"
-              />
-              <select
-                aria-label="محافظة الفعالية"
-                value={evGov}
-                onChange={(e) => setEvGov(e.target.value as IraqiGovernorate)}
-                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2 text-xs"
-              >
-                {IRAQI_GOVERNORATES.map((g) => (
-                  <option key={g} value={g}>{g}</option>
-                ))}
-              </select>
-              <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold">
-                + فعالية
-              </button>
-            </form>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!ctTitle.trim()) return;
-                adminCreateContest({
-                  title: ctTitle.trim(),
-                  category: 'وصفات تقطير',
-                  prize: ctPrize,
-                  deadline: '2026-05-01',
-                  description: 'مسابقة جديدة لأعضاء مجتمع القهوة العراقي.',
-                  bannerImage: ASSETS.v60Brew,
-                  active: true,
-                });
-                setCtTitle('');
-              }}
-              className="flex flex-wrap gap-2 pt-2 border-t border-[#E6D8C6]"
-            >
-              <input
-                aria-label="عنوان مسابقة جديدة"
-                value={ctTitle}
-                onChange={(e) => setCtTitle(e.target.value)}
-                placeholder="عنوان مسابقة جديدة..."
-                className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-              />
-              <input
-                aria-label="الجائزة"
-                value={ctPrize}
-                onChange={(e) => setCtPrize(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-              />
-              <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#C49A3F] text-[#2A1A14] text-xs font-bold">
-                + مسابقة
-              </button>
-            </form>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!lesTitle.trim()) return;
-                adminCreateLesson({
-                  title: lesTitle.trim(),
-                  level: lesLevel,
-                  durationMin: 7,
-                  instructor: 'إدارة مجتمع القهوة العراقي',
-                  summary: 'درس تخصصي جديد لأعضاء المجتمع.',
-                  body: ['محتوى تعليمي عملي يساعدك على رفع جودة الاستخلاص اليومي.'],
-                });
-                setLesTitle('');
-              }}
-              className="flex flex-wrap gap-2 pt-2 border-t border-[#E6D8C6]"
-            >
-              <input
-                aria-label="عنوان درس جديد"
-                value={lesTitle}
-                onChange={(e) => setLesTitle(e.target.value)}
-                placeholder="عنوان درس تعليمي جديد..."
-                className="flex-1 min-w-[160px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
-              />
-              <select
-                aria-label="مستوى الدرس"
-                value={lesLevel}
-                onChange={(e) => setLesLevel(e.target.value as MemberLevel)}
-                className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-2 text-xs"
-              >
-                <option value="مبتدئ">مبتدئ</option>
-                <option value="متمرس">متمرس</option>
-                <option value="محترف">محترف</option>
-                <option value="خبير">خبير</option>
-              </select>
-              <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-semibold">
-                + درس
-              </button>
-            </form>
-          </div>
+            <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3">
+              <div>
+                <h3 className="font-heading text-sm font-bold text-[#8E1B1B]">
+                  إنشاء فعالية / مسابقة / درس جديد
+                </h3>
+                <p className="text-xs text-[#7A675C] mt-0.5">
+                  تُفتح النماذج الكاملة بجميع الحقول (الصور، المواعيد، الخريطة، المسودات) بدون أي نصوص افتراضية.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateModalKind('event');
+                    setShowUnifiedCreate(true);
+                  }}
+                  className="min-h-[46px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414]"
+                >
+                  + فعالية جديدة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateModalKind('contest');
+                    setShowUnifiedCreate(true);
+                  }}
+                  className="min-h-[46px] px-4 rounded-xl bg-[#C49A3F] text-[#2A1A14] text-xs font-bold hover:bg-[#B0841D]"
+                >
+                  + مسابقة جديدة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateModalKind('lesson');
+                    setShowUnifiedCreate(true);
+                  }}
+                  className="min-h-[46px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-bold hover:bg-[#3F2920]"
+                >
+                  + درس تعليمي جديد
+                </button>
+              </div>
+            </div>
           )}
         </section>
       )}

@@ -50,11 +50,13 @@ import {
   UsedListing,
 } from '../../types';
 import { isValidIraqCoords } from '../../config/mapConfig';
+import { formatEventPrice, formatEventTimeRange } from '../../lib/contentLogic';
 import { MapLocationPicker } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
 import { AdminPlaceOwnershipModal } from './AdminPlaceOwnershipModal';
 import { AdminGrindersManager } from './AdminGrindersManager';
 import { CropForm } from './CropForm';
+import { ContestForm, EventForm, LessonForm } from './EditorialForms';
 
 type SectionKey =
   | 'cafes'
@@ -173,6 +175,7 @@ export const AdminContentManager: React.FC = () => {
     adminDeleteJob,
     adminFetchMemberPlaceStamps,
     adminRevokeVisitStamp,
+    showToast,
   } = useApp();
 
   const availableSections = useMemo(() => {
@@ -1745,83 +1748,19 @@ export const AdminContentManager: React.FC = () => {
                   return (
                     <div key={ev.id} className="p-3.5 rounded-xl bg-[#F6EDE0]/55 border border-[#E6D8C6] space-y-2">
                       {isEditing && editingEvent ? (
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (!editingEvent.title.trim()) return;
+                        <EventForm
+                          mode="edit"
+                          initial={editingEvent}
+                          onSubmit={async (payload) => {
                             setBusyId(ev.id);
-                            const ok = await adminUpdateEvent(ev.id, {
-                              title: editingEvent.title.trim(),
-                              date: editingEvent.date,
-                              time: editingEvent.time.trim(),
-                              governorate: editingEvent.governorate,
-                              location: editingEvent.location.trim(),
-                              description: editingEvent.description.trim(),
-                            });
+                            const ok = await adminUpdateEvent(ev.id, payload);
                             setBusyId(null);
                             if (ok) setEditingEvent(null);
+                            return ok;
                           }}
-                          className="space-y-2"
-                        >
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <input
-                              aria-label="عنوان الفعالية"
-                              required
-                              value={editingEvent.title}
-                              onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                            <input
-                              aria-label="تاريخ الفعالية"
-                              type="date"
-                              value={editingEvent.date}
-                              onChange={(e) => setEditingEvent({ ...editingEvent, date: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                            <select
-                              aria-label="محافظة الفعالية"
-                              value={editingEvent.governorate}
-                              onChange={(e) =>
-                                setEditingEvent({
-                                  ...editingEvent,
-                                  governorate: e.target.value as IraqiGovernorate,
-                                })
-                              }
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
-                            >
-                              {IRAQI_GOVERNORATES.map((g) => (
-                                <option key={g} value={g}>{g}</option>
-                              ))}
-                            </select>
-                            <input
-                              aria-label="وقت الفعالية"
-                              value={editingEvent.time}
-                              onChange={(e) => setEditingEvent({ ...editingEvent, time: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                          </div>
-                          <input
-                            aria-label="مكان الفعالية"
-                            value={editingEvent.location}
-                            onChange={(e) => setEditingEvent({ ...editingEvent, location: e.target.value })}
-                            className="w-full min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                          />
-                          <textarea
-                            aria-label="وصف الفعالية"
-                            rows={2}
-                            value={editingEvent.description}
-                            onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })}
-                            className="w-full rounded-lg border border-[#E6D8C6] bg-white px-2.5 py-2 text-xs"
-                          />
-                          <div className="flex gap-2">
-                            <button type="submit" disabled={busyId === ev.id} className="min-h-[38px] px-4 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold">
-                              حفظ
-                            </button>
-                            <button type="button" onClick={() => setEditingEvent(null)} className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs text-[#7A675C]">
-                              إلغاء
-                            </button>
-                          </div>
-                        </form>
+                          onCancel={() => setEditingEvent(null)}
+                          onError={(msg) => showToast(msg, 'error')}
+                        />
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
@@ -1834,7 +1773,16 @@ export const AdminContentManager: React.FC = () => {
                               )}
                             </div>
                             <div className="text-xs text-[#7A675C]">
-                              {[ev.date, ev.time, ev.governorate, ev.location].filter(Boolean).join(' · ')}
+                              {[
+                                ev.date,
+                                formatEventTimeRange(ev),
+                                ev.governorate,
+                                ev.location,
+                                formatEventPrice(ev.priceIQD, 'مجاني'),
+                                ev.capacity ? `${ev.attendeeIds.length}/${ev.capacity} مقعد` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -1896,81 +1844,58 @@ export const AdminContentManager: React.FC = () => {
                   return (
                     <div key={ct.id} className="p-3.5 rounded-xl bg-[#F6EDE0]/55 border border-[#E6D8C6] space-y-2">
                       {isEditing && editingContest ? (
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (!editingContest.title.trim()) return;
+                        <ContestForm
+                          mode="edit"
+                          initial={editingContest}
+                          onSubmit={async (payload) => {
                             setBusyId(ct.id);
-                            const ok = await adminUpdateContest(ct.id, {
-                              title: editingContest.title.trim(),
-                              prize: editingContest.prize.trim(),
-                              deadline: editingContest.deadline,
-                              description: editingContest.description.trim(),
-                              active: editingContest.active,
-                            });
+                            const ok = await adminUpdateContest(ct.id, payload);
                             setBusyId(null);
                             if (ok) setEditingContest(null);
+                            return ok;
                           }}
-                          className="space-y-2"
-                        >
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <input
-                              aria-label="عنوان المسابقة"
-                              required
-                              value={editingContest.title}
-                              onChange={(e) => setEditingContest({ ...editingContest, title: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                            <input
-                              aria-label="جائزة المسابقة"
-                              value={editingContest.prize}
-                              onChange={(e) => setEditingContest({ ...editingContest, prize: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                            <input
-                              aria-label="آخر موعد للمسابقة"
-                              type="date"
-                              value={editingContest.deadline}
-                              onChange={(e) => setEditingContest({ ...editingContest, deadline: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                          </div>
-                          <textarea
-                            aria-label="وصف المسابقة"
-                            rows={2}
-                            value={editingContest.description}
-                            onChange={(e) => setEditingContest({ ...editingContest, description: e.target.value })}
-                            className="w-full rounded-lg border border-[#E6D8C6] bg-white px-2.5 py-2 text-xs"
-                          />
-                          <label className="inline-flex items-center gap-2 text-xs font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={editingContest.active}
-                              onChange={(e) => setEditingContest({ ...editingContest, active: e.target.checked })}
-                              className="w-4 h-4 accent-[#8E1B1B]"
-                            />
-                            <span>المسابقة مفتوحة للتصويت والمشاركة</span>
-                          </label>
-                          <div className="flex gap-2">
-                            <button type="submit" disabled={busyId === ct.id} className="min-h-[38px] px-4 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold">
-                              حفظ
-                            </button>
-                            <button type="button" onClick={() => setEditingContest(null)} className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs text-[#7A675C]">
-                              إلغاء
-                            </button>
-                          </div>
-                        </form>
+                          onCancel={() => setEditingContest(null)}
+                          onError={(msg) => showToast(msg, 'error')}
+                        />
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-sm font-bold text-[#2A1A14]">
-                              {ct.title} · <span className="text-[#8E1B1B]">{ct.active ? 'مفتوحة' : 'مغلقة'}</span>
+                            <div className="text-sm font-bold text-[#2A1A14] flex items-center gap-1.5 flex-wrap">
+                              <span>
+                                {ct.title} · <span className="text-[#8E1B1B]">{ct.active ? 'مفتوحة' : 'مغلقة'}</span>
+                              </span>
+                              {ct.status === 'draft' && (
+                                <span className="px-2 py-0.5 rounded-lg bg-[#FFF5DC] border border-[#C49A3F]/50 text-[#6F4F0F] text-[10px] font-bold">
+                                  مسودة
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-[#7A675C]">
-                              الجائزة: {ct.prize} · ينتهي: {ct.deadline}
+                              {[
+                                ct.prize ? `الجائزة: ${ct.prize}` : '',
+                                ct.startDate ? `تبدأ: ${ct.startDate}` : '',
+                                ct.deadline ? `تنتهي: ${ct.deadline}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
+                            {ct.status === 'draft' && (
+                              <button
+                                type="button"
+                                disabled={busyId === ct.id}
+                                onClick={async () => {
+                                  setBusyId(ct.id);
+                                  await adminUpdateContest(ct.id, { status: 'published' });
+                                  setBusyId(null);
+                                }}
+                                className="min-h-[38px] px-3 rounded-lg bg-[#1E6B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>نشر</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`تعديل ${ct.title}`}
@@ -2014,71 +1939,19 @@ export const AdminContentManager: React.FC = () => {
                   return (
                     <div key={les.id} className="p-3.5 rounded-xl bg-[#F6EDE0]/55 border border-[#E6D8C6] space-y-2">
                       {isEditing && editingLesson ? (
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (!editingLesson.title.trim()) return;
+                        <LessonForm
+                          mode="edit"
+                          initial={editingLesson}
+                          onSubmit={async (payload) => {
                             setBusyId(les.id);
-                            const ok = await adminUpdateLesson(les.id, {
-                              title: editingLesson.title.trim(),
-                              level: editingLesson.level,
-                              durationMin: Math.max(1, Number(editingLesson.durationMin) || 5),
-                              instructor: editingLesson.instructor.trim(),
-                              summary: editingLesson.summary.trim(),
-                            });
+                            const ok = await adminUpdateLesson(les.id, payload);
                             setBusyId(null);
                             if (ok) setEditingLesson(null);
+                            return ok;
                           }}
-                          className="space-y-2"
-                        >
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <input
-                              aria-label="عنوان الدرس"
-                              required
-                              value={editingLesson.title}
-                              onChange={(e) => setEditingLesson({ ...editingLesson, title: e.target.value })}
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs"
-                            />
-                            <select
-                              aria-label="مستوى الدرس"
-                              value={editingLesson.level}
-                              onChange={(e) =>
-                                setEditingLesson({ ...editingLesson, level: e.target.value as MemberLevel })
-                              }
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2 text-xs"
-                            >
-                              <option value="مبتدئ">مبتدئ</option>
-                              <option value="متمرس">متمرس</option>
-                              <option value="محترف">محترف</option>
-                              <option value="خبير">خبير</option>
-                            </select>
-                            <input
-                              aria-label="مدة الدرس بالدقائق"
-                              type="number"
-                              min={1}
-                              value={editingLesson.durationMin}
-                              onChange={(e) =>
-                                setEditingLesson({ ...editingLesson, durationMin: Number(e.target.value) || 5 })
-                              }
-                              className="min-h-[40px] rounded-lg border border-[#E6D8C6] bg-white px-2.5 text-xs tabular-nums"
-                            />
-                          </div>
-                          <textarea
-                            aria-label="ملخص الدرس"
-                            rows={2}
-                            value={editingLesson.summary}
-                            onChange={(e) => setEditingLesson({ ...editingLesson, summary: e.target.value })}
-                            className="w-full rounded-lg border border-[#E6D8C6] bg-white px-2.5 py-2 text-xs"
-                          />
-                          <div className="flex gap-2">
-                            <button type="submit" disabled={busyId === les.id} className="min-h-[38px] px-4 rounded-lg bg-[#8E1B1B] text-white text-xs font-bold">
-                              حفظ
-                            </button>
-                            <button type="button" onClick={() => setEditingLesson(null)} className="min-h-[38px] px-3 rounded-lg border border-[#E6D8C6] bg-white text-xs text-[#7A675C]">
-                              إلغاء
-                            </button>
-                          </div>
-                        </form>
+                          onCancel={() => setEditingLesson(null)}
+                          onError={(msg) => showToast(msg, 'error')}
+                        />
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
@@ -2091,7 +1964,7 @@ export const AdminContentManager: React.FC = () => {
                               )}
                             </div>
                             <div className="text-xs text-[#7A675C]">
-                              {les.level} · {les.durationMin} دقيقة · {les.instructor}
+                              {[les.level, `${les.durationMin} دقيقة`, les.instructor].filter(Boolean).join(' · ')}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">

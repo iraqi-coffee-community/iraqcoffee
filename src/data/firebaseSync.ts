@@ -321,6 +321,9 @@ export interface AuthenticatedPayload {
   extraCafes: Cafe[];
   extraSuppliers: Supplier[];
   draftCrops: Crop[];
+  adminEvents?: EventItem[];
+  adminContests?: Contest[];
+  adminLessons?: Lesson[];
   cafePrivatePhones: Record<string, string>;
   supplierPrivatePhones: Record<string, string>;
   adminStaff: AdminStaffRecord[];
@@ -888,6 +891,144 @@ async function fetchAllOwnPrivateRecipesDocs(
   }
 }
 
+function mapEventDoc(
+  id: string,
+  d: Record<string, unknown>,
+  attendeeIds: string[] = []
+): EventItem {
+  const startTime = typeof d.startTime === 'string' && d.startTime.trim() ? d.startTime.trim() : undefined;
+  const endTime = typeof d.endTime === 'string' && d.endTime.trim() ? d.endTime.trim() : undefined;
+  const rawTime = typeof d.time === 'string' ? d.time : '';
+  const derivedTime = rawTime || (startTime && endTime ? `${startTime} – ${endTime}` : startTime || '');
+  return {
+    id,
+    title: String(d.title || ''),
+    date: String(d.date || ''),
+    time: derivedTime,
+    startTime,
+    endTime,
+    governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
+    location: String(d.location || ''),
+    lat: typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : undefined,
+    lng: typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : undefined,
+    priceIQD: typeof d.priceIQD === 'number' && Number.isFinite(d.priceIQD) ? d.priceIQD : undefined,
+    capacity: typeof d.capacity === 'number' && Number.isFinite(d.capacity) && d.capacity > 0 ? d.capacity : undefined,
+    registrationUrl:
+      typeof d.registrationUrl === 'string' && d.registrationUrl.trim() ? d.registrationUrl.trim() : undefined,
+    photo: typeof d.photo === 'string' && d.photo.trim() ? d.photo.trim() : undefined,
+    photoThumb: typeof d.photoThumb === 'string' && d.photoThumb.trim() ? d.photoThumb.trim() : undefined,
+    description: String(d.description || ''),
+    status: d.status === 'draft' ? 'draft' : 'published',
+    attendeeIds,
+  };
+}
+
+function mapContestDoc(
+  id: string,
+  d: Record<string, unknown>,
+  entries: ContestEntry[] = []
+): Contest {
+  return {
+    id,
+    title: String(d.title || ''),
+    category: (d.category || 'لاتيه آرت') as Contest['category'],
+    prize: String(d.prize || ''),
+    startDate: typeof d.startDate === 'string' && d.startDate.trim() ? d.startDate.trim() : undefined,
+    deadline: String(d.deadline || ''),
+    description: String(d.description || ''),
+    rules: typeof d.rules === 'string' && d.rules.trim() ? d.rules.trim() : undefined,
+    bannerImage: typeof d.bannerImage === 'string' && d.bannerImage.trim() ? d.bannerImage.trim() : undefined,
+    bannerThumb: typeof d.bannerThumb === 'string' && d.bannerThumb.trim() ? d.bannerThumb.trim() : undefined,
+    active: d.active !== false,
+    status: d.status === 'draft' ? 'draft' : 'published',
+    entries,
+  };
+}
+
+function mapLessonDoc(id: string, d: Record<string, unknown>): Lesson {
+  return {
+    id,
+    title: String(d.title || ''),
+    level: (d.level || 'مبتدئ') as MemberLevel,
+    durationMin: Number(d.durationMin || 5),
+    instructor: String(d.instructor || ''),
+    summary: String(d.summary || ''),
+    body: Array.isArray(d.body) ? d.body.map(String) : [],
+    photo: typeof d.photo === 'string' && d.photo.trim() ? d.photo.trim() : undefined,
+    photoThumb: typeof d.photoThumb === 'string' && d.photoThumb.trim() ? d.photoThumb.trim() : undefined,
+    videoUrl: typeof d.videoUrl === 'string' && d.videoUrl.trim() ? d.videoUrl.trim() : undefined,
+    status: d.status === 'draft' ? 'draft' : 'published',
+  };
+}
+
+/**
+ * Fetches published docs from `events`, `contests`, or `lessons` in paginated batches
+ * using single-field `where('status', '==', 'published')` + `orderBy(documentId())` (zero composite index).
+ * Automatically falls back to the pre-Phase-6 legacy single-field query if rules aren't deployed yet.
+ */
+async function fetchPublicEditorialDocs(
+  collectionName: 'events' | 'contests' | 'lessons',
+  legacyField: 'date' | 'deadline' | 'durationMin',
+  legacyMinValue: string | number
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  try {
+    return await paginateBatchedDocs<QueryDocumentSnapshot<DocumentData>>(
+      async (cursor, batchSize) => {
+        const q: Query<DocumentData> = cursor
+          ? query(
+              collection(db, collectionName),
+              where('status', '==', 'published'),
+              orderBy(documentId()),
+              startAfter(cursor),
+              limit(batchSize)
+            )
+          : query(
+              collection(db, collectionName),
+              where('status', '==', 'published'),
+              orderBy(documentId()),
+              limit(batchSize)
+            );
+        const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+        return snap.docs;
+      },
+      100,
+      20
+    );
+  } catch {
+    try {
+      const legacySnap = await getDocs(
+        query(collection(db, collectionName), where(legacyField, '>=', legacyMinValue), limit(100))
+      );
+      return legacySnap.docs.filter((docSnap) => docSnap.data().status !== 'draft');
+    } catch {
+      return [];
+    }
+  }
+}
+
+/**
+ * Admin-only paginated fetch of ALL `events`, `contests`, or `lessons` (including drafts).
+ */
+async function fetchAllAdminEditorialDocs(
+  collectionName: 'events' | 'contests' | 'lessons'
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  try {
+    return await paginateBatchedDocs<QueryDocumentSnapshot<DocumentData>>(
+      async (cursor, batchSize) => {
+        const q: Query<DocumentData> = cursor
+          ? query(collection(db, collectionName), orderBy(documentId()), startAfter(cursor), limit(batchSize))
+          : query(collection(db, collectionName), orderBy(documentId()), limit(batchSize));
+        const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+        return snap.docs;
+      },
+      100,
+      20
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchCachedPublicEndpoint<T>(endpoint: string): Promise<T[] | null> {
   if (typeof fetch !== 'function') return null;
   try {
@@ -977,12 +1118,12 @@ export async function fetchPublicDirectoryData(options?: {
     apiSuppliers
       ? Promise.resolve(null)
       : getDocs(query(collection(db, 'supplier_posts'), where('title', '>', ''), limit(200))),
-    getDocs(query(collection(db, 'events'), where('date', '>=', '2000-01-01'), limit(100))),
+    fetchPublicEditorialDocs('events', 'date', '2000-01-01'),
     getDocs(query(collection(db, 'event_rsvps'), where('userUid', '>', ''), limit(500))),
-    getDocs(query(collection(db, 'contests'), where('deadline', '>=', '2000-01-01'), limit(50))),
+    fetchPublicEditorialDocs('contests', 'deadline', '2000-01-01'),
     getDocs(query(collection(db, 'contest_entries'), where('title', '>', ''), limit(300))),
     getDocs(query(collection(db, 'contest_votes'), where('voterUid', '>', ''), limit(600))),
-    getDocs(query(collection(db, 'lessons'), where('durationMin', '>=', 1), limit(100))),
+    fetchPublicEditorialDocs('lessons', 'durationMin', 1),
     getDoc(doc(db, 'app_config', 'main')).catch(() => null),
   ]);
 
@@ -1090,20 +1231,9 @@ export async function fetchPublicDirectoryData(options?: {
     rsvpsByEvent.set(evId, arr);
   });
 
-  const events: EventItem[] = eventsSnap.docs.map((docSnap) => {
-    const d = docSnap.data();
-    return {
-      id: docSnap.id,
-      title: String(d.title || ''),
-      date: String(d.date || ''),
-      time: String(d.time || ''),
-      governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
-      location: String(d.location || ''),
-      description: String(d.description || ''),
-      status: d.status === 'draft' ? 'draft' : 'published',
-      attendeeIds: rsvpsByEvent.get(docSnap.id) || [],
-    };
-  });
+  const events: EventItem[] = eventsSnap.map((docSnap) =>
+    mapEventDoc(docSnap.id, docSnap.data(), rsvpsByEvent.get(docSnap.id) || [])
+  );
 
   const votesByEntry = new Map<string, string[]>();
   contestVotesSnap.docs.forEach((docSnap) => {
@@ -1134,34 +1264,11 @@ export async function fetchPublicDirectoryData(options?: {
     entriesByContest.set(contestId, arr);
   });
 
-  const contests: Contest[] = contestsSnap.docs.map((docSnap) => {
-    const d = docSnap.data();
-    return {
-      id: docSnap.id,
-      title: String(d.title || ''),
-      category: (d.category || 'لاتيه آرت') as Contest['category'],
-      prize: String(d.prize || ''),
-      deadline: String(d.deadline || ''),
-      description: String(d.description || ''),
-      bannerImage: d.bannerImage ? String(d.bannerImage) : undefined,
-      active: d.active !== false,
-      entries: entriesByContest.get(docSnap.id) || [],
-    };
-  });
+  const contests: Contest[] = contestsSnap.map((docSnap) =>
+    mapContestDoc(docSnap.id, docSnap.data(), entriesByContest.get(docSnap.id) || [])
+  );
 
-  const lessons: Lesson[] = lessonsSnap.docs.map((docSnap) => {
-    const d = docSnap.data();
-    return {
-      id: docSnap.id,
-      title: String(d.title || ''),
-      level: (d.level || 'مبتدئ') as MemberLevel,
-      durationMin: Number(d.durationMin || 5),
-      instructor: String(d.instructor || ''),
-      summary: String(d.summary || ''),
-      body: Array.isArray(d.body) ? d.body.map(String) : [],
-      status: d.status === 'draft' ? 'draft' : 'published',
-    };
-  });
+  const lessons: Lesson[] = lessonsSnap.map((docSnap) => mapLessonDoc(docSnap.id, docSnap.data()));
 
   const cfgData = configSnap && configSnap.exists() ? configSnap.data() : null;
   const config: AppConfig = {
@@ -1412,6 +1519,7 @@ export async function fetchAuthenticatedData(
   const canSuppliers = hasAdminPermission(adminProfile, 'manage_suppliers');
   const canMarket = hasAdminPermission(adminProfile, 'manage_market');
   const canRoasteries = hasAdminPermission(adminProfile, 'manage_roasteries');
+  const canContent = hasAdminPermission(adminProfile, 'manage_content');
   const canConsultReports = hasAdminPermission(adminProfile, 'manage_consultations_reports');
   const canAnyAdmin = canAccessAdminPanel(adminProfile);
   const includeAdminHeavyData = options?.includeAdminHeavyData === true && canAnyAdmin;
@@ -1449,6 +1557,9 @@ export async function fetchAuthenticatedData(
     visitVerificationsSnap,
     visitStampsSnap,
     draftCropsSnap,
+    adminEventsDocs,
+    adminContestsDocs,
+    adminLessonsDocs,
   ] = await Promise.all([
     getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
@@ -1519,6 +1630,9 @@ export async function fetchAuthenticatedData(
     canRoasteries
       ? getDocs(query(collection(db, 'crop_drafts'), limit(200))).catch(() => null)
       : getDocs(query(collection(db, 'crop_drafts'), where('authorUid', '==', uid), limit(100))).catch(() => null),
+    canContent ? fetchAllAdminEditorialDocs('events') : Promise.resolve(null),
+    canContent ? fetchAllAdminEditorialDocs('contests') : Promise.resolve(null),
+    canContent ? fetchAllAdminEditorialDocs('lessons') : Promise.resolve(null),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
@@ -1924,6 +2038,15 @@ export async function fetchAuthenticatedData(
     extraCafes,
     extraSuppliers,
     draftCrops,
+    adminEvents: adminEventsDocs
+      ? adminEventsDocs.map((d) => mapEventDoc(d.id, d.data(), []))
+      : undefined,
+    adminContests: adminContestsDocs
+      ? adminContestsDocs.map((d) => mapContestDoc(d.id, d.data(), []))
+      : undefined,
+    adminLessons: adminLessonsDocs
+      ? adminLessonsDocs.map((d) => mapLessonDoc(d.id, d.data()))
+      : undefined,
     cafePrivatePhones,
     supplierPrivatePhones,
     adminStaff,
@@ -3883,17 +4006,37 @@ export async function createJournalEntryInCloud(uid: string, entry: TastingJourn
 // Events, Contests, Lessons
 export async function createEventInCloud(event: EventItem): Promise<void> {
   const safeId = sanitizeId(event.id);
+  const startTime = (event.startTime || '').trim();
+  const endTime = (event.endTime || '').trim();
+  const displayTime =
+    (event.time || '').trim() ||
+    (startTime && endTime ? `${startTime} – ${endTime}` : startTime || '');
+  const payload: Record<string, unknown> = {
+    title: event.title.trim().slice(0, 160),
+    date: event.date.slice(0, 10),
+    time: displayTime.slice(0, 40),
+    governorate: event.governorate.slice(0, 40),
+    location: event.location.trim().slice(0, 200),
+    description: (event.description || '').trim().slice(0, 1200),
+    status: event.status === 'draft' ? 'draft' : 'published',
+    createdAt: serverTimestamp(),
+  };
+  if (startTime) payload.startTime = startTime.slice(0, 5);
+  if (endTime) payload.endTime = endTime.slice(0, 5);
+  if (typeof event.lat === 'number' && Number.isFinite(event.lat)) payload.lat = event.lat;
+  if (typeof event.lng === 'number' && Number.isFinite(event.lng)) payload.lng = event.lng;
+  if (typeof event.priceIQD === 'number' && Number.isFinite(event.priceIQD) && event.priceIQD >= 0) {
+    payload.priceIQD = Math.round(event.priceIQD);
+  }
+  if (typeof event.capacity === 'number' && Number.isFinite(event.capacity) && event.capacity > 0) {
+    payload.capacity = Math.round(event.capacity);
+  }
+  if (event.registrationUrl?.trim()) payload.registrationUrl = event.registrationUrl.trim().slice(0, 500);
+  if (event.photo?.trim()) payload.photo = event.photo.trim().slice(0, 500);
+  if (event.photoThumb?.trim()) payload.photoThumb = event.photoThumb.trim().slice(0, 500);
+
   try {
-    await setDoc(doc(db, 'events', safeId), {
-      title: event.title.trim().slice(0, 160),
-      date: event.date.slice(0, 10),
-      time: event.time.trim().slice(0, 40),
-      governorate: event.governorate.slice(0, 40),
-      location: event.location.trim().slice(0, 200),
-      description: (event.description || '').trim().slice(0, 1200),
-      status: event.status === 'draft' ? 'draft' : 'published',
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'events', safeId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `events/${safeId}`);
   }
@@ -3919,17 +4062,23 @@ export async function setEventRsvpInCloud(eventId: string, uid: string, attendin
 
 export async function createContestInCloud(contest: Contest): Promise<void> {
   const safeId = sanitizeId(contest.id);
+  const payload: Record<string, unknown> = {
+    title: contest.title.trim().slice(0, 160),
+    category: contest.category,
+    prize: (contest.prize || '').trim().slice(0, 200),
+    deadline: contest.deadline.slice(0, 10),
+    description: (contest.description || '').trim().slice(0, 1200),
+    active: contest.active !== false,
+    status: contest.status === 'draft' ? 'draft' : 'published',
+    createdAt: serverTimestamp(),
+  };
+  if (contest.startDate?.trim()) payload.startDate = contest.startDate.trim().slice(0, 10);
+  if (contest.rules?.trim()) payload.rules = contest.rules.trim().slice(0, 2000);
+  if (contest.bannerImage?.trim()) payload.bannerImage = contest.bannerImage.trim().slice(0, 500);
+  if (contest.bannerThumb?.trim()) payload.bannerThumb = contest.bannerThumb.trim().slice(0, 500);
+
   try {
-    await setDoc(doc(db, 'contests', safeId), {
-      title: contest.title.trim().slice(0, 160),
-      category: contest.category,
-      prize: contest.prize.trim().slice(0, 200),
-      deadline: contest.deadline.slice(0, 10),
-      description: (contest.description || '').trim().slice(0, 1200),
-      bannerImage: contest.bannerImage ? contest.bannerImage.slice(0, 210000) : '',
-      active: contest.active !== false,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'contests', safeId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `contests/${safeId}`);
   }
@@ -3985,17 +4134,22 @@ export async function setContestVoteInCloud(
 
 export async function createLessonInCloud(lesson: Lesson): Promise<void> {
   const safeId = sanitizeId(lesson.id);
+  const payload: Record<string, unknown> = {
+    title: lesson.title.trim().slice(0, 160),
+    level: lesson.level,
+    durationMin: Math.max(1, Math.min(180, Number(lesson.durationMin) || 5)),
+    instructor: (lesson.instructor || '').trim().slice(0, 100),
+    summary: (lesson.summary || '').trim().slice(0, 400),
+    body: (lesson.body || []).map((line) => String(line).trim()).filter(Boolean).slice(0, 60),
+    status: lesson.status === 'draft' ? 'draft' : 'published',
+    createdAt: serverTimestamp(),
+  };
+  if (lesson.photo?.trim()) payload.photo = lesson.photo.trim().slice(0, 500);
+  if (lesson.photoThumb?.trim()) payload.photoThumb = lesson.photoThumb.trim().slice(0, 500);
+  if (lesson.videoUrl?.trim()) payload.videoUrl = lesson.videoUrl.trim().slice(0, 500);
+
   try {
-    await setDoc(doc(db, 'lessons', safeId), {
-      title: lesson.title.trim().slice(0, 160),
-      level: lesson.level,
-      durationMin: Math.max(1, Math.min(180, Number(lesson.durationMin) || 5)),
-      instructor: lesson.instructor.trim().slice(0, 100),
-      summary: lesson.summary.trim().slice(0, 400),
-      body: (lesson.body || []).slice(0, 30),
-      status: lesson.status === 'draft' ? 'draft' : 'published',
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'lessons', safeId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `lessons/${safeId}`);
   }
@@ -4270,8 +4424,43 @@ export async function updateEventInCloud(eventId: string, patch: Partial<EventIt
     if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 160);
     if (patch.date !== undefined) update.date = patch.date.slice(0, 10);
     if (patch.time !== undefined) update.time = patch.time.trim().slice(0, 40);
+    if ('startTime' in patch) {
+      update.startTime = patch.startTime?.trim() ? patch.startTime.trim().slice(0, 5) : deleteField();
+    }
+    if ('endTime' in patch) {
+      update.endTime = patch.endTime?.trim() ? patch.endTime.trim().slice(0, 5) : deleteField();
+    }
     if (patch.governorate !== undefined) update.governorate = patch.governorate.slice(0, 40);
     if (patch.location !== undefined) update.location = patch.location.trim().slice(0, 200);
+    if ('lat' in patch) {
+      update.lat = typeof patch.lat === 'number' && Number.isFinite(patch.lat) ? patch.lat : deleteField();
+    }
+    if ('lng' in patch) {
+      update.lng = typeof patch.lng === 'number' && Number.isFinite(patch.lng) ? patch.lng : deleteField();
+    }
+    if ('priceIQD' in patch) {
+      update.priceIQD =
+        typeof patch.priceIQD === 'number' && Number.isFinite(patch.priceIQD) && patch.priceIQD >= 0
+          ? Math.round(patch.priceIQD)
+          : deleteField();
+    }
+    if ('capacity' in patch) {
+      update.capacity =
+        typeof patch.capacity === 'number' && Number.isFinite(patch.capacity) && patch.capacity > 0
+          ? Math.round(patch.capacity)
+          : deleteField();
+    }
+    if ('registrationUrl' in patch) {
+      update.registrationUrl = patch.registrationUrl?.trim()
+        ? patch.registrationUrl.trim().slice(0, 500)
+        : deleteField();
+    }
+    if ('photo' in patch) {
+      update.photo = patch.photo?.trim() ? patch.photo.trim().slice(0, 500) : deleteField();
+    }
+    if ('photoThumb' in patch) {
+      update.photoThumb = patch.photoThumb?.trim() ? patch.photoThumb.trim().slice(0, 500) : deleteField();
+    }
     if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1200);
     if (patch.status !== undefined) update.status = patch.status === 'draft' ? 'draft' : 'published';
     await updateDoc(doc(db, 'events', safeId), update);
@@ -4296,10 +4485,22 @@ export async function updateContestInCloud(contestId: string, patch: Partial<Con
     if (patch.title !== undefined) update.title = patch.title.trim().slice(0, 160);
     if (patch.category !== undefined) update.category = patch.category;
     if (patch.prize !== undefined) update.prize = patch.prize.trim().slice(0, 200);
+    if ('startDate' in patch) {
+      update.startDate = patch.startDate?.trim() ? patch.startDate.trim().slice(0, 10) : deleteField();
+    }
     if (patch.deadline !== undefined) update.deadline = patch.deadline.slice(0, 10);
     if (patch.description !== undefined) update.description = patch.description.trim().slice(0, 1200);
-    if (patch.bannerImage !== undefined) update.bannerImage = (patch.bannerImage || '').slice(0, 210000);
+    if ('rules' in patch) {
+      update.rules = patch.rules?.trim() ? patch.rules.trim().slice(0, 2000) : deleteField();
+    }
+    if ('bannerImage' in patch) {
+      update.bannerImage = patch.bannerImage?.trim() ? patch.bannerImage.trim().slice(0, 500) : deleteField();
+    }
+    if ('bannerThumb' in patch) {
+      update.bannerThumb = patch.bannerThumb?.trim() ? patch.bannerThumb.trim().slice(0, 500) : deleteField();
+    }
     if (patch.active !== undefined) update.active = Boolean(patch.active);
+    if (patch.status !== undefined) update.status = patch.status === 'draft' ? 'draft' : 'published';
     await updateDoc(doc(db, 'contests', safeId), update);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `contests/${safeId}`);
@@ -4326,7 +4527,18 @@ export async function updateLessonInCloud(lessonId: string, patch: Partial<Lesso
     }
     if (patch.instructor !== undefined) update.instructor = patch.instructor.trim().slice(0, 100);
     if (patch.summary !== undefined) update.summary = patch.summary.trim().slice(0, 400);
-    if (patch.body !== undefined) update.body = patch.body.slice(0, 30);
+    if (patch.body !== undefined) {
+      update.body = patch.body.map((line) => String(line).trim()).filter(Boolean).slice(0, 60);
+    }
+    if ('photo' in patch) {
+      update.photo = patch.photo?.trim() ? patch.photo.trim().slice(0, 500) : deleteField();
+    }
+    if ('photoThumb' in patch) {
+      update.photoThumb = patch.photoThumb?.trim() ? patch.photoThumb.trim().slice(0, 500) : deleteField();
+    }
+    if ('videoUrl' in patch) {
+      update.videoUrl = patch.videoUrl?.trim() ? patch.videoUrl.trim().slice(0, 500) : deleteField();
+    }
     if (patch.status !== undefined) update.status = patch.status === 'draft' ? 'draft' : 'published';
     await updateDoc(doc(db, 'lessons', safeId), update);
   } catch (error) {

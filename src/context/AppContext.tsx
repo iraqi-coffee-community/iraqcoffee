@@ -52,6 +52,7 @@ import {
   VisitVerificationRecord,
 } from '../types';
 import { auth } from '../firebase';
+import { isContestNotStarted, isEventFull } from '../lib/contentLogic';
 import {
   adminDeleteCafeInCloud,
   adminDeleteMemberInCloud,
@@ -859,6 +860,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let nextMarket = pub.marketListings;
         let nextCafes = pub.cafes;
         let nextSuppliers = pub.suppliers;
+        let nextEvents = pub.events;
+        let nextContests = pub.contests;
+        let nextLessons = pub.lessons;
 
         if (user) {
           const isOnAdminRoute = routeRef.current.name === 'admin';
@@ -959,6 +963,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             priv.extraSuppliers,
             activeSupplierPrivatePhones
           );
+          if (priv.adminEvents && priv.adminEvents.length > 0) {
+            const attendeesById = new Map(pub.events.map((ev) => [ev.id, ev.attendeeIds]));
+            nextEvents = priv.adminEvents.map((ev) => ({
+              ...ev,
+              attendeeIds: attendeesById.get(ev.id) || ev.attendeeIds,
+            }));
+          }
+          if (priv.adminContests && priv.adminContests.length > 0) {
+            const entriesById = new Map(pub.contests.map((ct) => [ct.id, ct.entries]));
+            nextContests = priv.adminContests.map((ct) => ({
+              ...ct,
+              entries: entriesById.get(ct.id) || ct.entries,
+            }));
+          }
+          if (priv.adminLessons && priv.adminLessons.length > 0) {
+            nextLessons = priv.adminLessons;
+          }
         } else {
           adminHeavyLoadedForUidRef.current = null;
           memberPrivateCacheRef.current = new Map();
@@ -998,9 +1019,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setMarketListings(nextMarket);
         setCafes(nextCafes);
         setSuppliers(nextSuppliers);
-        setEvents(pub.events);
-        setContests(pub.contests);
-        setLessons(pub.lessons);
+        setEvents(nextEvents);
+        setContests(nextContests);
+        setLessons(nextLessons);
         setConfig(pub.config);
 
         fullHydrationCompletedRef.current = true;
@@ -3230,6 +3251,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const target = events.find((ev) => ev.id === eventId);
     if (!target) return false;
     const attending = target.attendeeIds.includes(user.uid);
+    if (!attending && isEventFull(target)) {
+      showToast('اكتمل العدد لهذه الفعالية', 'error');
+      return false;
+    }
     try {
       await setEventRsvpInCloud(eventId, user.uid, !attending);
       setEvents((prev) =>
@@ -3262,8 +3287,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const user = requireSignedIn();
     if (!user) return false;
     const targetContest = contests.find((c) => c.id === contestId);
-    if (!targetContest || isContestClosed(targetContest)) {
+    if (!targetContest || targetContest.status === 'draft' || isContestClosed(targetContest)) {
       showToast('أُغلقت هذه المسابقة بانتهاء موعدها المحدد', 'error');
+      return false;
+    }
+    if (isContestNotStarted(targetContest)) {
+      showToast('لم تبدأ هذه المسابقة بعد', 'error');
       return false;
     }
     const entryId = uid('ce');

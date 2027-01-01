@@ -995,15 +995,31 @@ service cloud.firestore {
     }
 
     function isValidEvent(data) {
-      return data.keys().hasAll(['title', 'date', 'time', 'governorate', 'location', 'createdAt'])
-        && data.keys().hasOnly(['title', 'date', 'time', 'governorate', 'location', 'description', 'status', 'createdAt'])
+      let st = data.get('startTime', '');
+      let et = data.get('endTime', '');
+      let cap = data.get('capacity', 1);
+      return data.keys().hasAll(['title', 'date', 'time', 'governorate', 'location', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'title', 'date', 'time', 'startTime', 'endTime', 'governorate', 'location',
+          'lat', 'lng', 'priceIQD', 'capacity', 'registrationUrl', 'photo', 'photoThumb',
+          'description', 'status', 'createdAt'
+        ])
         && isValidString(data.title, 3, 160)
         && isValidString(data.date, 10, 10) && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isValidString(data.time, 2, 40)
+        && (st == '' || (st is string && st.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
+        && (et == '' || (et is string && et.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') && (st == '' || et > st)))
         && isValidString(data.governorate, 2, 40)
         && isValidString(data.location, 2, 200)
+        && isValidOptionalNumber(data, 'lat', 29, 37.5)
+        && isValidOptionalNumber(data, 'lng', 38.7, 48.7)
+        && isValidOptionalNumber(data, 'priceIQD', 0, 100000000)
+        && (cap is int && cap >= 1 && cap <= 100000)
+        && isValidOptionalHttpsUrl(data, 'registrationUrl', 500)
+        && isValidOptionalHttpsUrl(data, 'photo', 500)
+        && isValidOptionalHttpsUrl(data, 'photoThumb', 500)
         && isValidOptionalString(data, 'description', 1200)
-        && (!('status' in data) || data.status in ['draft', 'published'])
+        && data.status in ['draft', 'published']
         && data.createdAt is timestamp;
     }
 
@@ -1016,16 +1032,29 @@ service cloud.firestore {
     }
 
     function isValidContest(data) {
-      return data.keys().hasAll(['title', 'category', 'prize', 'deadline', 'active', 'createdAt'])
-        && data.keys().hasOnly(['title', 'category', 'prize', 'deadline', 'description', 'bannerImage', 'active', 'createdAt'])
+      let sd = data.get('startDate', '');
+      return data.keys().hasAll(['title', 'category', 'prize', 'deadline', 'active', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'title', 'category', 'prize', 'startDate', 'deadline', 'description',
+          'rules', 'bannerImage', 'bannerThumb', 'active', 'status', 'createdAt'
+        ])
         && isValidString(data.title, 3, 160)
         && data.category in ['لاتيه آرت', 'وصفات تقطير', 'إسبريسو']
         && isValidString(data.prize, 2, 200)
         && isValidString(data.deadline, 10, 10) && data.deadline.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (sd == '' || (sd is string && sd.size() == 10 && sd.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && data.deadline > sd))
         && isValidOptionalString(data, 'description', 1200)
-        && isValidOptionalString(data, 'bannerImage', 210000)
+        && isValidOptionalString(data, 'rules', 2000)
+        && isValidOptionalHttpsUrl(data, 'bannerImage', 500)
+        && isValidOptionalHttpsUrl(data, 'bannerThumb', 500)
         && data.active is bool
+        && data.status in ['draft', 'published']
         && data.createdAt is timestamp;
+    }
+
+    function isContestOpen(contestId) {
+      let c = get(/databases/$(database)/documents/contests/$(contestId)).data;
+      return c.active == true && c.status == 'published';
     }
 
     function isValidContestEntry(data) {
@@ -1049,15 +1078,26 @@ service cloud.firestore {
     }
 
     function isValidLesson(data) {
-      return data.keys().hasAll(['title', 'level', 'durationMin', 'body', 'createdAt'])
-        && data.keys().hasOnly(['title', 'level', 'durationMin', 'instructor', 'summary', 'body', 'status', 'createdAt'])
+      let vu = data.get('videoUrl', '');
+      return data.keys().hasAll(['title', 'level', 'durationMin', 'body', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'title', 'level', 'durationMin', 'instructor', 'summary', 'body',
+          'photo', 'photoThumb', 'videoUrl', 'status', 'createdAt'
+        ])
         && isValidString(data.title, 3, 160)
         && data.level in ['مبتدئ', 'متمرس', 'محترف', 'خبير']
         && data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 180
         && isValidOptionalString(data, 'instructor', 100)
         && isValidOptionalString(data, 'summary', 400)
-        && isValidStringList(data, 'body', 30)
-        && (!('status' in data) || data.status in ['draft', 'published'])
+        && data.body is list && data.body.size() >= 1 && data.body.size() <= 60 && data.body[0] is string
+        && isValidOptionalHttpsUrl(data, 'photo', 500)
+        && isValidOptionalHttpsUrl(data, 'photoThumb', 500)
+        && (vu == '' || (
+          vu is string
+          && vu.size() <= 500
+          && vu.matches('^https://(www\\.|m\\.)?(youtube\\.com|youtu\\.be|instagram\\.com)/.+')
+        ))
+        && data.status in ['draft', 'published']
         && data.createdAt is timestamp;
     }
 
@@ -2198,8 +2238,10 @@ service cloud.firestore {
 
     // 13. Events & RSVPs
     match /events/{eventId} {
-      allow get: if isValidId(eventId);
-      allow list: if resource.data.date >= '2000-01-01';
+      allow get: if isValidId(eventId)
+        && (existing().status == 'published' || hasAdminPerm('manage_content'));
+      allow list: if resource.data.status == 'published'
+        || hasAdminPerm('manage_content');
       allow create: if isValidId(eventId)
         && hasAdminPerm('manage_content')
         && isValidEvent(incoming())
@@ -2219,15 +2261,17 @@ service cloud.firestore {
         && isValidEventRsvp(incoming())
         && incoming().userUid == request.auth.uid
         && rsvpId == incoming().eventId + '_' + request.auth.uid
-        && exists(/databases/$(database)/documents/events/$(incoming().eventId))
+        && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.status == 'published'
         && incoming().createdAt == request.time;
       allow delete: if isValidId(rsvpId) && (hasAdminPerm('manage_content') || isOwner(existing().userUid));
     }
 
     // 14. Contests, Entries & Votes
     match /contests/{contestId} {
-      allow get: if isValidId(contestId);
-      allow list: if resource.data.deadline >= '2000-01-01';
+      allow get: if isValidId(contestId)
+        && (existing().status == 'published' || hasAdminPerm('manage_content'));
+      allow list: if resource.data.status == 'published'
+        || hasAdminPerm('manage_content');
       allow create: if isValidId(contestId)
         && hasAdminPerm('manage_content')
         && isValidContest(incoming())
@@ -2246,7 +2290,7 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidContestEntry(incoming())
         && incoming().memberUid == request.auth.uid
-        && get(/databases/$(database)/documents/contests/$(incoming().contestId)).data.active == true
+        && isContestOpen(incoming().contestId)
         && incoming().createdAt == request.time;
       allow delete: if isValidId(entryId) && (hasAdminPerm('manage_content') || isOwner(existing().memberUid));
     }
@@ -2259,7 +2303,7 @@ service cloud.firestore {
         && isValidContestVote(incoming())
         && incoming().voterUid == request.auth.uid
         && voteId == incoming().contestId + '_' + incoming().entryId + '_' + request.auth.uid
-        && get(/databases/$(database)/documents/contests/$(incoming().contestId)).data.active == true
+        && isContestOpen(incoming().contestId)
         && exists(/databases/$(database)/documents/contest_entries/$(incoming().entryId))
         && incoming().createdAt == request.time;
       allow delete: if isValidId(voteId) && (hasAdminPerm('manage_content') || isOwner(existing().voterUid));
@@ -2267,8 +2311,10 @@ service cloud.firestore {
 
     // 15. Lessons
     match /lessons/{lessonId} {
-      allow get: if isValidId(lessonId);
-      allow list: if resource.data.durationMin >= 1;
+      allow get: if isValidId(lessonId)
+        && (existing().status == 'published' || hasAdminPerm('manage_content'));
+      allow list: if resource.data.status == 'published'
+        || hasAdminPerm('manage_content');
       allow create: if isValidId(lessonId)
         && hasAdminPerm('manage_content')
         && isValidLesson(incoming())

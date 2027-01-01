@@ -30,7 +30,9 @@ export type PublicImageEntityType =
   | 'market'
   | 'member'
   | 'contest'
-  | 'contest_entry';
+  | 'contest_entry'
+  | 'lesson'
+  | 'event';
 
 export type UploadImageEntityType = PublicImageEntityType;
 

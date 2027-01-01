@@ -125,18 +125,40 @@ export interface Translations {
     locationLabel: string;
     rsvpConfirmed: string;
     rsvpButton: string;
+    freeLabel: string;
+    priceLabel: string;
+    fullBadge: string;
+    seatsLabel: string;
+    registrationLink: string;
+    openMapDirections: string;
   };
   contests: {
     emptyTitle: string;
     emptyDesc: string;
+    startDateLabel: string;
     deadlineLabel: string;
+    upcomingBadge: string;
     closedBadge: string;
     votingClosedNotice: string;
+    notStartedNotice: string;
     prizeLabel: string;
+    rulesTitle: string;
     submitEntry: string;
     closeForm: string;
     entriesTitle: string;
     noEntriesYet: string;
+  };
+  lessons: {
+    title: string;
+    subtitle: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    minutesUnit: string;
+    instructorLabel: string;
+    watchVideo: string;
+    watchOnYoutube: string;
+    watchOnInstagram: string;
+    allLevels: string;
   };
   map: {
     nearestCafe: string;
@@ -363,19 +385,41 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       attendeesLabel: 'مشارك',
       locationLabel: 'الموقع:',
       rsvpConfirmed: 'تم تأكيد حضورك ✓ (اضغط للإلغاء)',
-      rsvpButton: 'سجّل حضورك مجاناً',
+      rsvpButton: 'سجّل حضورك',
+      freeLabel: 'مجاني',
+      priceLabel: 'الدخول:',
+      fullBadge: 'اكتمل العدد',
+      seatsLabel: 'المقاعد:',
+      registrationLink: 'رابط التسجيل',
+      openMapDirections: 'الاتجاهات على الخريطة',
     },
     contests: {
       emptyTitle: 'لا توجد مسابقات حالياً',
       emptyDesc: 'تابع هذا القسم للإعلان عن مسابقات اللاتيه آرت والتقطير القادمة في العراق.',
+      startDateLabel: 'تبدأ:',
       deadlineLabel: 'ينتهي:',
+      upcomingBadge: 'تبدأ قريباً',
       closedBadge: 'انتهى الموعد – التصويت مغلق',
       votingClosedNotice: 'انتهى موعد هذه المسابقة وأُغلق التصويت والمشاركة تلقائياً.',
+      notStartedNotice: 'لم تبدأ هذه المسابقة بعد، سيُفتح باب المشاركة في تاريخ البداية.',
       prizeLabel: 'الجائزة:',
+      rulesTitle: 'الشروط والأحكام',
       submitEntry: 'أرسل مشاركتك',
       closeForm: 'إغلاق نموذج المشاركة',
       entriesTitle: 'المشاركات والتصويت',
       noEntriesYet: 'لا توجد مشاركات بعد.',
+    },
+    lessons: {
+      title: 'الدروس التعليمية',
+      subtitle: 'شروحات عملية للقهوة المختصة من الأساسيات حتى الاحتراف',
+      emptyTitle: 'لا توجد دروس منشورة حالياً',
+      emptyDesc: 'سيتم نشر الدروس التعليمية الجديدة هنا قريباً.',
+      minutesUnit: 'دقيقة',
+      instructorLabel: 'المحاضر:',
+      watchVideo: 'مشاهدة الفيديو',
+      watchOnYoutube: 'مشاهدة على YouTube',
+      watchOnInstagram: 'مشاهدة على Instagram',
+      allLevels: 'الكل',
     },
     map: {
       nearestCafe: 'الأقرب لي',
@@ -436,7 +480,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sectionTitle: 'عروض الأعضاء',
       sectionSubtitle: 'خصومات ومزايا حصرية من الكافيهات في العراق لحاملي بطاقة مجتمع القهوة العراقي',
       allGovernorates: 'كل المحافظات',
-      noOffersYet: 'لا توجد عروض فعّالة للأعضاء حالياً في هذه المحافظة.',
+      noOffersYet: 'لا توجد عروض فعّالة حالياً',
       validUntilLabel: 'ينتهي في',
       expiredBadge: 'منتهي الصلاحية',
       renewButton: 'تجديد',
@@ -455,7 +499,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sectionTitle: 'أفضل 10 كافيهات',
       tabIraq: 'العراق',
       tabByGovernorate: 'حسب المحافظة',
-      emptyGovernorate: 'كن أول من يقيّم كافيهات هذه المحافظة',
+      emptyGovernorate: 'كن أول من يقيّم كافيهات العراق',
       footerNote: 'الترتيب حسب تقييم الأعضاء فقط',
       ratingsUnit: 'تقييم',
       selectGovernorate: 'اختر المحافظة',
@@ -600,19 +644,41 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       attendeesLabel: 'بەشداربوو',
       locationLabel: 'شوێن:',
       rsvpConfirmed: 'ئامادەبوونت پشتڕاستکرایەوە ✓ (بۆ هەڵوەشاندنەوە کلیک بکە)',
-      rsvpButton: 'تۆمارکردنی ئامادەبوون بە خۆڕایی',
+      rsvpButton: 'تۆمارکردنی ئامادەبوون',
+      freeLabel: 'خۆڕایی',
+      priceLabel: 'نرخ:',
+      fullBadge: 'ژمارە تەواوبووە',
+      seatsLabel: 'کورسییەکان:',
+      registrationLink: 'بەستەری تۆمارکردن',
+      openMapDirections: 'ڕێنمایی لەسەر نەخشە',
     },
     contests: {
       emptyTitle: 'هیچ پێشبڕکێیەک لە ئێستادا نییە',
       emptyDesc: 'بۆ پێشبڕکێکانی لاتی ئارت و دڵۆپاندن چاودێری ئەم بەشە بکە.',
+      startDateLabel: 'دەستپێدەکات:',
       deadlineLabel: 'کۆتایی دێت:',
+      upcomingBadge: 'بەم زووانە دەستپێدەکات',
       closedBadge: 'کات تەواوبوو – دەنگدان داخراوە',
       votingClosedNotice: 'ماوەی ئەم پێشبڕکێیە تەواوبوو و دەنگدان بە شێوەیەکی خۆکار داخرا.',
+      notStartedNotice: 'ئەم پێشبڕکێیە هێشتا دەستی پێنەکردووە، بەشداریکردن لە بەرواری دەستپێکردندا دەکرێتەوە.',
       prizeLabel: 'خەڵات:',
+      rulesTitle: 'مەرج و ڕێنماییەکان',
       submitEntry: 'ناردنی بەشداربوون',
       closeForm: 'داخستنی فۆرم',
       entriesTitle: 'بەشداربووان و دەنگدان',
       noEntriesYet: 'تا ئێستا هیچ بەشدارییەک نییە.',
+    },
+    lessons: {
+      title: 'وانە فێرکارییەکان',
+      subtitle: 'ڕوونکردنەوەی کردەیی بۆ قاوەی تایبەت لە بنەماوە تا پیشەگەری',
+      emptyTitle: 'لە ئێستادا هیچ وانەیەک بڵاونەکراوەتەوە',
+      emptyDesc: 'وانە فێرکارییە نوێیەکان بەم زووانە لێرە بڵاودەکرێنەوە.',
+      minutesUnit: 'خولەک',
+      instructorLabel: 'مامۆستا:',
+      watchVideo: 'بینینی ڤیدیۆ',
+      watchOnYoutube: 'بینین لەسەر YouTube',
+      watchOnInstagram: 'بینین لەسەر Instagram',
+      allLevels: 'هەموو',
     },
     map: {
       nearestCafe: 'نزیکترین لە منەوە',
@@ -673,7 +739,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sectionTitle: 'ئۆفەرەکانی ئەندامان',
       sectionSubtitle: 'داشکاندن و تایبەتمەندییەکانی کافێ پەسەندکراوەکان بۆ هەڵگرانی کارتی ئەندامێتی',
       allGovernorates: 'هەموو پارێزگاکان',
-      noOffersYet: 'هیچ ئۆفەرێکی چالاک بۆ ئەندامان لەم پارێزگایەدا نییە.',
+      noOffersYet: 'لە ئێستادا هیچ ئۆفەرێکی چالاک نییە',
       validUntilLabel: 'کۆتایی دێت لە',
       expiredBadge: 'بەسەرچووە',
       renewButton: 'نوێکردنەوە',
@@ -692,7 +758,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sectionTitle: 'باشترین ١٠ کافێ',
       tabIraq: 'عێراق',
       tabByGovernorate: 'بەپێی پارێزگا',
-      emptyGovernorate: 'ببە بە یەکەم کەس کە کافێکانی ئەم پارێزگایە هەڵدەسەنگێنێت',
+      emptyGovernorate: 'ببە بە یەکەم کەس کە کافێکانی عێراق هەڵدەسەنگێنێت',
       footerNote: 'ڕیزبەندی تەنها بەپێی هەڵسەنگاندنی ئەندامانە',
       ratingsUnit: 'هەڵسەنگاندن',
       selectGovernorate: 'پارێزگا هەڵبژێرە',
@@ -837,19 +903,41 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       attendeesLabel: 'attending',
       locationLabel: 'Location:',
       rsvpConfirmed: 'RSVP Confirmed ✓ (Tap to cancel)',
-      rsvpButton: 'RSVP Free',
+      rsvpButton: 'Attend Event',
+      freeLabel: 'Free',
+      priceLabel: 'Entry:',
+      fullBadge: 'Full',
+      seatsLabel: 'Seats:',
+      registrationLink: 'Registration Link',
+      openMapDirections: 'Directions on Map',
     },
     contests: {
       emptyTitle: 'No contests right now',
       emptyDesc: 'Check back soon for latte art, pour-over, and espresso competitions across Iraq.',
+      startDateLabel: 'Starts:',
       deadlineLabel: 'Ends:',
+      upcomingBadge: 'Starts Soon',
       closedBadge: 'Ended – Voting Closed',
       votingClosedNotice: 'This contest has passed its deadline and voting is automatically closed.',
+      notStartedNotice: 'This contest has not started yet. Entries will open on the start date.',
       prizeLabel: 'Prize:',
+      rulesTitle: 'Rules & Terms',
       submitEntry: 'Submit Entry',
       closeForm: 'Close Entry Form',
       entriesTitle: 'Entries & Voting',
       noEntriesYet: 'No entries submitted yet.',
+    },
+    lessons: {
+      title: 'Educational Lessons',
+      subtitle: 'Practical specialty coffee guides from fundamentals to mastery',
+      emptyTitle: 'No published lessons yet',
+      emptyDesc: 'New educational lessons will appear here once published.',
+      minutesUnit: 'min',
+      instructorLabel: 'Instructor:',
+      watchVideo: 'Watch Video',
+      watchOnYoutube: 'Watch on YouTube',
+      watchOnInstagram: 'Watch on Instagram',
+      allLevels: 'All',
     },
     map: {
       nearestCafe: 'Nearest to me',
@@ -910,7 +998,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sectionTitle: 'Member Offers',
       sectionSubtitle: 'Exclusive discounts from approved cafes for Iraqi Coffee Community cardholders',
       allGovernorates: 'All Governorates',
-      noOffersYet: 'No active member offers in this governorate right now.',
+      noOffersYet: 'No active offers right now',
       validUntilLabel: 'Expires',
       expiredBadge: 'Expired',
       renewButton: 'Renew',
@@ -929,7 +1017,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       sectionTitle: 'Top 10 Cafes',
       tabIraq: 'Iraq',
       tabByGovernorate: 'By Governorate',
-      emptyGovernorate: 'Be the first to rate cafes in this governorate',
+      emptyGovernorate: 'Be the first to rate cafes in Iraq',
       footerNote: 'Ranked by member ratings only',
       ratingsUnit: 'ratings',
       selectGovernorate: 'Select Governorate',

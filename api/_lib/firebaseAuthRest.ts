@@ -168,6 +168,8 @@ function getRequiredAdminPermForEntity(entityType: string): string | null {
       return 'manage_suppliers';
     case 'contest':
     case 'contest_entry':
+    case 'lesson':
+    case 'event':
     case 'recipe':
     case 'grinder':
     case 'post':
@@ -262,8 +264,8 @@ export async function authorizeImageUploadViaFirestoreRest(
     return { authorized: false, reason: 'لا تملك صلاحية إضافة أو تعديل صور محاصيل هذه المحمصة.' };
   }
 
-  if (target.entityType === 'contest') {
-    return { authorized: false, reason: 'رفع صور المسابقات متاح للإدارة فقط.' };
+  if (target.entityType === 'contest' || target.entityType === 'event' || target.entityType === 'lesson') {
+    return { authorized: false, reason: 'رفع صور الدروس والفعاليات والمسابقات متاح للإدارة فقط.' };
   }
 
   if (target.entityType === 'grinder') {

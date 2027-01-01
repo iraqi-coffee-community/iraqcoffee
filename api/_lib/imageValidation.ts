@@ -125,6 +125,8 @@ export const ALLOWED_PUBLIC_BLOB_ENTITY_TYPES = new Set([
   'member',
   'contest',
   'contest_entry',
+  'lesson',
+  'event',
 ]);
 
 export function sanitizePathSegment(input: string, fallback = 'item'): string {

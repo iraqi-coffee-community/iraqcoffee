@@ -8,13 +8,17 @@ import {
   Check,
   Copy,
   Crown,
+  ExternalLink,
   FileDown,
+  FileText,
   GraduationCap,
   HeartHandshake,
   ImagePlus,
   MapPin,
+  Navigation,
   NotebookPen,
   Phone,
+  PlayCircle,
   Plus,
   Printer,
   Search,
@@ -22,12 +26,13 @@ import {
   Shield,
   Stamp,
   ThumbsUp,
+  Ticket,
   Trophy,
+  Users,
   UserX,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
-  ASSETS,
   BREW_METHODS,
   GLOSSARY_TERMS,
   IRAQI_GOVERNORATES,
@@ -41,6 +46,16 @@ import {
   isMemberPremium,
   validateIraqiPhone,
 } from '../../lib/coffeeLogic';
+import {
+  formatEventPrice,
+  formatEventTimeRange,
+  getLessonVideoProvider,
+  isContestNotStarted,
+  isEventFull,
+  isValidHttpsUrl,
+  isValidLessonVideoUrl,
+  parseLessonBodyBlocks,
+} from '../../lib/contentLogic';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { exportTemplatePdf } from '../../lib/canvasExport';
 import { uploadImageToBlob } from '../../lib/imageUpload';
@@ -199,45 +214,114 @@ export const EventsScreen: React.FC = () => {
   const upcoming = useMemo(() => getUpcomingEvents(events), [events]);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {upcoming.length === 0 ? (
         <EmptyState title={t.events.emptyTitle} description={t.events.emptyDesc} />
       ) : (
         upcoming.map((ev) => {
           const going = currentMember ? ev.attendeeIds.includes(currentMember.id) : false;
+          const full = isEventFull(ev);
+          const timeDisplay = formatEventTimeRange(ev);
+          const priceLabel = formatEventPrice(ev.priceIQD, t.events.freeLabel);
+          const hasCoords = typeof ev.lat === 'number' && typeof ev.lng === 'number';
+          const hasRegUrl = Boolean(ev.registrationUrl && isValidHttpsUrl(ev.registrationUrl));
+          const imgSrc = ev.photo || ev.photoThumb;
+
           return (
-            <article key={ev.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="font-heading text-base font-bold text-[#2A1A14]">{ev.title}</h3>
-                  <p className="text-xs text-[#7A675C] flex items-center gap-2 mt-0.5 tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                      {ev.date} · {ev.time}
+            <article key={ev.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
+              {imgSrc && (
+                <AppImage
+                  src={imgSrc}
+                  alt={ev.title}
+                  className="w-full h-44 object-cover"
+                />
+              )}
+              <div className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-heading text-base font-bold text-[#2A1A14]">{ev.title}</h3>
+                    <p className="text-xs text-[#7A675C] flex flex-wrap items-center gap-1.5 mt-1 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                        {ev.date}
+                        {timeDisplay ? ` · ${timeDisplay}` : ''}
+                      </span>
+                      <span>·</span>
+                      <span>{ev.governorate}</span>
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/40 text-xs font-bold text-[#2A1A14] tabular-nums">
+                      <Ticket className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                      {priceLabel}
                     </span>
-                    <span>·</span>
-                    <span>{ev.governorate}</span>
-                  </p>
+                    {full && (
+                      <span className="px-2 py-0.5 rounded-lg bg-[#8E1B1B]/12 text-[#8E1B1B] text-[11px] font-bold">
+                        {t.events.fullBadge}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <span className="text-xs font-semibold text-[#8E1B1B] tabular-nums shrink-0">
-                  {ev.attendeeIds.length} {t.events.attendeesLabel}
-                </span>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#7A675C]">
+                  {ev.location && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                      {t.events.locationLabel} {ev.location}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#8E1B1B] tabular-nums">
+                    <Users className="w-3.5 h-3.5" />
+                    {ev.capacity
+                      ? `${ev.attendeeIds.length} / ${ev.capacity} ${t.events.attendeesLabel}`
+                      : `${ev.attendeeIds.length} ${t.events.attendeesLabel}`}
+                  </span>
+                </div>
+
+                {ev.description && (
+                  <p className="text-sm text-[#2A1A14]/90 leading-relaxed whitespace-pre-line">{ev.description}</p>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {hasCoords && (
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0]/60 text-xs font-semibold text-[#2A1A14] hover:border-[#8E1B1B] inline-flex items-center gap-1.5"
+                    >
+                      <Navigation className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                      <span>{t.events.openMapDirections}</span>
+                    </a>
+                  )}
+                  {hasRegUrl && (
+                    <a
+                      href={ev.registrationUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-3.5 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-xs font-bold text-[#2A1A14] hover:bg-[#F6EDE0] inline-flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                      <span>{t.events.registrationLink}</span>
+                    </a>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={full && !going}
+                  onClick={() => toggleEventRsvp(ev.id)}
+                  className={`w-full min-h-[48px] rounded-xl text-sm font-semibold border transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${
+                    going
+                      ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
+                      : full
+                      ? 'bg-[#E6D8C6] text-[#5A463B] border-[#E6D8C6]'
+                      : 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
+                  }`}
+                >
+                  {going ? t.events.rsvpConfirmed : full ? t.events.fullBadge : t.events.rsvpButton}
+                </button>
               </div>
-              <p className="text-xs text-[#7A675C]">
-                {t.events.locationLabel} {ev.location}
-              </p>
-              <p className="text-sm text-[#2A1A14]/90 leading-relaxed">{ev.description}</p>
-              <button
-                type="button"
-                onClick={() => toggleEventRsvp(ev.id)}
-                className={`w-full min-h-[48px] rounded-xl text-sm font-semibold border transition-colors ${
-                  going
-                    ? 'bg-[#C49A3F] text-[#2A1A14] border-[#C49A3F]'
-                    : 'bg-[#8E1B1B] text-white border-[#8E1B1B] hover:bg-[#6F1414]'
-                }`}
-              >
-                {going ? t.events.rsvpConfirmed : t.events.rsvpButton}
-              </button>
             </article>
           );
         })
@@ -251,8 +335,13 @@ export const ContestsScreen: React.FC = () => {
   const { contests, members, currentMember, submitContestEntry, toggleContestVote, setAuthModalOpen, showToast, t } = useApp();
   const [entryTitle, setEntryTitle] = useState('');
   const [entryNote, setEntryNote] = useState('');
-  const [entryPhoto, setEntryPhoto] = useState<string>(ASSETS.latteContest);
+  const [entryPhoto, setEntryPhoto] = useState<string>('');
   const [activeFormId, setActiveFormId] = useState<string | null>(null);
+
+  const visibleContests = useMemo(
+    () => contests.filter((c) => c.status !== 'draft'),
+    [contests]
+  );
 
   const handleEntryPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -268,42 +357,74 @@ export const ContestsScreen: React.FC = () => {
     }
   };
 
-  if (contests.length === 0) {
+  if (visibleContests.length === 0) {
     return <EmptyState title={t.contests.emptyTitle} description={t.contests.emptyDesc} />;
   }
 
   return (
     <div className="space-y-4">
-      {contests.map((ct) => {
+      {visibleContests.map((ct) => {
         const closed = isContestClosed(ct);
+        const notStarted = !closed && isContestNotStarted(ct);
+        const bannerSrc = ct.bannerImage || ct.bannerThumb;
         return (
           <section key={ct.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
-            <AppImage src={ct.bannerImage || ASSETS.latteContest} alt={ct.title} className="w-full h-44 object-cover" />
+            {bannerSrc && (
+              <AppImage src={bannerSrc} alt={ct.title} className="w-full h-44 object-cover" />
+            )}
             <div className="p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-[#8E1B1B] inline-flex items-center gap-1">
                   <Trophy className="w-4 h-4 text-[#C49A3F]" />
                   {ct.category}
                 </span>
-                <span className="text-[#7A675C] tabular-nums">
+                <div className="flex flex-wrap items-center gap-2 text-[#7A675C] tabular-nums">
+                  {ct.startDate && (
+                    <span>
+                      {t.contests.startDateLabel} {ct.startDate}
+                    </span>
+                  )}
                   {closed ? (
                     <span className="px-2 py-0.5 rounded-lg bg-[#8E1B1B]/10 text-[#8E1B1B] font-bold">
                       {t.contests.closedBadge}
                     </span>
+                  ) : notStarted ? (
+                    <span className="px-2 py-0.5 rounded-lg bg-[#FDF6E7] border border-[#C49A3F]/50 text-[#6F4F0F] font-bold">
+                      {t.contests.upcomingBadge}
+                    </span>
                   ) : (
-                    `${t.contests.deadlineLabel} ${ct.deadline}`
+                    <span>
+                      {t.contests.deadlineLabel} {ct.deadline}
+                    </span>
                   )}
-                </span>
+                </div>
               </div>
               <h2 className="font-heading text-lg font-bold text-[#2A1A14]">{ct.title}</h2>
-              <p className="text-sm text-[#2A1A14]/90">{ct.description}</p>
-              <p className="text-xs font-semibold text-[#8E1B1B] bg-[#F6EDE0] rounded-xl p-2.5">
-                {t.contests.prizeLabel} {ct.prize}
-              </p>
+              {ct.description && (
+                <p className="text-sm text-[#2A1A14]/90 leading-relaxed whitespace-pre-line">{ct.description}</p>
+              )}
+              {ct.prize?.trim() && (
+                <p className="text-xs font-semibold text-[#8E1B1B] bg-[#F6EDE0] rounded-xl p-2.5">
+                  {t.contests.prizeLabel} {ct.prize}
+                </p>
+              )}
+              {ct.rules?.trim() && (
+                <div className="rounded-xl bg-[#FDF6E7]/70 border border-[#C49A3F]/35 p-3 space-y-1">
+                  <div className="text-xs font-bold text-[#2A1A14] flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#8E1B1B]" />
+                    <span>{t.contests.rulesTitle}</span>
+                  </div>
+                  <p className="text-xs text-[#4A382E] leading-relaxed whitespace-pre-line">{ct.rules}</p>
+                </div>
+              )}
 
               {closed ? (
                 <div className="p-3 rounded-xl bg-[#F6EDE0] border border-[#E6D8C6] text-xs font-semibold text-[#7A675C] text-center">
                   {t.contests.votingClosedNotice}
+                </div>
+              ) : notStarted ? (
+                <div className="p-3 rounded-xl bg-[#FDF6E7] border border-[#C49A3F]/40 text-xs font-semibold text-[#6F4F0F] text-center">
+                  {t.contests.notStartedNotice}
                 </div>
               ) : (
                 <>
@@ -326,11 +447,11 @@ export const ContestsScreen: React.FC = () => {
                       onSubmit={async (e) => {
                         e.preventDefault();
                         if (!entryTitle.trim()) return;
-                        const ok = await submitContestEntry(ct.id, entryTitle, entryNote, entryPhoto || ASSETS.latteContest);
+                        const ok = await submitContestEntry(ct.id, entryTitle, entryNote, entryPhoto || undefined);
                         if (ok) {
                           setEntryTitle('');
                           setEntryNote('');
-                          setEntryPhoto(ASSETS.latteContest);
+                          setEntryPhoto('');
                           setActiveFormId(null);
                         }
                       }}
@@ -351,13 +472,15 @@ export const ContestsScreen: React.FC = () => {
                         className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
                       />
                       <div className="flex items-center gap-3">
-                        <img
-                          src={entryPhoto}
-                          alt="معاينة المشاركة"
-                          loading="lazy"
-                          decoding="async"
-                          className="w-14 h-14 rounded-xl object-cover border border-[#E6D8C6]"
-                        />
+                        {entryPhoto && (
+                          <img
+                            src={entryPhoto}
+                            alt="معاينة المشاركة"
+                            loading="lazy"
+                            decoding="async"
+                            className="w-14 h-14 rounded-xl object-cover border border-[#E6D8C6]"
+                          />
+                        )}
                         <label className="min-h-[44px] px-3 rounded-xl bg-white border border-[#E6D8C6] text-xs font-semibold text-[#8E1B1B] inline-flex items-center gap-1.5 cursor-pointer">
                           <ImagePlus className="w-4 h-4" />
                           <span>رفع صورة المشاركة</span>
@@ -400,7 +523,7 @@ export const ContestsScreen: React.FC = () => {
                           </div>
                           <button
                             type="button"
-                            disabled={closed}
+                            disabled={closed || notStarted}
                             onClick={() => toggleContestVote(ct.id, ent.id)}
                             className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 border disabled:opacity-50 disabled:cursor-not-allowed ${
                               voted
@@ -426,15 +549,15 @@ export const ContestsScreen: React.FC = () => {
 
 /* ================= LESSONS ================= */
 export const LessonsScreen: React.FC = () => {
-  const { lessons } = useApp();
+  const { lessons, t } = useApp();
   const visibleLessons = useMemo(() => lessons.filter((l) => l.status !== 'draft'), [lessons]);
   const [openId, setOpenId] = useState<string | null>(visibleLessons[0]?.id || null);
 
   if (visibleLessons.length === 0) {
     return (
       <EmptyState
-        title="لا توجد دروس منشورة حالياً"
-        description="ستضاف هنا الدروس التخصصية في الاستخلاص والتحميص ومعايرة الإسبريسو من إدارة المجتمع."
+        title={t.lessons.emptyTitle}
+        description={t.lessons.emptyDesc}
       />
     );
   }
@@ -443,6 +566,11 @@ export const LessonsScreen: React.FC = () => {
     <div className="space-y-3">
       {visibleLessons.map((les) => {
         const expanded = openId === les.id;
+        const blocks = parseLessonBodyBlocks(les.body);
+        const videoValid = Boolean(les.videoUrl && isValidLessonVideoUrl(les.videoUrl));
+        const videoProvider = videoValid ? getLessonVideoProvider(les.videoUrl) : null;
+        const coverSrc = les.photo || les.photoThumb;
+
         return (
           <article key={les.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden">
             <button
@@ -451,25 +579,96 @@ export const LessonsScreen: React.FC = () => {
               aria-expanded={expanded}
               className="w-full text-start p-4 flex items-start justify-between gap-3"
             >
-              <div>
-                <div className="text-xs text-[#8E1B1B] font-semibold flex items-center gap-1.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs text-[#8E1B1B] font-semibold flex items-center gap-1.5 flex-wrap">
                   <GraduationCap className="w-4 h-4 text-[#C49A3F]" />
                   <span>{les.level}</span>
                   <span>·</span>
-                  <span className="tabular-nums">{les.durationMin} دقائق قراءة</span>
+                  <span className="tabular-nums">
+                    {les.durationMin} {t.lessons.minutesUnit}
+                  </span>
                 </div>
                 <h3 className="font-heading text-base font-bold text-[#2A1A14] mt-1">{les.title}</h3>
-                <p className="text-xs text-[#7A675C] mt-1">إعداد: {les.instructor}</p>
+                {les.instructor && (
+                  <p className="text-xs text-[#7A675C] mt-1">
+                    {t.lessons.instructorLabel} {les.instructor}
+                  </p>
+                )}
               </div>
+              {les.photoThumb && !expanded && (
+                <AppImage
+                  src={les.photoThumb}
+                  alt={les.title}
+                  className="w-16 h-16 rounded-xl object-cover border border-[#E6D8C6] shrink-0"
+                />
+              )}
             </button>
             {expanded && (
-              <div className="px-4 pb-4 pt-1 border-t border-[#E6D8C6]/70 space-y-2.5 text-sm text-[#2A1A14] leading-relaxed">
-                <p className="text-xs text-[#7A675C] font-medium">{les.summary}</p>
-                {les.body.map((para, i) => (
-                  <p key={i} className="p-3 rounded-xl bg-[#F6EDE0]/60">
-                    {para}
+              <div className="px-4 pb-4 pt-2 border-t border-[#E6D8C6]/70 space-y-3 text-sm text-[#2A1A14] leading-relaxed">
+                {coverSrc && (
+                  <AppImage
+                    src={coverSrc}
+                    alt={les.title}
+                    className="w-full max-h-64 rounded-xl object-cover border border-[#E6D8C6]"
+                  />
+                )}
+                {les.summary && (
+                  <p className="text-xs text-[#5A463B] font-medium bg-[#FDF6E7] border border-[#C49A3F]/30 rounded-xl p-3">
+                    {les.summary}
                   </p>
-                ))}
+                )}
+                <div className="space-y-2.5">
+                  {blocks.map((block, i) => {
+                    if (block.type === 'heading') {
+                      return (
+                        <h4 key={i} className="font-heading text-sm font-bold text-[#8E1B1B] pt-1">
+                          {block.text}
+                        </h4>
+                      );
+                    }
+                    if (block.type === 'ul') {
+                      return (
+                        <ul key={i} className="list-disc list-inside space-y-1.5 p-3 rounded-xl bg-[#F6EDE0]/55 text-sm">
+                          {block.items.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      );
+                    }
+                    if (block.type === 'ol') {
+                      return (
+                        <ol key={i} className="list-decimal list-inside space-y-1.5 p-3 rounded-xl bg-[#F6EDE0]/55 text-sm">
+                          {block.items.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ol>
+                      );
+                    }
+                    return (
+                      <p key={i} className="p-3 rounded-xl bg-[#F6EDE0]/45">
+                        {block.text}
+                      </p>
+                    );
+                  })}
+                </div>
+                {videoValid && les.videoUrl && (
+                  <a
+                    href={les.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-bold hover:bg-[#3F2920] inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <PlayCircle className="w-4 h-4 text-[#C49A3F]" />
+                    <span>
+                      {videoProvider === 'youtube'
+                        ? t.lessons.watchOnYoutube
+                        : videoProvider === 'instagram'
+                        ? t.lessons.watchOnInstagram
+                        : t.lessons.watchVideo}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                  </a>
+                )}
               </div>
             )}
           </article>

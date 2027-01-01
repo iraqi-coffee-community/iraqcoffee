@@ -18,10 +18,10 @@ import {
   CafeType,
   GrinderType,
   IraqiGovernorate,
-  MemberLevel,
   SupplierCategory,
 } from '../../types';
 import { CropForm } from './CropForm';
+import { ContestForm, EventForm, LessonForm } from './EditorialForms';
 
 export type AdminCreateEntityKind =
   | 'cafe'
@@ -133,17 +133,8 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
   const [grinderBrand, setGrinderBrand] = useState('');
   const [grinderType, setGrinderType] = useState<GrinderType>('يدوية');
 
-  // Lesson fields
-  const [lessonLevel, setLessonLevel] = useState<MemberLevel>('مبتدئ');
-  const [durationMin, setDurationMin] = useState('10');
-  const [instructor, setInstructor] = useState('');
-  const [lessonBody, setLessonBody] = useState('');
-
-  // Event & Contest fields
-  const [dateStr, setDateStr] = useState(getBaghdadDateIso());
-  const [timeStr, setTimeStr] = useState('18:00');
-  const [contestCategory, setContestCategory] = useState<'لاتيه آرت' | 'وصفات تقطير' | 'إسبريسو'>('لاتيه آرت');
-  const [prize, setPrize] = useState('');
+  // Job shift date
+  const [dateStr, setDateStr] = useState('');
 
   // Job fields
   const [jobType, setJobType] = useState<'opening' | 'shift'>('opening');
@@ -162,7 +153,9 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
 
   useModalBackHandler(true, onClose, 'admin-unified-create');
 
-  const supportsDraft = ['cafe', 'supplier', 'roastery', 'lesson', 'event', 'job', 'market'].includes(kind);
+  const supportsDraft = ['cafe', 'supplier', 'roastery', 'job', 'market'].includes(kind);
+  const usesSelfContainedForm =
+    kind === 'crop' || kind === 'lesson' || kind === 'event' || kind === 'contest';
 
   const handleImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -176,9 +169,9 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
       roastery: 'roastery',
       crop: 'crop',
       recipe: 'recipe',
-      grinder: 'recipe',
-      lesson: 'post',
-      event: 'post',
+      grinder: 'grinder',
+      lesson: 'lesson',
+      event: 'event',
       contest: 'contest',
       job: 'post',
       offer: 'cafe',
@@ -325,40 +318,6 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
           photo: photo || undefined,
           addedByMemberId: firebaseUser?.uid || '',
         });
-      } else if (kind === 'lesson') {
-        const paragraphs = lessonBody
-          .split('\n')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        ok = await adminCreateLesson({
-          title: name.trim(),
-          level: lessonLevel,
-          durationMin: Number(durationMin) || 10,
-          instructor: instructor.trim(),
-          summary: about.trim(),
-          body: paragraphs.length > 0 ? paragraphs : [about.trim()],
-          status: publishMode === 'draft' ? 'draft' : 'published',
-        });
-      } else if (kind === 'event') {
-        ok = await adminCreateEvent({
-          title: name.trim(),
-          date: dateStr,
-          time: timeStr,
-          governorate,
-          location: address.trim(),
-          description: about.trim(),
-          status: publishMode === 'draft' ? 'draft' : 'published',
-        });
-      } else if (kind === 'contest') {
-        ok = await adminCreateContest({
-          title: name.trim(),
-          category: contestCategory,
-          prize: prize.trim(),
-          deadline: dateStr,
-          description: about.trim(),
-          bannerImage: photo || undefined,
-          active: true,
-        });
       } else if (kind === 'job') {
         ok = await addJob({
           authorId: firebaseUser?.uid || '',
@@ -459,11 +418,11 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
         </div>
 
         <div className="space-y-3 border-t border-[#E6D8C6] pt-3">
-          {/* Primary title / name (Crop uses the unified CropForm with its own name & action buttons) */}
-          {kind !== 'crop' && (
+          {/* Primary title / name (Crop, Lesson, Event, Contest use their dedicated self-contained forms) */}
+          {!usesSelfContainedForm && (
             <div>
               <label className="block text-xs font-semibold text-[#2A1A14] mb-1">
-                {kind === 'offer' || kind === 'event' || kind === 'contest' || kind === 'lesson' || kind === 'job' || kind === 'recipe' || kind === 'market'
+                {kind === 'offer' || kind === 'job' || kind === 'recipe' || kind === 'market'
                   ? 'العنوان *'
                   : 'الاسم *'}
               </label>
@@ -861,50 +820,46 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
             </div>
           )}
 
-          {/* LESSON FORM */}
+          {/* LESSON FORM — Unified full LessonForm */}
           {kind === 'lesson' && (
-            <>
-              <div className="grid grid-cols-3 gap-2">
-                <select value={lessonLevel} onChange={(e) => setLessonLevel(e.target.value as MemberLevel)} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm">
-                  {(['مبتدئ', 'متمرس', 'محترف', 'خبير'] as const).map((lv) => <option key={lv} value={lv}>{lv}</option>)}
-                </select>
-                <input type="number" value={durationMin} onChange={(e) => setDurationMin(e.target.value)} placeholder="المدة بالدقائق" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={instructor} onChange={(e) => setInstructor(e.target.value)} placeholder="المحاضر" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-              </div>
-              <input type="text" value={about} onChange={(e) => setAbout(e.target.value)} placeholder="ملخص الدرس" className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-              <textarea rows={4} value={lessonBody} onChange={(e) => setLessonBody(e.target.value)} placeholder="فقرات الدرس (كل فقرة بسطر)" className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm" />
-            </>
+            <LessonForm
+              mode="create"
+              onSubmit={async (payload) => {
+                const ok = await adminCreateLesson(payload);
+                if (ok) onClose();
+                return ok;
+              }}
+              onCancel={onClose}
+              onError={(msg) => showToast(msg, 'error')}
+            />
           )}
 
-          {/* EVENT FORM */}
+          {/* EVENT FORM — Unified full EventForm */}
           {kind === 'event' && (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                <input type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <input type="text" value={timeStr} onChange={(e) => setTimeStr(e.target.value)} placeholder="الوقت" className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-                <select value={governorate} onChange={(e) => setGovernorate(e.target.value as IraqiGovernorate)} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm">
-                  {IRAQI_GOVERNORATES.map((g) => <option key={g} value={g}>{g}</option>)}
-                </select>
-              </div>
-              <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="المكان / العنوان" className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-              <textarea rows={3} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="تفاصيل الفعالية" className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm" />
-            </>
+            <EventForm
+              mode="create"
+              onSubmit={async (payload) => {
+                const ok = await adminCreateEvent(payload);
+                if (ok) onClose();
+                return ok;
+              }}
+              onCancel={onClose}
+              onError={(msg) => showToast(msg, 'error')}
+            />
           )}
 
-          {/* CONTEST FORM */}
+          {/* CONTEST FORM — Unified full ContestForm */}
           {kind === 'contest' && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <select value={contestCategory} onChange={(e) => setContestCategory(e.target.value as 'لاتيه آرت' | 'وصفات تقطير' | 'إسبريسو')} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm">
-                  <option value="لاتيه آرت">لاتيه آرت</option>
-                  <option value="وصفات تقطير">وصفات تقطير</option>
-                  <option value="إسبريسو">إسبريسو</option>
-                </select>
-                <input type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} className="min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-              </div>
-              <input type="text" value={prize} onChange={(e) => setPrize(e.target.value)} placeholder="الجائزة" className="w-full min-h-[42px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm" />
-              <textarea rows={3} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="شروط ووصف المسابقة" className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm" />
-            </>
+            <ContestForm
+              mode="create"
+              onSubmit={async (payload) => {
+                const ok = await adminCreateContest(payload);
+                if (ok) onClose();
+                return ok;
+              }}
+              onCancel={onClose}
+              onError={(msg) => showToast(msg, 'error')}
+            />
           )}
 
           {/* JOB FORM */}
@@ -967,8 +922,8 @@ export const AdminUnifiedCreateModal: React.FC<AdminUnifiedCreateModalProps> = (
           )}
         </div>
 
-        {/* Footer Actions: Draft or Publish (hidden when CropForm renders its own actions) */}
-        {kind !== 'crop' && (
+        {/* Footer Actions: Draft or Publish (hidden when self-contained form renders its own actions) */}
+        {!usesSelfContainedForm && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E6D8C6]">
             <button
               type="button"
