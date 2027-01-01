@@ -61,6 +61,7 @@ export default defineConfig(() => {
         injectManifest: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**'],
         },
         devOptions: {
           enabled: process.env.DISABLE_HMR !== 'true',
@@ -82,6 +83,23 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+        },
+      },
+      // Privacy safeguard: always strip dist/assets/aistudio if chat attachments reappear under public/
+      {
+        name: 'strip-private-aistudio-assets',
+        apply: 'build',
+        writeBundle(): void {
+          const distAistudio = path.resolve(__dirname, 'dist/assets/aistudio');
+          if (fs.existsSync(distAistudio)) {
+            fs.rmSync(distAistudio, {recursive: true, force: true});
+          }
+        },
+        closeBundle(): void {
+          const distAistudio = path.resolve(__dirname, 'dist/assets/aistudio');
+          if (fs.existsSync(distAistudio)) {
+            fs.rmSync(distAistudio, {recursive: true, force: true});
           }
         },
       },

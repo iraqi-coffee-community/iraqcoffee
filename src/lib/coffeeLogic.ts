@@ -1547,11 +1547,11 @@ export function getCropProcessGroups(process?: string | null): CropProcessGroup[
   if (/عسل|هوني|\bhoney\b|pulped[\s-]*natural/i.test(norm)) {
     groups.push('عسلية');
   }
-  if (/لا\s*هوائ|انيروب|انايروب|anaerobic/i.test(norm)) {
+  if (/لا\s*هوائ|نقع\s*كربون|تخمير\s*كربون|كربون[ي]?|انيروب|انايروب|anaerobic|carbonic|\bcm\b/i.test(norm)) {
     groups.push('لاهوائية');
   }
   if (
-    /مشترك|منقوع|منكه|معطر|كو[\s-]*فيرمنت|مخمر[ه]?\s+مع|تخمير\s*(?:بال|ب)?فواك|co[\s-]?ferment|\binfused\b|flavou?red/i.test(
+    /مشترك|تخمير\s+مع|مستخلص|منقوع|منكه|معطر|كو[\s-]*فيرمنت|مخمر[ه]?\s+مع|تخمير\s*(?:بال|ب)?فواك|cherry\s*madness|co[\s-]?ferment|\binfused\b|flavou?red/i.test(
       norm
     )
   ) {

@@ -306,7 +306,10 @@ test('getCropProcessGroups groups processes into 7 categories with multi-group s
   assert.deepEqual(getCropProcessGroups('طبيعية بالتخمير المشترك (خوخ)'), ['طبيعية/مجففة', 'تخمير مشترك']);
   assert.deepEqual(getCropProcessGroups('مغسولة منزوعة الكافيين'), ['مغسولة', 'منزوعة الكافيين']);
   assert.deepEqual(getCropProcessGroups('ديكاف قصب السكر'), ['منزوعة الكافيين']);
-  assert.deepEqual(getCropProcessGroups('تخمير كربوني'), ['أخرى']);
+  assert.deepEqual(getCropProcessGroups('تخمير مع مستخلص الفراولة'), ['تخمير مشترك']);
+  assert.ok(getCropProcessGroups('Cherry Madness CM').includes('تخمير مشترك'));
+  assert.deepEqual(getCropProcessGroups('نقع كربوني'), ['لاهوائية']);
+  assert.deepEqual(getCropProcessGroups('تخمير كربوني'), ['لاهوائية']);
   assert.deepEqual(getCropProcessGroups('صدمة حرارية'), ['أخرى']);
   assert.deepEqual(getCropProcessGroups(''), []);
   assert.deepEqual(getCropProcessGroups(undefined), []);
@@ -314,7 +317,10 @@ test('getCropProcessGroups groups processes into 7 categories with multi-group s
   const crops: Crop[] = [
     { id: 'c1', roasteryId: 'r1', name: 'إثيوبيا', process: 'مجففة لاهوائية', available: true },
     { id: 'c2', roasteryId: 'r1', name: 'كولومبيا', process: 'مغسولة منزوعة الكافيين', available: true },
-    { id: 'c3', roasteryId: 'r1', name: 'بنما', process: 'تخمير كربوني', available: true },
+    { id: 'c3', roasteryId: 'r1', name: 'بنما', process: 'صدمة حرارية', available: true },
+    { id: 'c4', roasteryId: 'r1', name: 'فراولة', process: 'تخمير مع مستخلص الفراولة', available: true },
+    { id: 'c5', roasteryId: 'r1', name: 'شيري مادنس', process: 'Cherry Madness CM', available: true },
+    { id: 'c6', roasteryId: 'r1', name: 'كربوني', process: 'نقع كربوني', available: true },
   ];
 
   // Multi-group crop appears under BOTH طبيعية/مجففة and لاهوائية, with original text preserved
@@ -323,8 +329,12 @@ test('getCropProcessGroups groups processes into 7 categories with multi-group s
   assert.equal(naturalRes[0].process, 'مجففة لاهوائية');
 
   const anaerobicRes = filterAndSortCrops(crops, { process: 'لاهوائية' });
-  assert.deepEqual(anaerobicRes.map((c) => c.id), ['c1']);
-  assert.equal(anaerobicRes[0].process, 'مجففة لاهوائية');
+  assert.ok(anaerobicRes.some((c) => c.id === 'c1'));
+  assert.ok(anaerobicRes.some((c) => c.id === 'c6'));
+  assert.equal(anaerobicRes.find((c) => c.id === 'c1')?.process, 'مجففة لاهوائية');
+
+  const coFermentRes = filterAndSortCrops(crops, { process: 'تخمير مشترك' });
+  assert.deepEqual(coFermentRes.map((c) => c.id), ['c4', 'c5']);
 
   const decafRes = filterAndSortCrops(crops, { process: 'منزوعة الكافيين' });
   assert.deepEqual(decafRes.map((c) => c.id), ['c2']);
@@ -334,6 +344,20 @@ test('getCropProcessGroups groups processes into 7 categories with multi-group s
 
   const otherRes = filterAndSortCrops(crops, { process: 'أخرى' });
   assert.deepEqual(otherRes.map((c) => c.id), ['c3']);
+});
+
+test('Privacy & Admin UX guards: public/assets/aistudio removed/ignored/stripped and Ton Bon pin card waits for data load', () => {
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'public/assets/aistudio')), false);
+  const gitignore = fs.readFileSync(path.resolve(process.cwd(), '.gitignore'), 'utf8');
+  assert.match(gitignore, /^public\/assets\/aistudio\/$/m);
+  const viteCfg = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
+  assert.match(viteCfg, /dist\/assets\/aistudio/);
+  assert.match(viteCfg, /globIgnores:.*assets\/aistudio/);
+  const adminSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/screens/AdminScreen.tsx'), 'utf8');
+  assert.match(
+    adminSrc,
+    /canShowTonBonPinCard\s*=\s*adminProfile\.isSuperAdmin\s*&&\s*authReady\s*&&\s*hasLoadedData\s*&&\s*!dataLoading\s*&&\s*!isRefreshing\s*&&\s*tonBonPinStatus\.needsPin/
+  );
 });
 
 test('serializePublicCrop emits producer, cupScore, https-only photos (max 4), and createdAt while omitting empty values', () => {

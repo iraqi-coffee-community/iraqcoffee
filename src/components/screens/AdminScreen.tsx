@@ -261,6 +261,10 @@ const PlaceSubscriptionRow: React.FC<{
 
 export const AdminScreen: React.FC = () => {
   const {
+    authReady,
+    dataLoading,
+    hasLoadedData,
+    isRefreshing,
     roleMode,
     isAdminUser,
     adminProfile,
@@ -378,6 +382,13 @@ export const AdminScreen: React.FC = () => {
     () => evaluateTonBonPinStatus(roasteries, suppliers, selectedTonBonSupplierId),
     [roasteries, suppliers, selectedTonBonSupplierId]
   );
+  const canShowTonBonPinCard =
+    adminProfile.isSuperAdmin &&
+    authReady &&
+    hasLoadedData &&
+    !dataLoading &&
+    !isRefreshing &&
+    tonBonPinStatus.needsPin;
 
   // TonBon & Content state (strictly by doc ID or official sponsor flag)
   const tonbon =
@@ -799,8 +810,8 @@ export const AdminScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Rule 10ز: Super Admin only "تثبيت سجلي طن بن" button (visible ONLY when stored Firestore fields are missing) */}
-      {adminProfile.isSuperAdmin && tonBonPinStatus.needsPin && (
+      {/* Rule 10ز: Super Admin only "تثبيت سجلي طن بن" button (visible ONLY after data finishes loading & stored fields are missing) */}
+      {canShowTonBonPinCard && (
         <div
           data-testid="admin-pin-tonbon-card"
           className="rounded-2xl border border-[#C49A3F] bg-[#FDF6E7] p-4 space-y-3 text-xs text-[#2A1A14]"
