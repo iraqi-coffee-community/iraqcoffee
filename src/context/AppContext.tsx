@@ -109,6 +109,7 @@ import {
   deleteRecipeInCloud,
   deleteRoasteryInCloud,
   deleteSupplierPostInCloud,
+  fetchAdminHeavyData,
   fetchAuthenticatedData,
   fetchCachedPublicEndpoint,
   fetchMemberPlaceStampsForAdminInCloud,
@@ -702,8 +703,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const sentSubRemindersRef = useRef<Set<string>>(new Set());
   const firebaseUserRef = useRef<User | null>(null);
   const adminProfileRef = useRef<AdminAccessProfile>(EMPTY_ADMIN_PROFILE);
+  const routeRef = useRef<ScreenRoute>(route);
+  const adminHeavyLoadedForUidRef = useRef<string | null>(null);
   firebaseUserRef.current = firebaseUser;
   adminProfileRef.current = adminProfile;
+  routeRef.current = route;
 
   // Keep owner/admin extra records & private contact caches so public onSnapshot updates merge without losing them
   const extraRoasteriesRef = useRef<Roastery[]>([]);
@@ -836,7 +840,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let nextSuppliers = pub.suppliers;
 
         if (user) {
-          const priv = await fetchAuthenticatedData(user.uid, profile);
+          const isOnAdminRoute = routeRef.current.name === 'admin';
+          const priv = await fetchAuthenticatedData(user.uid, profile, {
+            includeAdminHeavyData: isOnAdminRoute && profile.isAdmin,
+            includeCommunityDetails: false,
+          });
 
           const nextPrivCache = new Map<string, { phone: string; email?: string; consentTonBonContact: boolean }>();
           priv.members.forEach((m) => {
@@ -853,14 +861,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           extraMarketRef.current = priv.extraMarketListings;
           extraCafesRef.current = priv.extraCafes;
           extraSuppliersRef.current = priv.extraSuppliers;
-          cafePrivatePhonesRef.current = priv.cafePrivatePhones;
-          supplierPrivatePhonesRef.current = priv.supplierPrivatePhones;
+
+          const hasExistingHeavyForUser = adminHeavyLoadedForUidRef.current === user.uid;
+          if (priv.adminHeavyLoaded) {
+            adminHeavyLoadedForUidRef.current = user.uid;
+            cafePrivatePhonesRef.current = priv.cafePrivatePhones;
+            supplierPrivatePhonesRef.current = priv.supplierPrivatePhones;
+          } else if (!hasExistingHeavyForUser) {
+            cafePrivatePhonesRef.current = {};
+            supplierPrivatePhonesRef.current = {};
+          }
+          const activeCafePrivatePhones = priv.adminHeavyLoaded
+            ? priv.cafePrivatePhones
+            : cafePrivatePhonesRef.current;
+          const activeSupplierPrivatePhones = priv.adminHeavyLoaded
+            ? priv.supplierPrivatePhones
+            : supplierPrivatePhonesRef.current;
 
           setMembers(priv.members);
           setOwnMemberExists(priv.ownMemberExists);
           setBlockedUserIds(priv.blockedUserIds);
-          setPosts(priv.posts);
-          setQuestions(priv.questions);
+          if (priv.communityDetailsLoaded) {
+            setPosts(priv.posts);
+            setQuestions(priv.questions);
+          } else {
+            setPosts((prev) => {
+              if (prev.length === 0) return priv.posts;
+              const prevById = new Map(prev.map((p) => [p.id, p]));
+              return priv.posts.map((p) => {
+                const existing = prevById.get(p.id);
+                return existing
+                  ? { ...p, likes: existing.likes, comments: existing.comments }
+                  : p;
+              });
+            });
+            setQuestions((prev) => {
+              if (prev.length === 0) return priv.questions;
+              const prevById = new Map(prev.map((q) => [q.id, q]));
+              return priv.questions.map((q) => {
+                const existing = prevById.get(q.id);
+                return existing ? { ...q, answers: existing.answers } : q;
+              });
+            });
+          }
           setExpertRequests(priv.expertRequests);
           setJobs(priv.jobs);
           setSalaries(priv.salaries);
@@ -872,21 +915,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setReports(priv.reports);
           setPremiumRequests(priv.premiumRequests);
           setOwnershipClaims(priv.ownershipClaims);
-          setPlaceAuditLogs(priv.placeAuditLogs);
-          setVisitVerifications(priv.visitVerifications);
+          if (priv.adminHeavyLoaded || !hasExistingHeavyForUser) {
+            setPlaceAuditLogs(priv.placeAuditLogs);
+          }
+          if (priv.adminHeavyLoaded) {
+            setVisitVerifications(priv.visitVerifications);
+          } else if (hasExistingHeavyForUser) {
+            setVisitVerifications((prev) => mergeById(prev, priv.visitVerifications));
+          } else {
+            setVisitVerifications(priv.visitVerifications);
+          }
           setAdminStaff(priv.adminStaff);
 
           // Owner/manager & admin Firestore records override CDN-cached public entries so edits & management tools show immediately
           nextRoasteries = mergePublicAndMemberRoasteries(pub.roasteries, priv.extraRoasteries);
           nextCrops = mergeById(pub.crops, priv.draftCrops);
           nextMarket = mergeById(pub.marketListings, priv.extraMarketListings);
-          nextCafes = mergePublicAndMemberCafes(pub.cafes, priv.extraCafes, priv.cafePrivatePhones);
+          nextCafes = mergePublicAndMemberCafes(pub.cafes, priv.extraCafes, activeCafePrivatePhones);
           nextSuppliers = mergePublicAndMemberSuppliers(
             pub.suppliers,
             priv.extraSuppliers,
-            priv.supplierPrivatePhones
+            activeSupplierPrivatePhones
           );
         } else {
+          adminHeavyLoadedForUidRef.current = null;
           memberPrivateCacheRef.current = new Map();
           extraRoasteriesRef.current = [];
           extraMarketRef.current = [];
@@ -1093,6 +1145,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     return () => unsub();
   }, [authReady, firebaseUser, route.name]);
+
+  // Lazy-load heavy admin collections ONLY when an authorized admin opens the Admin panel
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !adminProfile.isAdmin || route.name !== 'admin') return;
+    if (adminHeavyLoadedForUidRef.current === firebaseUser.uid) return;
+    let cancelled = false;
+    const targetUid = firebaseUser.uid;
+    void fetchAdminHeavyData(targetUid, adminProfile)
+      .then((heavy) => {
+        if (cancelled || firebaseUserRef.current?.uid !== targetUid) return;
+        adminHeavyLoadedForUidRef.current = targetUid;
+        cafePrivatePhonesRef.current = heavy.cafePrivatePhones;
+        supplierPrivatePhonesRef.current = heavy.supplierPrivatePhones;
+        setPlaceAuditLogs(heavy.placeAuditLogs);
+        setVisitVerifications((prev) => mergeById(prev, heavy.visitVerifications));
+        if (Object.keys(heavy.cafePrivatePhones).length > 0) {
+          setCafes((prev) =>
+            prev.map((c) =>
+              heavy.cafePrivatePhones[c.id] ? { ...c, ownerPhone: heavy.cafePrivatePhones[c.id] } : c
+            )
+          );
+        }
+        if (Object.keys(heavy.supplierPrivatePhones).length > 0) {
+          setSuppliers((prev) =>
+            prev.map((s) =>
+              heavy.supplierPrivatePhones[s.id]
+                ? { ...s, ownerPhone: heavy.supplierPrivatePhones[s.id] }
+                : s
+            )
+          );
+        }
+      })
+      .catch((err) => {
+        console.error('Admin heavy data load failed:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, adminProfile, route.name]);
 
   // Refetch on visibilitychange, pageshow, focus, and online if > 60s elapsed since last fetch
   useEffect(() => {

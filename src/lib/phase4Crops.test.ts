@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  CROP_PROCESS_GROUPS,
   buildCleanCropPayload,
   filterAndSortCrops,
   formatCropCupScore,
   formatCropSuitableForLabel,
   getCropGalleryImages,
+  getCropProcessGroups,
   moveCropGalleryItem,
   removeCropGalleryItem,
   sanitizeCropPhotosList,
@@ -251,6 +253,87 @@ test('filterAndSortCrops filters by usage/origin/process/availableOnly and ALWAY
     ethiopiaWashed.map((c) => c.id),
     ['avail_expensive', 'sold_cheap']
   );
+
+  // Usage filter: selecting 'فلتر' also includes 'أومني' (فلتر وإسبريسو) crops
+  const filterMatches = filterAndSortCrops(sample, { suitableFor: 'فلتر' });
+  assert.deepEqual(
+    filterMatches.map((c) => c.id),
+    ['avail_mid', 'avail_expensive', 'sold_newest', 'sold_cheap']
+  );
+});
+
+test('filterAndSortCrops includes أومني (فلتر وإسبريسو) when filtering by فلتر or إسبريسو', () => {
+  const crops: Crop[] = [
+    { id: 'c_filter', roasteryId: 'r1', name: 'فلتر صافي', suitableFor: 'فلتر', available: true },
+    { id: 'c_espresso', roasteryId: 'r1', name: 'إسبريسو صافي', suitableFor: 'إسبريسو', available: true },
+    { id: 'c_omni', roasteryId: 'r1', name: 'للاثنين', suitableFor: 'أومني', available: true },
+    { id: 'c_none', roasteryId: 'r1', name: 'بدون استخدام', available: true },
+  ];
+
+  assert.deepEqual(
+    filterAndSortCrops(crops, { suitableFor: 'فلتر' }).map((c) => c.id),
+    ['c_filter', 'c_omni']
+  );
+  assert.deepEqual(
+    filterAndSortCrops(crops, { suitableFor: 'إسبريسو' }).map((c) => c.id),
+    ['c_espresso', 'c_omni']
+  );
+  assert.deepEqual(
+    filterAndSortCrops(crops, { suitableFor: 'أومني' }).map((c) => c.id),
+    ['c_omni']
+  );
+  assert.deepEqual(
+    filterAndSortCrops(crops, { suitableFor: '' }).map((c) => c.id),
+    ['c_filter', 'c_espresso', 'c_omni', 'c_none']
+  );
+});
+
+test('getCropProcessGroups groups processes into 7 categories with multi-group support without altering crop.process text', () => {
+  assert.deepEqual(Array.from(CROP_PROCESS_GROUPS), [
+    'طبيعية/مجففة',
+    'مغسولة',
+    'عسلية',
+    'لاهوائية',
+    'تخمير مشترك',
+    'منزوعة الكافيين',
+    'أخرى',
+  ]);
+
+  assert.deepEqual(getCropProcessGroups('مجففة لاهوائية'), ['طبيعية/مجففة', 'لاهوائية']);
+  assert.deepEqual(getCropProcessGroups('طبيعية'), ['طبيعية/مجففة']);
+  assert.deepEqual(getCropProcessGroups('مغسولة'), ['مغسولة']);
+  assert.deepEqual(getCropProcessGroups('عسلية سوداء لاهوائية'), ['عسلية', 'لاهوائية']);
+  assert.deepEqual(getCropProcessGroups('طبيعية بالتخمير المشترك (خوخ)'), ['طبيعية/مجففة', 'تخمير مشترك']);
+  assert.deepEqual(getCropProcessGroups('مغسولة منزوعة الكافيين'), ['مغسولة', 'منزوعة الكافيين']);
+  assert.deepEqual(getCropProcessGroups('ديكاف قصب السكر'), ['منزوعة الكافيين']);
+  assert.deepEqual(getCropProcessGroups('تخمير كربوني'), ['أخرى']);
+  assert.deepEqual(getCropProcessGroups('صدمة حرارية'), ['أخرى']);
+  assert.deepEqual(getCropProcessGroups(''), []);
+  assert.deepEqual(getCropProcessGroups(undefined), []);
+
+  const crops: Crop[] = [
+    { id: 'c1', roasteryId: 'r1', name: 'إثيوبيا', process: 'مجففة لاهوائية', available: true },
+    { id: 'c2', roasteryId: 'r1', name: 'كولومبيا', process: 'مغسولة منزوعة الكافيين', available: true },
+    { id: 'c3', roasteryId: 'r1', name: 'بنما', process: 'تخمير كربوني', available: true },
+  ];
+
+  // Multi-group crop appears under BOTH طبيعية/مجففة and لاهوائية, with original text preserved
+  const naturalRes = filterAndSortCrops(crops, { process: 'طبيعية/مجففة' });
+  assert.deepEqual(naturalRes.map((c) => c.id), ['c1']);
+  assert.equal(naturalRes[0].process, 'مجففة لاهوائية');
+
+  const anaerobicRes = filterAndSortCrops(crops, { process: 'لاهوائية' });
+  assert.deepEqual(anaerobicRes.map((c) => c.id), ['c1']);
+  assert.equal(anaerobicRes[0].process, 'مجففة لاهوائية');
+
+  const decafRes = filterAndSortCrops(crops, { process: 'منزوعة الكافيين' });
+  assert.deepEqual(decafRes.map((c) => c.id), ['c2']);
+
+  const washedRes = filterAndSortCrops(crops, { process: 'مغسولة' });
+  assert.deepEqual(washedRes.map((c) => c.id), ['c2']);
+
+  const otherRes = filterAndSortCrops(crops, { process: 'أخرى' });
+  assert.deepEqual(otherRes.map((c) => c.id), ['c3']);
 });
 
 test('serializePublicCrop emits producer, cupScore, https-only photos (max 4), and createdAt while omitting empty values', () => {

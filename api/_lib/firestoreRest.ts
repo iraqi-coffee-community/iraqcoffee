@@ -19,43 +19,95 @@ interface FirestoreFieldFilter {
 }
 
 /**
- * Executes an anonymous public Firestore REST `runQuery` matching `firestore.rules` `allow list` constraints.
+ * Executes an anonymous public Firestore REST `runQuery` matching `firestore.rules` `allow list` constraints,
+ * automatically paginating in batches of `pageSize` (default 500) until the end of the collection so large
+ * collections (e.g. cafes, cafe_ratings) are never truncated.
+ * Uses only built-in single-field indexes (`__name__` for EQUAL/IN, `[fieldPath, __name__]` for range ops).
  * ZERO Admin SDK, ZERO secrets, ZERO private collections.
  */
 export async function runPublicFirestoreQuery(
   collectionId: string,
   fieldFilter: FirestoreFieldFilter,
-  limit = 500,
-  fetchImpl: typeof fetch = fetch
+  pageSize = 500,
+  fetchImpl: typeof fetch = fetch,
+  maxPages = 50
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
   const url = `${getFirestoreRestBaseUrl()}:runQuery`;
-  const resp = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      structuredQuery: {
-        from: [{ collectionId }],
-        where: { fieldFilter },
-        limit,
-      },
-    }),
-  });
-
-  if (!resp.ok) {
-    throw new Error(`FIRESTORE_REST_${resp.status}`);
-  }
-
-  const rows = (await resp.json()) as Array<{
-    document?: { name?: string; fields?: Record<string, unknown> };
-  }>;
+  const effectivePageSize = Math.max(1, Math.floor(pageSize));
+  const effectiveMaxPages = Math.max(1, Math.floor(maxPages));
+  const isRangeOp =
+    fieldFilter.op === 'GREATER_THAN' || fieldFilter.op === 'GREATER_THAN_OR_EQUAL';
+  const orderBy = isRangeOp
+    ? [
+        { field: { fieldPath: fieldFilter.field.fieldPath }, direction: 'ASCENDING' },
+        { field: { fieldPath: '__name__' }, direction: 'ASCENDING' },
+      ]
+    : [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }];
 
   const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
-  for (const row of rows) {
-    if (row.document) {
-      const decoded = decodeFirestoreDocument(row.document);
-      if (decoded && decoded.id) docs.push(decoded);
+  const seenIds = new Set<string>();
+  let cursorValues: Array<Record<string, unknown>> | null = null;
+  let lastCursorName: string | null = null;
+
+  for (let page = 0; page < effectiveMaxPages; page++) {
+    const structuredQuery: Record<string, unknown> = {
+      from: [{ collectionId }],
+      where: { fieldFilter },
+      orderBy,
+      limit: effectivePageSize,
+    };
+    if (cursorValues) {
+      structuredQuery.startAt = {
+        values: cursorValues,
+        before: false,
+      };
     }
+
+    const resp = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ structuredQuery }),
+    });
+
+    if (!resp.ok) {
+      throw new Error(`FIRESTORE_REST_${resp.status}`);
+    }
+
+    const rows = (await resp.json()) as Array<{
+      document?: { name?: string; fields?: Record<string, unknown> };
+    }>;
+
+    let pageDocsCount = 0;
+    let lastDoc: { name?: string; fields?: Record<string, unknown> } | null = null;
+
+    for (const row of rows) {
+      if (row.document) {
+        pageDocsCount++;
+        lastDoc = row.document;
+        const decoded = decodeFirestoreDocument(row.document);
+        if (decoded && decoded.id && !seenIds.has(decoded.id)) {
+          seenIds.add(decoded.id);
+          docs.push(decoded);
+        }
+      }
+    }
+
+    if (pageDocsCount < effectivePageSize) break;
+    if (!lastDoc || typeof lastDoc.name !== 'string' || !lastDoc.name) break;
+    if (lastDoc.name === lastCursorName) break;
+
+    if (isRangeOp) {
+      const rawFieldVal = lastDoc.fields?.[fieldFilter.field.fieldPath] as
+        | Record<string, unknown>
+        | undefined;
+      if (!rawFieldVal) break;
+      cursorValues = [rawFieldVal, { referenceValue: lastDoc.name }];
+    } else {
+      cursorValues = [{ referenceValue: lastDoc.name }];
+    }
+    lastCursorName = lastDoc.name;
   }
+
   return docs;
 }
 

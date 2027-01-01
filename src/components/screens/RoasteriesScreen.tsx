@@ -25,6 +25,7 @@ import { useApp } from '../../context/AppContext';
 import { GeoCoords, isValidIraqCoords } from '../../config/mapConfig';
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import {
+  CROP_PROCESS_GROUPS,
   CropSortBy,
   filterAndSortCrops,
   formatCropCupScore,
@@ -207,13 +208,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
     [allPublishedCrops]
   );
 
-  const allCropProcesses = useMemo(
-    () =>
-      Array.from(
-        new Set(allPublishedCrops.map((c) => (c.process || '').trim()).filter(Boolean))
-      ).sort((a, b) => a.localeCompare(b, 'ar')),
-    [allPublishedCrops]
-  );
+  const allCropProcesses = useMemo(() => Array.from(CROP_PROCESS_GROUPS), []);
 
   const filteredAllCrops = useMemo(
     () =>
@@ -1093,9 +1088,7 @@ export const RoasteriesScreen: React.FC<{ initialRoasteryId?: string; initialCro
             const roasteryOrigins = Array.from(
               new Set(roasteryCrops.map((c) => (c.origin || '').trim()).filter(Boolean))
             ).sort((a, b) => a.localeCompare(b, 'ar'));
-            const roasteryProcesses = Array.from(
-              new Set(roasteryCrops.map((c) => (c.process || '').trim()).filter(Boolean))
-            ).sort((a, b) => a.localeCompare(b, 'ar'));
+            const roasteryProcesses = Array.from(CROP_PROCESS_GROUPS);
             const displayedRoasteryCrops = filterAndSortCrops(roasteryCrops, {
               suitableFor: cropSuitableFilter,
               origin: cropOriginFilter,

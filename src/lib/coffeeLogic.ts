@@ -1502,6 +1502,76 @@ export function buildCleanCropPayload(
 
 export type CropSortBy = 'newest' | 'price_asc' | 'price_desc';
 
+export const CROP_PROCESS_GROUPS = [
+  'طبيعية/مجففة',
+  'مغسولة',
+  'عسلية',
+  'لاهوائية',
+  'تخمير مشترك',
+  'منزوعة الكافيين',
+  'أخرى',
+] as const;
+
+export type CropProcessGroup = (typeof CROP_PROCESS_GROUPS)[number];
+
+const CROP_PROCESS_GROUP_SET = new Set<string>(CROP_PROCESS_GROUPS);
+
+function normalizeCropProcessText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي');
+}
+
+/**
+ * Classifies a crop's raw `process` text into one or more filter groups.
+ * Used for filtering ONLY — never modifies stored or displayed `crop.process` text.
+ * A single crop can match multiple groups (e.g. "مجففة لاهوائية" -> ['طبيعية/مجففة', 'لاهوائية']).
+ */
+export function getCropProcessGroups(process?: string | null): CropProcessGroup[] {
+  if (!process) return [];
+  const norm = normalizeCropProcessText(process);
+  if (!norm) return [];
+
+  const groups: CropProcessGroup[] = [];
+
+  if (/طبيعي|مجفف|تجفيف|جاف|ناشرال|ناتشورال|ناتشرال|\bnatural\b|\bdry\b|sun[\s-]*dried/i.test(norm)) {
+    groups.push('طبيعية/مجففة');
+  }
+  if (/مغسول|غسيل|غسل|واشد|\bwashed\b|wet[\s-]*process/i.test(norm)) {
+    groups.push('مغسولة');
+  }
+  if (/عسل|هوني|\bhoney\b|pulped[\s-]*natural/i.test(norm)) {
+    groups.push('عسلية');
+  }
+  if (/لا\s*هوائ|انيروب|انايروب|anaerobic/i.test(norm)) {
+    groups.push('لاهوائية');
+  }
+  if (
+    /مشترك|منقوع|منكه|معطر|كو[\s-]*فيرمنت|مخمر[ه]?\s+مع|تخمير\s*(?:بال|ب)?فواك|co[\s-]?ferment|\binfused\b|flavou?red/i.test(
+      norm
+    )
+  ) {
+    groups.push('تخمير مشترك');
+  }
+  if (
+    /منزوع|ديكاف|كافيين|قصب\s*السكر|المياه\s*السويسري|الماء\s*السويسري|decaf|swiss\s*water|sugar\s*cane|ethyl\s*acetate|\bea\b/i.test(
+      norm
+    )
+  ) {
+    groups.push('منزوعة الكافيين');
+  }
+
+  if (groups.length === 0) {
+    groups.push('أخرى');
+  }
+
+  return groups;
+}
+
 export interface CropFilterOptions {
   suitableFor?: CropSuitableFor | '';
   origin?: string;
@@ -1512,7 +1582,7 @@ export interface CropFilterOptions {
 
 /**
  * Filters and sorts crops for Crops & Roastery views:
- * - Filters by suitableFor ('فلتر' | 'إسبريسو' | 'أومني'), origin, process, and availableOnly
+ * - Filters by suitableFor ('فلتر' and 'إسبريسو' also include 'أومني' crops), origin, grouped process, and availableOnly
  * - ALWAYS orders available crops (`available !== false`) before sold-out crops (`available === false`)
  * - Within each availability group, sorts by 'newest', 'price_asc', or 'price_desc'
  */
@@ -1530,12 +1600,27 @@ export function filterAndSortCrops(
 
   const normOrigin = origin.trim();
   const normProcess = process.trim();
+  const isGroupedProcessFilter = normProcess !== '' && CROP_PROCESS_GROUP_SET.has(normProcess);
 
   const filtered = crops.filter((crop) => {
     if (availableOnly && crop.available === false) return false;
-    if (suitableFor && crop.suitableFor !== suitableFor) return false;
+    if (suitableFor) {
+      if (suitableFor === 'فلتر') {
+        if (crop.suitableFor !== 'فلتر' && crop.suitableFor !== 'أومني') return false;
+      } else if (suitableFor === 'إسبريسو') {
+        if (crop.suitableFor !== 'إسبريسو' && crop.suitableFor !== 'أومني') return false;
+      } else if (crop.suitableFor !== suitableFor) {
+        return false;
+      }
+    }
     if (normOrigin && (crop.origin || '').trim() !== normOrigin) return false;
-    if (normProcess && (crop.process || '').trim() !== normProcess) return false;
+    if (normProcess) {
+      if (isGroupedProcessFilter) {
+        if (!getCropProcessGroups(crop.process).includes(normProcess as CropProcessGroup)) return false;
+      } else if ((crop.process || '').trim() !== normProcess) {
+        return false;
+      }
+    }
     return true;
   });
 
