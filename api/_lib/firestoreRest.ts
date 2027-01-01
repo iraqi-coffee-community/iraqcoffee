@@ -514,3 +514,200 @@ export function serializePublicGrinder(
   }
   return out;
 }
+
+const PUBLIC_LESSON_LEVEL_ORDER: Record<string, number> = {
+  'مبتدئ': 0,
+  'متمرس': 1,
+  'محترف': 2,
+  'خبير': 3,
+};
+
+export function serializePublicLesson(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  if (d.status === 'draft') return null;
+  const title = asOptionalString(d.title);
+  if (!title) return null;
+  const body = Array.isArray(d.body)
+    ? d.body.filter((line): line is string => typeof line === 'string' && line.trim().length > 0).slice(0, 60)
+    : [];
+  const out: Record<string, unknown> = {
+    id,
+    title,
+    level: asString(d.level, 'مبتدئ'),
+    durationMin: Math.max(1, Math.min(180, Number(d.durationMin) || 5)),
+    instructor: asString(d.instructor),
+    summary: asString(d.summary),
+    body,
+    status: 'published',
+  };
+  const photo = asOptionalString(d.photo);
+  if (photo && /^https:\/\/.+/i.test(photo)) out.photo = photo;
+  const photoThumb = asOptionalString(d.photoThumb);
+  if (photoThumb && /^https:\/\/.+/i.test(photoThumb)) out.photoThumb = photoThumb;
+  const videoUrl = asOptionalString(d.videoUrl);
+  if (
+    videoUrl &&
+    /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|instagram\.com)\/.+/i.test(videoUrl)
+  ) {
+    out.videoUrl = videoUrl;
+  }
+  return out;
+}
+
+export function sortSerializedPublicLessons(
+  items: Array<Record<string, unknown>>
+): Array<Record<string, unknown>> {
+  return [...items].sort((a, b) => {
+    const rankA = PUBLIC_LESSON_LEVEL_ORDER[String(a.level || '')] ?? 99;
+    const rankB = PUBLIC_LESSON_LEVEL_ORDER[String(b.level || '')] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    return String(a.title || '').localeCompare(String(b.title || ''), 'ar');
+  });
+}
+
+export function serializePublicEvent(
+  id: string,
+  d: Record<string, unknown>,
+  rsvpCount?: number
+): Record<string, unknown> | null {
+  if (d.status === 'draft') return null;
+  const title = asOptionalString(d.title);
+  const date = asOptionalString(d.date);
+  if (!title || !date) return null;
+  const storedCount = asOptionalNumber(d.attendeesCount);
+  const attendeesCount =
+    typeof rsvpCount === 'number' && Number.isFinite(rsvpCount)
+      ? Math.max(0, Math.round(rsvpCount), storedCount ? Math.round(storedCount) : 0)
+      : storedCount !== undefined && storedCount >= 0
+      ? Math.round(storedCount)
+      : 0;
+  const startTime = asOptionalString(d.startTime);
+  const endTime = asOptionalString(d.endTime);
+  const time =
+    asOptionalString(d.time) || (startTime && endTime ? `${startTime} – ${endTime}` : startTime || '');
+
+  const out: Record<string, unknown> = {
+    id,
+    title,
+    date,
+    time,
+    governorate: asString(d.governorate, 'بغداد'),
+    location: asString(d.location),
+    description: asString(d.description),
+    status: 'published',
+    // Strictly omit member UIDs; return aggregate count only
+    attendeeIds: [],
+    attendeesCount,
+  };
+  if (startTime) out.startTime = startTime;
+  if (endTime) out.endTime = endTime;
+  const lat = asOptionalNumber(d.lat);
+  const lng = asOptionalNumber(d.lng);
+  if (lat !== undefined && lng !== undefined) {
+    out.lat = lat;
+    out.lng = lng;
+  }
+  const priceIQD = asOptionalNumber(d.priceIQD);
+  if (priceIQD !== undefined && priceIQD >= 0) out.priceIQD = Math.round(priceIQD);
+  const capacity = asOptionalNumber(d.capacity);
+  if (capacity !== undefined && capacity > 0) out.capacity = Math.round(capacity);
+  const registrationUrl = asOptionalString(d.registrationUrl);
+  if (registrationUrl && /^https:\/\/.+/i.test(registrationUrl)) {
+    out.registrationUrl = registrationUrl;
+  }
+  const photo = asOptionalString(d.photo);
+  if (photo && /^https:\/\/.+/i.test(photo)) out.photo = photo;
+  const photoThumb = asOptionalString(d.photoThumb);
+  if (photoThumb && /^https:\/\/.+/i.test(photoThumb)) out.photoThumb = photoThumb;
+  return out;
+}
+
+export function serializePublicContestEntry(
+  id: string,
+  d: Record<string, unknown>,
+  votesCount?: number
+): Record<string, unknown> | null {
+  const contestId = asOptionalString(d.contestId);
+  const title = asOptionalString(d.title);
+  if (!contestId || !title) return null;
+  const storedVotes = asOptionalNumber(d.votesCount);
+  const finalVotes =
+    typeof votesCount === 'number' && Number.isFinite(votesCount)
+      ? Math.max(0, Math.round(votesCount), storedVotes ? Math.round(storedVotes) : 0)
+      : storedVotes !== undefined && storedVotes >= 0
+      ? Math.round(storedVotes)
+      : 0;
+  const out: Record<string, unknown> = {
+    id,
+    contestId,
+    // Strictly omit voter UIDs and member UIDs publicly
+    memberId: '',
+    title,
+    note: asString(d.note),
+    voterIds: [],
+    votesCount: finalVotes,
+  };
+  const photo = asOptionalString(d.photo);
+  if (photo) out.photo = photo;
+  return out;
+}
+
+export function serializePublicContest(
+  id: string,
+  d: Record<string, unknown>,
+  entries: Array<Record<string, unknown>> = []
+): Record<string, unknown> | null {
+  if (d.status === 'draft') return null;
+  const title = asOptionalString(d.title);
+  const deadline = asOptionalString(d.deadline);
+  if (!title || !deadline) return null;
+  const out: Record<string, unknown> = {
+    id,
+    title,
+    category: asString(d.category, 'لاتيه آرت'),
+    prize: asString(d.prize),
+    deadline,
+    description: asString(d.description),
+    active: d.active !== false,
+    status: 'published',
+    entries,
+  };
+  const startDate = asOptionalString(d.startDate);
+  if (startDate) out.startDate = startDate;
+  const rules = asOptionalString(d.rules);
+  if (rules) out.rules = rules;
+  const bannerImage = asOptionalString(d.bannerImage);
+  if (bannerImage && /^https:\/\/.+/i.test(bannerImage)) out.bannerImage = bannerImage;
+  const bannerThumb = asOptionalString(d.bannerThumb);
+  if (bannerThumb && /^https:\/\/.+/i.test(bannerThumb)) out.bannerThumb = bannerThumb;
+  return out;
+}
+
+export function serializePublicMarketListing(
+  id: string,
+  d: Record<string, unknown>
+): Record<string, unknown> | null {
+  const status = d.status;
+  if (status !== 'approved' && status !== 'sold') return null;
+  const title = asOptionalString(d.title);
+  if (!title) return null;
+  const photos = Array.isArray(d.photos)
+    ? d.photos.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 6)
+    : [];
+  return {
+    id,
+    // Omit sellerUid from public cache; signed-in seller's own listings hydrate sellerId privately
+    sellerId: '',
+    title,
+    description: asString(d.description),
+    priceIQD: Number(d.priceIQD) || 0,
+    governorate: asString(d.governorate, 'بغداد'),
+    photos,
+    // Omit seller phone from unauthenticated public cache; signed-in members hydrate it privately
+    contact: '',
+    status,
+    createdAt: asDateIso(d.createdAt),
+  };
+}

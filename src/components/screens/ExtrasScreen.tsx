@@ -49,25 +49,30 @@ import {
 import {
   formatEventPrice,
   formatEventTimeRange,
+  formatLessonDuration,
+  getContestEntryVotesCount,
+  getEventAttendeesCount,
   getLessonVideoProvider,
   isContestNotStarted,
   isEventFull,
   isValidHttpsUrl,
   isValidLessonVideoUrl,
   parseLessonBodyBlocks,
+  sortLessonsByLevel,
 } from '../../lib/contentLogic';
 import { formatBaghdadDateTime, formatRelativeBaghdadTime } from '../../lib/dateUtils';
 import { exportTemplatePdf } from '../../lib/canvasExport';
 import { uploadImageToBlob } from '../../lib/imageUpload';
 import { BrewMethod, IraqiGovernorate } from '../../types';
 import { AppImage } from '../ui/AppImage';
+import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
 import { EmptyState, GuestGate } from '../ui/StateViews';
 import { VisitCheckInModal } from '../visits/VisitCheckInModal';
 
 /* ================= CAFE CONSULTATIONS ================= */
 export const ConsultationsScreen: React.FC = () => {
-  const { currentMember, consultations, submitConsultation, setAuthModalOpen } = useApp();
+  const { currentMember, consultations, submitConsultation, setAuthModalOpen, t } = useApp();
   const [name, setName] = useState(currentMember?.fullName || '');
   const [gov, setGov] = useState<IraqiGovernorate>(currentMember?.governorate || 'بغداد');
   const [budget, setBudget] = useState('20 – 35 مليون د.ع');
@@ -83,13 +88,11 @@ export const ConsultationsScreen: React.FC = () => {
     <div className="space-y-4">
       <div className="bg-gradient-to-br from-[#8E1B1B] to-[#6F1414] text-[#FFFDF9] rounded-2xl p-5 space-y-2">
         <div className="flex items-center gap-2 text-[#E8CFA0]">
-          <HeartHandshake className="w-5 h-5" />
-          <span className="text-xs font-semibold">استشارات مجتمع القهوة العراقي ومحمصة طن بن</span>
+          <HeartHandshake className="w-5 h-5 shrink-0" />
+          <span className="text-xs font-semibold">{t.consultations.badge}</span>
         </div>
-        <h2 className="font-heading text-lg font-bold">هل تخطط لفتح كافيه مختص في العراق؟</h2>
-        <p className="text-xs text-[#F6EDE0]/90 leading-relaxed">
-          نساعدك في اختيار المكائن والمطاحن، تصميم البار، تسعير القائمة، تدريب الباريستات، وتوريد المحاصيل الطازجة.
-        </p>
+        <h2 className="font-heading text-lg font-bold">{t.consultations.heading}</h2>
+        <p className="text-xs text-[#F6EDE0]/90 leading-relaxed">{t.consultations.subtitle}</p>
       </div>
 
       <form
@@ -121,10 +124,12 @@ export const ConsultationsScreen: React.FC = () => {
         }}
         className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 space-y-3"
       >
-        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">تقديم طلب استشارة</h3>
+        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{t.consultations.formTitle}</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label htmlFor="con-name" className="block text-xs font-medium mb-1">الاسم الكامل *</label>
+            <label htmlFor="con-name" className="block text-xs font-medium mb-1">
+              {t.consultations.fullNameLabel}
+            </label>
             <input
               id="con-name"
               value={name}
@@ -133,7 +138,9 @@ export const ConsultationsScreen: React.FC = () => {
             />
           </div>
           <div>
-            <label htmlFor="con-phone" className="block text-xs font-medium mb-1">رقم الهاتف العراقي *</label>
+            <label htmlFor="con-phone" className="block text-xs font-medium mb-1">
+              {t.consultations.phoneLabel}
+            </label>
             <input
               id="con-phone"
               dir="ltr"
@@ -144,7 +151,9 @@ export const ConsultationsScreen: React.FC = () => {
             />
           </div>
           <div>
-            <label htmlFor="con-gov" className="block text-xs font-medium mb-1">المحافظة</label>
+            <label htmlFor="con-gov" className="block text-xs font-medium mb-1">
+              {t.consultations.govLabel}
+            </label>
             <select
               id="con-gov"
               value={gov}
@@ -157,7 +166,9 @@ export const ConsultationsScreen: React.FC = () => {
             </select>
           </div>
           <div>
-            <label htmlFor="con-budget" className="block text-xs font-medium mb-1">الميزانية التقديرية</label>
+            <label htmlFor="con-budget" className="block text-xs font-medium mb-1">
+              {t.consultations.budgetLabel}
+            </label>
             <select
               id="con-budget"
               value={budget}
@@ -172,31 +183,37 @@ export const ConsultationsScreen: React.FC = () => {
           </div>
         </div>
         <div>
-          <label htmlFor="con-concept" className="block text-xs font-medium mb-1">فكرة المشروع والاحتياجات *</label>
+          <label htmlFor="con-concept" className="block text-xs font-medium mb-1">
+            {t.consultations.conceptLabel}
+          </label>
           <textarea
             id="con-concept"
             rows={3}
             value={concept}
             onChange={(e) => setConcept(e.target.value)}
-            placeholder="اشرح المساحة، الموقع التقريبي، وما تحتاج استشارة فيه..."
+            placeholder={t.consultations.conceptPlaceholder}
             className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm"
           />
         </div>
         {err && <p className="text-xs text-[#8E1B1B]">{err}</p>}
         <button type="submit" className="w-full min-h-[48px] rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold">
-          إرسال طلب الاستشارة
+          {t.consultations.submitBtn}
         </button>
       </form>
 
       {myRequests.length > 0 && (
         <div className="space-y-2">
-          <h3 className="font-heading text-sm font-bold text-[#2A1A14]">طلباتك السابقة</h3>
+          <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{t.consultations.previousRequests}</h3>
           {myRequests.map((r) => (
             <div key={r.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 text-xs space-y-1">
-              <div className="flex justify-between font-bold">
+              <div className="flex justify-between gap-2 font-bold">
                 <span>{r.governorate} · {r.budgetRange}</span>
-                <span className="text-[#8E1B1B]">
-                  {r.status === 'pending' ? 'قيد المراجعة' : r.status === 'approved' ? 'تم القبول' : 'مغلق'}
+                <span className="text-[#8E1B1B] shrink-0">
+                  {r.status === 'pending'
+                    ? t.consultations.statusPending
+                    : r.status === 'approved'
+                    ? t.consultations.statusApproved
+                    : t.consultations.statusClosed}
                 </span>
               </div>
               <p className="text-[#7A675C]">{r.concept}</p>
@@ -210,8 +227,12 @@ export const ConsultationsScreen: React.FC = () => {
 
 /* ================= EVENTS ================= */
 export const EventsScreen: React.FC = () => {
-  const { events, currentMember, toggleEventRsvp, t } = useApp();
+  const { events, publicLoading, currentMember, toggleEventRsvp, t } = useApp();
   const upcoming = useMemo(() => getUpcomingEvents(events), [events]);
+
+  if (publicLoading.events && upcoming.length === 0) {
+    return <PublicListSkeleton variant="events" loadingLabel={t.common.loading} />;
+  }
 
   return (
     <div className="space-y-4">
@@ -220,8 +241,9 @@ export const EventsScreen: React.FC = () => {
       ) : (
         upcoming.map((ev) => {
           const going = currentMember ? ev.attendeeIds.includes(currentMember.id) : false;
+          const attendeesCount = getEventAttendeesCount(ev);
           const full = isEventFull(ev);
-          const timeDisplay = formatEventTimeRange(ev);
+          const timeDisplay = formatEventTimeRange(ev, t.events.nextDayLabel);
           const priceLabel = formatEventPrice(ev.priceIQD, t.events.freeLabel);
           const hasCoords = typeof ev.lat === 'number' && typeof ev.lng === 'number';
           const hasRegUrl = Boolean(ev.registrationUrl && isValidHttpsUrl(ev.registrationUrl));
@@ -273,8 +295,8 @@ export const EventsScreen: React.FC = () => {
                   <span className="inline-flex items-center gap-1 font-semibold text-[#8E1B1B] tabular-nums">
                     <Users className="w-3.5 h-3.5" />
                     {ev.capacity
-                      ? `${ev.attendeeIds.length} / ${ev.capacity} ${t.events.attendeesLabel}`
-                      : `${ev.attendeeIds.length} ${t.events.attendeesLabel}`}
+                      ? `${attendeesCount} / ${ev.capacity} ${t.events.attendeesLabel}`
+                      : `${attendeesCount} ${t.events.attendeesLabel}`}
                   </span>
                 </div>
 
@@ -332,7 +354,17 @@ export const EventsScreen: React.FC = () => {
 
 /* ================= CONTESTS ================= */
 export const ContestsScreen: React.FC = () => {
-  const { contests, members, currentMember, submitContestEntry, toggleContestVote, setAuthModalOpen, showToast, t } = useApp();
+  const {
+    contests,
+    publicLoading,
+    members,
+    currentMember,
+    submitContestEntry,
+    toggleContestVote,
+    setAuthModalOpen,
+    showToast,
+    t,
+  } = useApp();
   const [entryTitle, setEntryTitle] = useState('');
   const [entryNote, setEntryNote] = useState('');
   const [entryPhoto, setEntryPhoto] = useState<string>('');
@@ -356,6 +388,10 @@ export const ContestsScreen: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'تعذّر رفع صورة المشاركة.', 'error');
     }
   };
+
+  if (publicLoading.contests && visibleContests.length === 0) {
+    return <PublicListSkeleton variant="contests" loadingLabel={t.common.loading} />;
+  }
 
   if (visibleContests.length === 0) {
     return <EmptyState title={t.contests.emptyTitle} description={t.contests.emptyDesc} />;
@@ -504,10 +540,11 @@ export const ContestsScreen: React.FC = () => {
                   <p className="text-xs text-[#7A675C]">{t.contests.noEntriesYet}</p>
                 ) : (
                   [...ct.entries]
-                    .sort((a, b) => b.voterIds.length - a.voterIds.length)
+                    .sort((a, b) => getContestEntryVotesCount(b) - getContestEntryVotesCount(a))
                     .map((ent, idx) => {
                       const m = members.find((x) => x.id === ent.memberId);
                       const voted = currentMember ? ent.voterIds.includes(currentMember.id) : false;
+                      const votesCount = getContestEntryVotesCount(ent);
                       return (
                         <div
                           key={ent.id}
@@ -518,7 +555,7 @@ export const ContestsScreen: React.FC = () => {
                               #{idx + 1} · {ent.title}
                             </div>
                             <div className="text-xs text-[#7A675C]">
-                              {m?.fullName || 'عضو'} · {ent.note}
+                              {m?.fullName || t.common.memberFallback} · {ent.note}
                             </div>
                           </div>
                           <button
@@ -532,7 +569,7 @@ export const ContestsScreen: React.FC = () => {
                             }`}
                           >
                             <ThumbsUp className="w-3.5 h-3.5" />
-                            <span className="tabular-nums">{ent.voterIds.length}</span>
+                            <span className="tabular-nums">{votesCount}</span>
                           </button>
                         </div>
                       );
@@ -549,9 +586,16 @@ export const ContestsScreen: React.FC = () => {
 
 /* ================= LESSONS ================= */
 export const LessonsScreen: React.FC = () => {
-  const { lessons, t } = useApp();
-  const visibleLessons = useMemo(() => lessons.filter((l) => l.status !== 'draft'), [lessons]);
+  const { lessons, publicLoading, lang, t } = useApp();
+  const visibleLessons = useMemo(
+    () => sortLessonsByLevel(lessons.filter((l) => l.status !== 'draft')),
+    [lessons]
+  );
   const [openId, setOpenId] = useState<string | null>(visibleLessons[0]?.id || null);
+
+  if (publicLoading.lessons && visibleLessons.length === 0) {
+    return <PublicListSkeleton variant="lessons" loadingLabel={t.common.loading} />;
+  }
 
   if (visibleLessons.length === 0) {
     return (
@@ -585,7 +629,7 @@ export const LessonsScreen: React.FC = () => {
                   <span>{les.level}</span>
                   <span>·</span>
                   <span className="tabular-nums">
-                    {les.durationMin} {t.lessons.minutesUnit}
+                    {formatLessonDuration(les.durationMin, lang)}
                   </span>
                 </div>
                 <h3 className="font-heading text-base font-bold text-[#2A1A14] mt-1">{les.title}</h3>
@@ -680,21 +724,21 @@ export const LessonsScreen: React.FC = () => {
 
 /* ================= LEADERBOARD ================= */
 export const LeaderboardScreen: React.FC = () => {
-  const { members, roleMode, navigate } = useApp();
+  const { members, roleMode, navigate, t } = useApp();
   const ranked = useMemo(() => [...members].sort((a, b) => b.points - a.points), [members]);
 
   if (roleMode === 'guest') {
-    return <GuestGate sectionTitle="المتصدرون وتصنيف الباريستات" />;
+    return <GuestGate sectionTitle={t.leaderboard.guestGateTitle} />;
   }
 
   return (
     <div className="space-y-3">
       <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 text-xs text-[#7A675C] leading-relaxed">
-        يتم احتساب نقاط المساهمين وتوثيق الإنجازات عبر إدارة المجتمع للترقي من{' '}
-        <strong className="text-[#2A1A14]">مبتدئ ← متمرس ← محترف ← خبير</strong>.
+        {t.leaderboard.infoPrefix}{' '}
+        <strong className="text-[#2A1A14]">{t.leaderboard.levelsTrack}</strong>.
       </div>
       {ranked.length === 0 ? (
-        <EmptyState title="لا يوجد متصدرون بعد" description="سيظهر الأعضاء هنا حسب نشاطهم ونقاطهم المعتمدة." />
+        <EmptyState title={t.leaderboard.emptyTitle} description={t.leaderboard.emptyDesc} />
       ) : (
         ranked.map((m, idx) => {
           const lvl = getLevelFromPoints(m.points);
@@ -715,18 +759,18 @@ export const LeaderboardScreen: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <div className="font-heading text-sm font-bold text-[#2A1A14] flex items-center gap-1 truncate">
-                    <span>{m.fullName}</span>
+                    <span className="truncate">{m.fullName}</span>
                     {m.verified && <BadgeCheck className="w-4 h-4 text-[#8E1B1B] shrink-0" />}
                     {isMemberPremium(m) && <Crown className="w-4 h-4 text-[#C49A3F] shrink-0" />}
                   </div>
-                  <div className="text-xs text-[#7A675C]">
+                  <div className="text-xs text-[#7A675C] truncate">
                     {lvl.level} · {m.governorate} · {m.category}
                   </div>
                 </div>
               </div>
               <div className="text-end shrink-0">
                 <div className="font-heading text-base font-bold text-[#8E1B1B] tabular-nums">{m.points}</div>
-                <div className="text-[10px] text-[#7A675C]">نقطة</div>
+                <div className="text-[10px] text-[#7A675C]">{t.leaderboard.pointsUnit}</div>
               </div>
             </button>
           );
@@ -891,6 +935,8 @@ export const PassportScreen: React.FC = () => {
     verifyVisitStamp,
     setAuthModalOpen,
     navigate,
+    t,
+    lang,
   } = useApp();
   const [checkInTarget, setCheckInTarget] = useState<{
     entityType: 'cafe' | 'roastery';
@@ -925,32 +971,30 @@ export const PassportScreen: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="rounded-2xl bg-[#8E1B1B] text-[#FFFDF9] p-5 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-heading text-lg font-bold">جواز القهوة العراقي</h2>
-          <p className="text-xs text-[#E8CFA0] mt-0.5">
-            وثّق زياراتك الفعلية للمحامص والكافيهات المختصة عبر الموقع الجغرافي ورمز QR
-          </p>
+        <div className="min-w-0">
+          <h2 className="font-heading text-lg font-bold">{t.passport.title}</h2>
+          <p className="text-xs text-[#E8CFA0] mt-0.5">{t.passport.subtitle}</p>
         </div>
-        <div className="text-center bg-white/10 rounded-xl px-4 py-2 border border-[#C49A3F]/60">
+        <div className="text-center bg-white/10 rounded-xl px-4 py-2 border border-[#C49A3F]/60 shrink-0">
           <div className="font-heading text-2xl font-bold text-[#C49A3F] tabular-nums">
             {myActiveStamps.length}
           </div>
-          <div className="text-[10px]">ختم زيارة</div>
+          <div className="text-[10px]">{t.passport.stampsUnit}</div>
         </div>
       </div>
 
       {!currentMember && (
         <EmptyState
-          title="سجّل دخولك لبدء جمع أختام الزيارات"
-          actionLabel="تسجيل العضوية"
+          title={t.passport.signInPrompt}
+          actionLabel={t.passport.signInAction}
           onAction={() => setAuthModalOpen(true)}
         />
       )}
 
       <section className="space-y-2.5">
-        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">المحامص في العراق</h3>
+        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{t.passport.roasteriesHeading}</h3>
         {roasteries.filter((r) => r.status === 'approved' && !r.onlineOnly).length === 0 ? (
-          <EmptyState title="لا توجد محامص مسجلة بعد" />
+          <EmptyState title={t.passport.emptyRoasteries} />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {roasteries
@@ -975,17 +1019,17 @@ export const PassportScreen: React.FC = () => {
                         {meta.qrVerified && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6B3A] text-[10px] font-bold">
                             <BadgeCheck className="w-3 h-3" />
-                            زيارة مؤكدة
+                            {t.passport.verifiedVisit}
                           </span>
                         )}
                       </div>
                       <div className="text-xs text-[#7A675C]">
                         {r.city}
-                        {stamped ? ` · ${meta.count} زيارة` : ''}
+                        {stamped ? ` · ${meta.count} ${t.passport.visitsUnit}` : ''}
                       </div>
                       {meta.latestStampedAt && (
                         <div className="text-[10px] text-[#7A675C] mt-0.5 tabular-nums">
-                          آخر زيارة: {formatRelativeBaghdadTime(meta.latestStampedAt)}
+                          {t.passport.lastVisit}: {formatRelativeBaghdadTime(meta.latestStampedAt, lang)}
                         </div>
                       )}
                     </button>
@@ -1012,7 +1056,7 @@ export const PassportScreen: React.FC = () => {
                       }`}
                     >
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>اختم زيارتي</span>
+                      <span>{t.passport.stampAction}</span>
                     </button>
                   </div>
                 );
@@ -1022,9 +1066,9 @@ export const PassportScreen: React.FC = () => {
       </section>
 
       <section className="space-y-2.5">
-        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">الكافيهات في العراق</h3>
+        <h3 className="font-heading text-sm font-bold text-[#2A1A14]">{t.passport.cafesHeading}</h3>
         {cafes.filter((c) => !c.status || c.status === 'approved').length === 0 ? (
-          <EmptyState title="لا توجد كافيهات مسجلة بعد" />
+          <EmptyState title={t.passport.emptyCafes} />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {cafes
@@ -1049,18 +1093,18 @@ export const PassportScreen: React.FC = () => {
                         {meta.qrVerified && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#E6F4EA] text-[#1E6B3A] text-[10px] font-bold">
                             <BadgeCheck className="w-3 h-3" />
-                            زيارة مؤكدة
+                            {t.passport.verifiedVisit}
                           </span>
                         )}
                       </div>
                       <div className="text-xs text-[#7A675C]">
                         {c.governorate}
                         {c.neighborhood ? ` · ${c.neighborhood}` : ''}
-                        {stamped ? ` · ${meta.count} زيارة` : ''}
+                        {stamped ? ` · ${meta.count} ${t.passport.visitsUnit}` : ''}
                       </div>
                       {meta.latestStampedAt && (
                         <div className="text-[10px] text-[#7A675C] mt-0.5 tabular-nums">
-                          آخر زيارة: {formatRelativeBaghdadTime(meta.latestStampedAt)}
+                          {t.passport.lastVisit}: {formatRelativeBaghdadTime(meta.latestStampedAt, lang)}
                         </div>
                       )}
                     </button>
@@ -1087,7 +1131,7 @@ export const PassportScreen: React.FC = () => {
                       }`}
                     >
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>اختم زيارتي</span>
+                      <span>{t.passport.stampAction}</span>
                     </button>
                   </div>
                 );
@@ -1114,7 +1158,7 @@ export const PassportScreen: React.FC = () => {
 
 /* ================= TASTING JOURNAL ================= */
 export const JournalScreen: React.FC = () => {
-  const { journalEntries, currentMember, addJournalEntry, setAuthModalOpen } = useApp();
+  const { journalEntries, currentMember, addJournalEntry, setAuthModalOpen, t } = useApp();
   const [coffeeName, setCoffeeName] = useState('');
   const [roasterName, setRoasterName] = useState('محمصة طن بن');
   const [method, setMethod] = useState<BrewMethod>('V60');
@@ -1151,25 +1195,25 @@ export const JournalScreen: React.FC = () => {
       >
         <h2 className="font-heading text-base font-bold text-[#2A1A14] flex items-center gap-2">
           <NotebookPen className="w-5 h-5 text-[#8E1B1B]" />
-          تدوينة تذوق جديدة
+          {t.journal.newEntryTitle}
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <input
-            aria-label="اسم المحصول"
+            aria-label={t.journal.coffeePlaceholder}
             value={coffeeName}
             onChange={(e) => setCoffeeName(e.target.value)}
-            placeholder="المحصول (مثال: عشار) *"
+            placeholder={t.journal.coffeePlaceholder}
             className="min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
           />
           <input
-            aria-label="المحمصة"
+            aria-label={t.journal.roasterPlaceholder}
             value={roasterName}
             onChange={(e) => setRoasterName(e.target.value)}
-            placeholder="المحمصة"
+            placeholder={t.journal.roasterPlaceholder}
             className="min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
           />
           <select
-            aria-label="الطريقة"
+            aria-label={t.journal.newEntryTitle}
             value={method}
             onChange={(e) => setMethod(e.target.value as BrewMethod)}
             className="min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
@@ -1182,37 +1226,37 @@ export const JournalScreen: React.FC = () => {
 
         <div className="grid grid-cols-3 gap-2 text-center text-xs">
           <div className="p-2 rounded-xl bg-[#F6EDE0]">
-            <span>الحموضة: <strong>{acidity}/5</strong></span>
+            <span>{t.journal.acidity}: <strong>{acidity}/5</strong></span>
             <input type="range" min="1" max="5" value={acidity} onChange={(e) => setAcidity(Number(e.target.value))} className="w-full accent-[#8E1B1B]" />
           </div>
           <div className="p-2 rounded-xl bg-[#F6EDE0]">
-            <span>الحلاوة: <strong>{sweetness}/5</strong></span>
+            <span>{t.journal.sweetness}: <strong>{sweetness}/5</strong></span>
             <input type="range" min="1" max="5" value={sweetness} onChange={(e) => setSweetness(Number(e.target.value))} className="w-full accent-[#8E1B1B]" />
           </div>
           <div className="p-2 rounded-xl bg-[#F6EDE0]">
-            <span>القوام: <strong>{body}/5</strong></span>
+            <span>{t.journal.body}: <strong>{body}/5</strong></span>
             <input type="range" min="1" max="5" value={body} onChange={(e) => setBody(Number(e.target.value))} className="w-full accent-[#8E1B1B]" />
           </div>
         </div>
 
         <textarea
-          aria-label="ملاحظات الإيحاءات"
+          aria-label={t.journal.notesPlaceholder}
           rows={2}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="الإيحاءات، النهاية، وتأثير انخفاض الحرارة..."
+          placeholder={t.journal.notesPlaceholder}
           className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-sm"
         />
         <button type="submit" className="min-h-[48px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold">
-          حفظ في دفتر التذوق
+          {t.journal.saveBtn}
         </button>
       </form>
 
       <div className="space-y-3">
         {journalEntries.length === 0 ? (
           <EmptyState
-            title="دفتر التذوق فارغ حالياً"
-            description="سجّل ملاحظاتك حول المحاصيل التي تجربها لتبني مرجعك الشخصي."
+            title={t.journal.emptyTitle}
+            description={t.journal.emptyDesc}
           />
         ) : (
           journalEntries.map((e) => (
@@ -1222,7 +1266,7 @@ export const JournalScreen: React.FC = () => {
                 <span className="text-xs text-[#7A675C]">{e.createdAt}</span>
               </div>
               <p className="text-xs text-[#8E1B1B] font-medium">
-                {e.roasterName} · {e.method} · حموضة {e.acidity} / حلاوة {e.sweetness} / قوام {e.body}
+                {e.roasterName} · {e.method} · {t.journal.acidity} {e.acidity} / {t.journal.sweetness} {e.sweetness} / {t.journal.body} {e.body}
               </p>
               {e.notes && <p className="text-sm text-[#2A1A14]/90">{e.notes}</p>}
             </article>
@@ -1235,6 +1279,7 @@ export const JournalScreen: React.FC = () => {
 
 /* ================= COFFEE GLOSSARY (44 TERMS) ================= */
 export const GlossaryScreen: React.FC = () => {
+  const { t } = useApp();
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<string>('الكل');
 
@@ -1256,10 +1301,10 @@ export const GlossaryScreen: React.FC = () => {
       <div className="relative flex items-center">
         <Search className="w-4 h-4 text-[#7A675C] absolute start-3.5" aria-hidden="true" />
         <input
-          aria-label="ابحث في قاموس القهوة"
+          aria-label={t.glossary.searchPlaceholder}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={`ابحث في ${GLOSSARY_TERMS.length} مصطلحاً للقهوة المختصة...`}
+          placeholder={t.glossary.searchPlaceholder}
           className="w-full min-h-[48px] rounded-2xl border border-[#E6D8C6] bg-[#FFFDF9] ps-10 pe-4 text-sm"
         />
       </div>
@@ -1274,13 +1319,13 @@ export const GlossaryScreen: React.FC = () => {
               cat === c ? 'bg-[#8E1B1B] text-white border-[#8E1B1B]' : 'bg-[#FFFDF9] border-[#E6D8C6]'
             }`}
           >
-            {c}
+            {c === 'الكل' ? t.common.all : c}
           </button>
         ))}
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title="لم نجد مصطلحاً بهذا الاسم" />
+        <EmptyState title={t.glossary.emptyTitle} />
       ) : (
         <div className="space-y-2.5">
           {filtered.map((item) => (
@@ -1301,9 +1346,9 @@ export const GlossaryScreen: React.FC = () => {
 
 /* ================= PRINTABLE TEMPLATES ================= */
 export const TemplatesScreen: React.FC = () => {
-  const { currentMember, showToast } = useApp();
+  const { currentMember, showToast, t } = useApp();
   const [activeId, setActiveId] = useState(PRINTABLE_TEMPLATES[0].id);
-  const active = PRINTABLE_TEMPLATES.find((t) => t.id === activeId) || PRINTABLE_TEMPLATES[0];
+  const active = PRINTABLE_TEMPLATES.find((tpl) => tpl.id === activeId) || PRINTABLE_TEMPLATES[0];
 
   const handleExportTemplatePdf = () => {
     const allItems = active.sections.flatMap((s) => s.items);
@@ -1339,18 +1384,18 @@ export const TemplatesScreen: React.FC = () => {
 
       <article className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-4 print-only-card">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E6D8C6] pb-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="font-heading text-base font-bold text-[#8E1B1B]">{active.title}</h2>
             <p className="text-xs text-[#7A675C] mt-0.5">{active.subtitle}</p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 no-print">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
             <button
               type="button"
               onClick={handleExportTemplatePdf}
               className="min-h-[44px] px-3.5 rounded-xl bg-[#C49A3F] text-[#2A1A14] text-xs font-bold flex items-center gap-1.5 hover:bg-[#b58a30]"
             >
               <FileDown className="w-4 h-4" />
-              <span>تحميل PDF بالعربية</span>
+              <span>{t.templates.exportPdf}</span>
             </button>
             <button
               type="button"
@@ -1358,7 +1403,7 @@ export const TemplatesScreen: React.FC = () => {
               className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1.5"
             >
               <Printer className="w-4 h-4" />
-              <span>طباعة</span>
+              <span>{t.templates.print}</span>
             </button>
           </div>
         </div>
@@ -1383,7 +1428,7 @@ export const TemplatesScreen: React.FC = () => {
 
 /* ================= INVITE FRIENDS ================= */
 export const InviteScreen: React.FC = () => {
-  const { currentMember, showToast } = useApp();
+  const { currentMember, showToast, t } = useApp();
   const code = currentMember?.memberNumber || 'IQC-COMMUNITY';
   const inviteUrl = `${window.location.origin}/?ref=${code}`;
 
@@ -1402,31 +1447,29 @@ export const InviteScreen: React.FC = () => {
         <Share2 className="w-6 h-6" />
       </div>
       <div>
-        <h2 className="font-heading text-lg font-bold text-[#2A1A14]">ادعُ أصدقاءك لمجتمع القهوة العراقي</h2>
-        <p className="text-xs text-[#7A675C] mt-1">
-          شارك رابط الدعوة أو رمز QR مع كل باريستا ومحبي القهوة المختصة في محافظتك
-        </p>
+        <h2 className="font-heading text-lg font-bold text-[#2A1A14]">{t.invite.title}</h2>
+        <p className="text-xs text-[#7A675C] mt-1">{t.invite.subtitle}</p>
       </div>
 
       <div className="flex justify-center">
-        <QrCodeSvg value={inviteUrl} size={160} label="رمز QR لدعوة الأصدقاء" />
+        <QrCodeSvg value={inviteUrl} size={160} label={t.invite.title} />
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 min-w-0">
         <input
           readOnly
           dir="ltr"
-          aria-label="رابط الدعوة"
+          aria-label={t.invite.title}
           value={inviteUrl}
-          className="flex-1 min-h-[48px] rounded-xl border border-[#E6D8C6] bg-[#F6EDE0] px-3 text-xs text-left font-mono"
+          className="flex-1 min-w-0 min-h-[48px] rounded-xl border border-[#E6D8C6] bg-[#F6EDE0] px-3 text-xs text-left font-mono"
         />
         <button
           type="button"
           onClick={handleCopy}
-          className="min-h-[48px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1.5"
+          className="min-h-[48px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
         >
           <Copy className="w-4 h-4" />
-          <span>نسخ</span>
+          <span>{t.common.copy}</span>
         </button>
       </div>
     </div>
@@ -1435,17 +1478,27 @@ export const InviteScreen: React.FC = () => {
 
 /* ================= NOTIFICATIONS ================= */
 export const NotificationsScreen: React.FC = () => {
-  const { notifications, currentMember, markAllNotificationsRead, navigate, lang } = useApp();
+  const {
+    notifications,
+    notificationsHasMore,
+    loadingMoreNotifications,
+    loadMoreNotifications,
+    currentMember,
+    markAllNotificationsRead,
+    navigate,
+    lang,
+    t,
+  } = useApp();
   const mine = currentMember
     ? notifications.filter((n) => n.recipientId === currentMember.id)
     : [];
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="font-heading text-base font-bold text-[#2A1A14] flex items-center gap-2">
           <Bell className="w-5 h-5 text-[#8E1B1B]" />
-          الإشعارات
+          {t.notifications.title}
         </h2>
         {mine.some((n) => !n.read) && (
           <button
@@ -1453,100 +1506,113 @@ export const NotificationsScreen: React.FC = () => {
             onClick={markAllNotificationsRead}
             className="text-xs font-semibold text-[#8E1B1B] hover:underline min-h-[40px]"
           >
-            تحديد الكل كمقروء
+            {t.notifications.markAllRead}
           </button>
         )}
       </div>
 
       {mine.length === 0 ? (
-        <EmptyState title="لا توجد إشعارات حالياً" description="ستصلك هنا تنبيهات التعليقات وإجابات الخبراء وموافقات الإدارة." />
+        <EmptyState title={t.notifications.emptyTitle} description={t.notifications.emptyDesc} />
       ) : (
-        mine.map((n) => (
-          <button
-            key={n.id}
-            type="button"
-            onClick={() => n.targetScreen && navigate(n.targetScreen)}
-            className={`w-full text-start rounded-2xl p-4 border space-y-1 transition-colors ${
-              n.read ? 'bg-[#FFFDF9] border-[#E6D8C6]' : 'bg-[#FDF6E7] border-[#C49A3F]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <strong className="text-sm text-[#2A1A14]">{n.title}</strong>
-              <span
-                className="text-[11px] text-[#7A675C] tabular-nums shrink-0"
-                title={formatBaghdadDateTime(n.createdAt, lang)}
-              >
-                {formatRelativeBaghdadTime(n.createdAt, lang)}
-              </span>
-            </div>
-            <p className="text-xs text-[#2A1A14]/85 leading-relaxed">{n.body}</p>
-          </button>
-        ))
+        <>
+          {mine.map((n) => (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => n.targetScreen && navigate(n.targetScreen)}
+              className={`w-full text-start rounded-2xl p-4 border space-y-1 transition-colors ${
+                n.read ? 'bg-[#FFFDF9] border-[#E6D8C6]' : 'bg-[#FDF6E7] border-[#C49A3F]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-sm text-[#2A1A14] min-w-0 truncate">{n.title}</strong>
+                <span
+                  className="text-[11px] text-[#7A675C] tabular-nums shrink-0"
+                  title={formatBaghdadDateTime(n.createdAt, lang)}
+                >
+                  {formatRelativeBaghdadTime(n.createdAt, lang)}
+                </span>
+              </div>
+              <p className="text-xs text-[#2A1A14]/85 leading-relaxed">{n.body}</p>
+            </button>
+          ))}
+          {notificationsHasMore && (
+            <button
+              type="button"
+              disabled={loadingMoreNotifications}
+              onClick={() => void loadMoreNotifications()}
+              className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-semibold text-[#8E1B1B] hover:border-[#C49A3F] disabled:opacity-60"
+            >
+              {loadingMoreNotifications ? t.common.loadingMore : t.common.loadMore}
+            </button>
+          )}
+        </>
       )}
     </div>
   );
 };
 
 /* ================= PRIVACY POLICY ================= */
-export const PrivacyPolicyScreen: React.FC = () => (
-  <article
-    data-testid="privacy-policy-article"
-    className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-4 text-sm text-[#2A1A14] leading-relaxed"
-  >
-    <div className="flex items-center gap-2 text-[#8E1B1B]">
-      <Shield className="w-5 h-5" />
-      <h2 className="font-heading text-lg font-bold">سياسة الخصوصية وحماية البيانات</h2>
-    </div>
-    <p>
-      يلتزم «مجتمع القهوة العراقي» برعاية «محمصة طن بن – البصرة» بحماية خصوصية جميع الأعضاء من باريستات وهوم باريستا ومحامص وأصحاب كافيهات.
-    </p>
-    <div className="space-y-2.5 text-xs sm:text-sm">
-      <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
-        <strong className="text-[#8E1B1B] block mb-1">1. سرية رقم الهاتف:</strong>
-        رقم هاتف ملفك الشخصي سري، ولا تراه إلا إدارة المجتمع ومحمصة طن بن وفق موافقتك. أما رقم التواصل الذي تكتبه في إعلان وظيفة أو بيع أو صفحة نشاطك التجاري فيظهر لمن يرى الإعلان.
+export const PrivacyPolicyScreen: React.FC = () => {
+  const { t } = useApp();
+  return (
+    <article
+      data-testid="privacy-policy-article"
+      className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-5 space-y-4 text-sm text-[#2A1A14] leading-relaxed"
+    >
+      <div className="flex items-center gap-2 text-[#8E1B1B]">
+        <Shield className="w-5 h-5 shrink-0" />
+        <h2 className="font-heading text-lg font-bold">{t.privacy.title}</h2>
       </div>
-      <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
-        <strong className="text-[#8E1B1B] block mb-1">2. ضوابط الظهور للزوار:</strong>
-        يمكن للزوار تصفح المحامص والمحاصيل والوصفات والكافيهات والمجهّزين وسوق المستعمل والدروس والفعاليات والمسابقات وقاموس القهوة والأدوات، بينما تبقى ملفات الأعضاء والمنشورات والوظائف والنشر والتقييم مخصصة للأعضاء المسجلين فقط.
+      <p>{t.privacy.intro}</p>
+      <div className="space-y-2.5 text-xs sm:text-sm">
+        <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
+          <strong className="text-[#8E1B1B] block mb-1">{t.privacy.s1Title}</strong>
+          {t.privacy.s1Body}
+        </div>
+        <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
+          <strong className="text-[#8E1B1B] block mb-1">{t.privacy.s2Title}</strong>
+          {t.privacy.s2Body}
+        </div>
+        <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
+          <strong className="text-[#8E1B1B] block mb-1">{t.privacy.s3Title}</strong>
+          {t.privacy.s3Body}
+        </div>
+        <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
+          <strong className="text-[#8E1B1B] block mb-1">{t.privacy.s4Title}</strong>
+          {t.privacy.s4Body}
+        </div>
       </div>
-      <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
-        <strong className="text-[#8E1B1B] block mb-1">3. الأمان والحظر والإبلاغ:</strong>
-        يمكنك الإبلاغ عن أي محتوى مخالف أو حظر أي مستخدم فوراً لإخفاء كافة منشوراته وتعليقاته وإعلاناته من حسابك.
-      </div>
-      <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
-        <strong className="text-[#8E1B1B] block mb-1">4. الموقع الجغرافي (الأقرب لي):</strong>
-        عند الضغط على زر «الأقرب لي» يُستخدم موقعك محلياً داخل متصفحك فقط لحساب المسافات وعرض أقرب الكافيهات والمجهّزين، ولا يتم حفظه في قاعدة البيانات أو إرساله لأي جهة.
-      </div>
-    </div>
-  </article>
-);
+    </article>
+  );
+};
 
 /* ================= BLOCKED USERS ================= */
 export const BlockedUsersScreen: React.FC = () => {
-  const { blockedUserIds, members, unblockUser } = useApp();
+  const { blockedUserIds, members, unblockUser, t } = useApp();
   const blockedMembers = members.filter((m) => blockedUserIds.includes(m.id));
 
   return (
     <div className="space-y-3">
       <h2 className="font-heading text-base font-bold text-[#2A1A14] flex items-center gap-2">
         <UserX className="w-5 h-5 text-[#8E1B1B]" />
-        قائمة المستخدمين المحظورين
+        {t.blocked.title}
       </h2>
       {blockedMembers.length === 0 ? (
-        <EmptyState title="لا يوجد مستخدمون محظورون" description="عند حظر أي مستخدم، سيختفي محتواه فوراً ويمكنك إلغاء الحظر من هنا." />
+        <EmptyState title={t.blocked.emptyTitle} description={t.blocked.emptyDesc} />
       ) : (
         blockedMembers.map((m) => (
-          <div key={m.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex items-center justify-between">
-            <div>
-              <div className="font-heading text-sm font-bold">{m.fullName}</div>
-              <div className="text-xs text-[#7A675C]">{m.category} · {m.governorate}</div>
+          <div key={m.id} className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-4 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-heading text-sm font-bold truncate">{m.fullName}</div>
+              <div className="text-xs text-[#7A675C] truncate">{m.category} · {m.governorate}</div>
             </div>
             <button
               type="button"
               onClick={() => unblockUser(m.id)}
-              className="min-h-[44px] px-4 rounded-xl border border-[#8E1B1B] text-[#8E1B1B] text-xs font-semibold"
+              className="min-h-[44px] px-4 rounded-xl border border-[#8E1B1B] text-[#8E1B1B] text-xs font-semibold shrink-0"
             >
-              إلغاء الحظر
+              {t.blocked.unblockBtn}
             </button>
           </div>
         ))

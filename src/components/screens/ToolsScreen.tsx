@@ -980,7 +980,7 @@ export const ToolsScreen: React.FC<{ initialSubTab?: ToolTab; initialRecipeId?: 
 
           <div>
             <span className="block text-xs font-medium text-[#7A675C] mb-1.5">كيف وصفت طعم الشوت؟</span>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(['حامض', 'مر', 'متوازن', 'خفيف'] as const).map((taste) => (
                 <button
                   key={taste}

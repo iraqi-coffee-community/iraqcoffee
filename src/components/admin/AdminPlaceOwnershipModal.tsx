@@ -30,9 +30,13 @@ export const AdminPlaceOwnershipModal: React.FC<AdminPlaceOwnershipModalProps> =
   const {
     members,
     placeAuditLogs,
+    auditLogsHasMore,
+    loadingMoreAuditLogs,
+    loadMoreAuditLogs,
     adminTransferPlaceOwnership,
     adminRevokePlaceOwnership,
     updatePlaceManagers,
+    t,
   } = useApp();
 
   const [tab, setTab] = useState<'ownership' | 'managers' | 'audit'>('ownership');
@@ -153,7 +157,7 @@ export const AdminPlaceOwnershipModal: React.FC<AdminPlaceOwnershipModalProps> =
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex gap-1.5 border-b border-[#E6D8C6] pb-2">
+        <div className="flex flex-wrap gap-1.5 border-b border-[#E6D8C6] pb-2">
           <button
             type="button"
             onClick={() => setTab('ownership')}
@@ -370,6 +374,16 @@ export const AdminPlaceOwnershipModal: React.FC<AdminPlaceOwnershipModalProps> =
                   )}
                 </div>
               ))
+            )}
+            {auditLogsHasMore && (
+              <button
+                type="button"
+                disabled={loadingMoreAuditLogs}
+                onClick={() => void loadMoreAuditLogs()}
+                className="w-full min-h-[40px] rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#8E1B1B] hover:border-[#C49A3F] disabled:opacity-60"
+              >
+                {loadingMoreAuditLogs ? t.common.loadingMore : t.common.loadMore}
+              </button>
             )}
           </div>
         )}

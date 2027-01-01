@@ -13,6 +13,7 @@ import {
 import { IRAQI_GOVERNORATES } from '../../lib/constants';
 import {
   formatEventTimeRange,
+  isOvernightEventTime,
   isValidHttpsUrl,
   isValidLessonVideoUrl,
   LESSON_MAX_BODY_BLOCKS,
@@ -569,6 +570,11 @@ export const EventForm: React.FC<EventFormProps> = ({
           />
         </div>
       </div>
+      {isOvernightEventTime(startTime, endTime) && (
+        <p className="text-xs text-[#8E1B1B] bg-[#FDF6E7] border border-[#C49A3F]/50 rounded-xl px-3 py-2 font-medium">
+          تمتد الفعالية بعد منتصف الليل إلى اليوم التالي ({formatEventTimeRange({ startTime, endTime })})
+        </p>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <div>

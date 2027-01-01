@@ -15,11 +15,13 @@ import {
   documentId,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
   Query,
   query,
+  QueryConstraint,
   QueryDocumentSnapshot,
   QuerySnapshot,
   runTransaction,
@@ -43,6 +45,7 @@ import {
   formatMemberNumber,
   hasAdminPermission,
 } from '../lib/coffeeLogic';
+import { sortLessonsByLevel } from '../lib/contentLogic';
 import {
   ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
   LEGACY_IMAGE_MIGRATION_LIST_FILTERS,
@@ -324,6 +327,14 @@ export interface AuthenticatedPayload {
   adminEvents?: EventItem[];
   adminContests?: Contest[];
   adminLessons?: Lesson[];
+  userEventRsvpIds: string[];
+  userContestVoteEntryIds: string[];
+  postsHasMore: boolean;
+  postsNextCursor: QueryDocumentSnapshot<DocumentData> | null;
+  notificationsHasMore: boolean;
+  notificationsNextCursor: QueryDocumentSnapshot<DocumentData> | null;
+  auditLogsHasMore: boolean;
+  auditLogsNextCursor: QueryDocumentSnapshot<DocumentData> | null;
   cafePrivatePhones: Record<string, string>;
   supplierPrivatePhones: Record<string, string>;
   adminStaff: AdminStaffRecord[];
@@ -335,6 +346,8 @@ export interface AdminHeavyPayload {
   cafePrivatePhones: Record<string, string>;
   supplierPrivatePhones: Record<string, string>;
   placeAuditLogs: PlaceAuditLog[];
+  auditLogsHasMore: boolean;
+  auditLogsNextCursor: QueryDocumentSnapshot<DocumentData> | null;
   visitVerifications: VisitVerificationRecord[];
   ownServerlessStamps: PassportStamp[];
 }
@@ -900,6 +913,12 @@ function mapEventDoc(
   const endTime = typeof d.endTime === 'string' && d.endTime.trim() ? d.endTime.trim() : undefined;
   const rawTime = typeof d.time === 'string' ? d.time : '';
   const derivedTime = rawTime || (startTime && endTime ? `${startTime} – ${endTime}` : startTime || '');
+  const storedCount =
+    typeof d.attendeesCount === 'number' && Number.isFinite(d.attendeesCount) && d.attendeesCount >= 0
+      ? Math.round(d.attendeesCount)
+      : undefined;
+  const attendeesCount =
+    storedCount !== undefined ? Math.max(storedCount, attendeeIds.length) : attendeeIds.length;
   return {
     id,
     title: String(d.title || ''),
@@ -920,6 +939,7 @@ function mapEventDoc(
     description: String(d.description || ''),
     status: d.status === 'draft' ? 'draft' : 'published',
     attendeeIds,
+    attendeesCount,
   };
 }
 
@@ -1029,6 +1049,192 @@ async function fetchAllAdminEditorialDocs(
   }
 }
 
+/**
+ * Generic batched pagination by `documentId()` (zero composite indexes, never truncates).
+ */
+async function fetchAllDocsById(
+  collectionName: string,
+  batchSize = 200,
+  maxBatches = 50
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  return paginateBatchedDocs<QueryDocumentSnapshot<DocumentData>>(
+    async (cursor, size) => {
+      const q: Query<DocumentData> = cursor
+        ? query(collection(db, collectionName), orderBy(documentId()), startAfter(cursor), limit(size))
+        : query(collection(db, collectionName), orderBy(documentId()), limit(size));
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      return snap.docs;
+    },
+    batchSize,
+    maxBatches
+  );
+}
+
+/**
+ * Generic batched pagination with a single `where(...)` constraint.
+ * When `rangeField` is provided (for `>`, `>=`, `<`, `<=`), orders by `[rangeField, documentId()]`
+ * using Firestore's built-in single-field index (zero composite indexes).
+ */
+async function fetchAllFilteredDocs(
+  collectionName: string,
+  filterConstraint: QueryConstraint,
+  rangeField?: string,
+  batchSize = 200,
+  maxBatches = 50
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  return paginateBatchedDocs<QueryDocumentSnapshot<DocumentData>>(
+    async (cursor, size) => {
+      const orderConstraints = rangeField
+        ? [orderBy(rangeField), orderBy(documentId())]
+        : [orderBy(documentId())];
+      const q: Query<DocumentData> = cursor
+        ? query(collection(db, collectionName), filterConstraint, ...orderConstraints, startAfter(cursor), limit(size))
+        : query(collection(db, collectionName), filterConstraint, ...orderConstraints, limit(size));
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      return snap.docs;
+    },
+    batchSize,
+    maxBatches
+  );
+}
+
+export interface PaginatedFeedPage {
+  docs: QueryDocumentSnapshot<DocumentData>[];
+  hasMore: boolean;
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+}
+
+/**
+ * Fetches a single page of newest documents ordered by `createdAt desc`, with automatic fallback
+ * to a pre-deploy single-field query if rules/indexes are not yet deployed.
+ */
+async function fetchNewestFeedPage(
+  collectionName: string,
+  pageSize: number,
+  cursor: QueryDocumentSnapshot<DocumentData> | null = null,
+  options?: {
+    whereConstraint?: QueryConstraint;
+    fallbackConstraint?: QueryConstraint;
+    fallbackOrderField?: string;
+  }
+): Promise<PaginatedFeedPage> {
+  const fetchSize = Math.max(1, pageSize) + 1;
+  try {
+    const parts: QueryConstraint[] = [];
+    if (options?.whereConstraint) parts.push(options.whereConstraint);
+    parts.push(orderBy('createdAt', 'desc'));
+    if (cursor) parts.push(startAfter(cursor));
+    parts.push(limit(fetchSize));
+    const snap = await getDocs(query(collection(db, collectionName), ...parts));
+    const hasMore = snap.docs.length > pageSize;
+    const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+    return {
+      docs,
+      hasMore,
+      nextCursor: hasMore && docs.length > 0 ? docs[docs.length - 1] : null,
+    };
+  } catch {
+    try {
+      const parts: QueryConstraint[] = [];
+      if (options?.fallbackConstraint) {
+        parts.push(options.fallbackConstraint);
+      } else if (options?.whereConstraint) {
+        parts.push(options.whereConstraint);
+      }
+      if (options?.fallbackOrderField) {
+        parts.push(orderBy(options.fallbackOrderField));
+      }
+      parts.push(orderBy(documentId()));
+      if (cursor) parts.push(startAfter(cursor));
+      parts.push(limit(fetchSize));
+      const snap = await getDocs(query(collection(db, collectionName), ...parts));
+      const hasMore = snap.docs.length > pageSize;
+      const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+      return {
+        docs,
+        hasMore,
+        nextCursor: hasMore && docs.length > 0 ? docs[docs.length - 1] : null,
+      };
+    } catch {
+      return { docs: [], hasMore: false, nextCursor: null };
+    }
+  }
+}
+
+export async function fetchMorePostsPage(
+  cursor: QueryDocumentSnapshot<DocumentData> | null,
+  pageSize = 20
+): Promise<{
+  posts: CommunityPost[];
+  hasMore: boolean;
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+}> {
+  const page = await fetchNewestFeedPage('posts', pageSize, cursor, {
+    fallbackConstraint: where('content', '>', ''),
+    fallbackOrderField: 'content',
+  });
+  const posts: CommunityPost[] = page.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      authorId: String(d.authorUid || ''),
+      content: String(d.content || ''),
+      photo: d.photo ? String(d.photo) : undefined,
+      likes: [],
+      comments: [],
+      createdAt: toTimestampIso(d.createdAt),
+    };
+  });
+  return { posts, hasMore: page.hasMore, nextCursor: page.nextCursor };
+}
+
+export async function fetchMoreNotificationsPage(
+  uid: string,
+  adminProfile: AdminAccessProfile,
+  cursor: QueryDocumentSnapshot<DocumentData> | null,
+  pageSize = 30
+): Promise<{
+  notifications: NotificationItem[];
+  hasMore: boolean;
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+}> {
+  const canAnyAdmin = canAccessAdminPanel(adminProfile);
+  const page = await fetchNewestFeedPage('notifications', pageSize, cursor, {
+    whereConstraint: canAnyAdmin ? undefined : where('recipientUid', '==', uid),
+    fallbackConstraint: canAnyAdmin ? undefined : where('recipientUid', '==', uid),
+  });
+  const notifications: NotificationItem[] = page.docs.map((docSnap) => {
+    const d = docSnap.data();
+    const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
+    return {
+      id: docSnap.id,
+      recipientId: String(d.recipientUid || ''),
+      type: (d.type || 'system') as NotificationItem['type'],
+      title: String(d.title || ''),
+      body: String(d.body || ''),
+      read: Boolean(d.read),
+      targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
+      createdAt: toTimestampIso(d.createdAt),
+    };
+  });
+  return { notifications, hasMore: page.hasMore, nextCursor: page.nextCursor };
+}
+
+export async function fetchMorePlaceAuditLogsPage(
+  cursor: QueryDocumentSnapshot<DocumentData> | null,
+  pageSize = 40
+): Promise<{
+  logs: PlaceAuditLog[];
+  hasMore: boolean;
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+}> {
+  const page = await fetchNewestFeedPage('place_audit_logs', pageSize, cursor);
+  const logs: PlaceAuditLog[] = page.docs.map((docSnap) =>
+    mapPlaceAuditLogDoc(docSnap.id, docSnap.data())
+  );
+  return { logs, hasMore: page.hasMore, nextCursor: page.nextCursor };
+}
+
 export async function fetchCachedPublicEndpoint<T>(endpoint: string): Promise<T[] | null> {
   if (typeof fetch !== 'function') return null;
   try {
@@ -1051,6 +1257,10 @@ export interface PrefetchedPublicApiPromises {
   recipes?: Promise<Recipe[] | null>;
   cafes?: Promise<Cafe[] | null>;
   suppliers?: Promise<Supplier[] | null>;
+  lessons?: Promise<Lesson[] | null>;
+  events?: Promise<EventItem[] | null>;
+  contests?: Promise<Contest[] | null>;
+  market?: Promise<UsedListing[] | null>;
 }
 
 export async function fetchPublicDirectoryData(options?: {
@@ -1060,9 +1270,9 @@ export async function fetchPublicDirectoryData(options?: {
   const bypass = options?.bypassPublicApiCache === true;
   const pre = options?.prefetchedPublicApi;
 
-  // Rule ج.1–ج.3: Fetch the 6 core public collections via CDN-cached /api/public/* routes first,
+  // Fetch all 10 public collections via CDN-cached /api/public/* routes first,
   // reusing already-in-flight progressive boot fetches when available,
-  // with automatic per-collection fallback to direct Firestore reads if any API route fails.
+  // with automatic per-collection batched Firestore fallback if any API route fails.
   const [
     apiRoasteries,
     apiCrops,
@@ -1070,8 +1280,12 @@ export async function fetchPublicDirectoryData(options?: {
     apiRecipes,
     apiCafes,
     apiSuppliers,
+    apiLessons,
+    apiEvents,
+    apiContests,
+    apiMarket,
   ] = bypass
-    ? [null, null, null, null, null, null]
+    ? [null, null, null, null, null, null, null, null, null, null]
     : await Promise.all([
         pre?.roasteries ?? fetchCachedPublicEndpoint<Roastery>('/api/public/roasteries'),
         pre?.crops ?? fetchCachedPublicEndpoint<Crop>('/api/public/crops'),
@@ -1079,51 +1293,65 @@ export async function fetchPublicDirectoryData(options?: {
         pre?.recipes ?? fetchCachedPublicEndpoint<Recipe>('/api/public/recipes'),
         pre?.cafes ?? fetchCachedPublicEndpoint<Cafe>('/api/public/cafes'),
         pre?.suppliers ?? fetchCachedPublicEndpoint<Supplier>('/api/public/suppliers'),
+        pre?.lessons ?? fetchCachedPublicEndpoint<Lesson>('/api/public/lessons'),
+        pre?.events ?? fetchCachedPublicEndpoint<EventItem>('/api/public/events'),
+        pre?.contests ?? fetchCachedPublicEndpoint<Contest>('/api/public/contests'),
+        pre?.market ?? fetchCachedPublicEndpoint<UsedListing>('/api/public/market'),
       ]);
 
   const [
-    roasteriesSnap,
+    roasteriesDocs,
     cropsDocs,
     grindersDocs,
     recipesDocs,
-    marketSnap,
+    marketDocs,
     cafesDocs,
     cafeRatingsDocs,
-    cafeOffersSnap,
-    suppliersSnap,
-    supplierPostsSnap,
-    eventsSnap,
-    eventRsvpsSnap,
-    contestsSnap,
-    contestEntriesSnap,
-    contestVotesSnap,
-    lessonsSnap,
+    cafeOffersDocs,
+    suppliersDocs,
+    supplierPostsDocs,
+    eventsDocs,
+    eventRsvpsDocs,
+    contestsDocs,
+    contestEntriesDocs,
+    contestVotesDocs,
+    lessonsDocs,
     configSnap,
   ] = await Promise.all([
     apiRoasteries
       ? Promise.resolve(null)
-      : getDocs(query(collection(db, 'roasteries'), where('status', '==', 'approved'), limit(100))),
+      : fetchAllFilteredDocs('roasteries', where('status', '==', 'approved'), undefined, 150),
     apiCrops ? Promise.resolve(null) : fetchAllPublicCropsDocs(),
     apiGrinders ? Promise.resolve(null) : fetchAllPublicGrindersDocs(),
     apiRecipes ? Promise.resolve(null) : fetchAllPublicRecipesDocs(),
-    getDocs(query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150))),
+    apiMarket
+      ? Promise.resolve(null)
+      : fetchAllFilteredDocs('market_listings', where('status', 'in', ['approved', 'sold']), undefined, 150),
     apiCafes ? Promise.resolve(null) : fetchAllPublicCafesDocs(),
     apiCafes ? Promise.resolve(null) : fetchAllCafeRatingsDocs(),
     apiCafes
       ? Promise.resolve(null)
-      : getDocs(query(collection(db, 'cafe_offers'), where('title', '>', ''), limit(300))),
+      : fetchAllFilteredDocs('cafe_offers', where('title', '>', ''), 'title', 200),
     apiSuppliers
       ? Promise.resolve(null)
-      : getDocs(query(collection(db, 'suppliers'), where('status', '==', 'approved'), limit(150))),
+      : fetchAllFilteredDocs('suppliers', where('status', '==', 'approved'), undefined, 150),
     apiSuppliers
       ? Promise.resolve(null)
-      : getDocs(query(collection(db, 'supplier_posts'), where('title', '>', ''), limit(200))),
-    fetchPublicEditorialDocs('events', 'date', '2000-01-01'),
-    getDocs(query(collection(db, 'event_rsvps'), where('userUid', '>', ''), limit(500))),
-    fetchPublicEditorialDocs('contests', 'deadline', '2000-01-01'),
-    getDocs(query(collection(db, 'contest_entries'), where('title', '>', ''), limit(300))),
-    getDocs(query(collection(db, 'contest_votes'), where('voterUid', '>', ''), limit(600))),
-    fetchPublicEditorialDocs('lessons', 'durationMin', 1),
+      : fetchAllFilteredDocs('supplier_posts', where('title', '>', ''), 'title', 200),
+    apiEvents ? Promise.resolve(null) : fetchPublicEditorialDocs('events', 'date', '2000-01-01'),
+    // event_rsvps is private to owner+admin after Phase 7 rules deploy; catch cleanly for pre/post compatibility
+    apiEvents
+      ? Promise.resolve(null)
+      : fetchAllFilteredDocs('event_rsvps', where('userUid', '>', ''), 'userUid', 250).catch(() => []),
+    apiContests ? Promise.resolve(null) : fetchPublicEditorialDocs('contests', 'deadline', '2000-01-01'),
+    apiContests
+      ? Promise.resolve(null)
+      : fetchAllFilteredDocs('contest_entries', where('title', '>', ''), 'title', 200),
+    // contest_votes is private to owner+admin after Phase 7 rules deploy; catch cleanly for pre/post compatibility
+    apiContests
+      ? Promise.resolve(null)
+      : fetchAllFilteredDocs('contest_votes', where('voterUid', '>', ''), 'voterUid', 250).catch(() => []),
+    apiLessons ? Promise.resolve(null) : fetchPublicEditorialDocs('lessons', 'durationMin', 1),
     getDoc(doc(db, 'app_config', 'main')).catch(() => null),
   ]);
 
@@ -1161,7 +1389,7 @@ export async function fetchPublicDirectoryData(options?: {
     });
 
     const offersByCafe = new Map<string, CafeOffer[]>();
-    (cafeOffersSnap?.docs || []).forEach((docSnap) => {
+    (cafeOffersDocs || []).forEach((docSnap) => {
       const d = docSnap.data();
       const cafeId = String(d.cafeId || '');
       if (!cafeId) return;
@@ -1194,7 +1422,7 @@ export async function fetchPublicDirectoryData(options?: {
     suppliers = apiSuppliers;
   } else {
     const postsBySupplier = new Map<string, SupplierPost[]>();
-    (supplierPostsSnap?.docs || []).forEach((docSnap) => {
+    (supplierPostsDocs || []).forEach((docSnap) => {
       const d = docSnap.data();
       const supplierId = String(d.supplierId || '');
       if (!supplierId) return;
@@ -1211,7 +1439,7 @@ export async function fetchPublicDirectoryData(options?: {
       postsBySupplier.set(supplierId, arr);
     });
 
-    suppliers = (suppliersSnap?.docs || []).map((docSnap) => {
+    suppliers = (suppliersDocs || []).map((docSnap) => {
       const base = mapSupplierBase(docSnap.id, docSnap.data());
       return {
         ...base,
@@ -1220,55 +1448,73 @@ export async function fetchPublicDirectoryData(options?: {
     });
   }
 
-  const rsvpsByEvent = new Map<string, string[]>();
-  eventRsvpsSnap.docs.forEach((docSnap) => {
-    const d = docSnap.data();
-    const evId = String(d.eventId || '');
-    const uId = String(d.userUid || '');
-    if (!evId || !uId) return;
-    const arr = rsvpsByEvent.get(evId) || [];
-    if (!arr.includes(uId)) arr.push(uId);
-    rsvpsByEvent.set(evId, arr);
-  });
+  let events: EventItem[];
+  if (apiEvents) {
+    events = apiEvents;
+  } else {
+    const rsvpsByEvent = new Map<string, string[]>();
+    (eventRsvpsDocs || []).forEach((docSnap) => {
+      const d = docSnap.data();
+      const evId = String(d.eventId || '');
+      const uId = String(d.userUid || '');
+      if (!evId || !uId) return;
+      const arr = rsvpsByEvent.get(evId) || [];
+      if (!arr.includes(uId)) arr.push(uId);
+      rsvpsByEvent.set(evId, arr);
+    });
 
-  const events: EventItem[] = eventsSnap.map((docSnap) =>
-    mapEventDoc(docSnap.id, docSnap.data(), rsvpsByEvent.get(docSnap.id) || [])
+    events = (eventsDocs || []).map((docSnap) =>
+      mapEventDoc(docSnap.id, docSnap.data(), rsvpsByEvent.get(docSnap.id) || [])
+    );
+  }
+
+  let contests: Contest[];
+  if (apiContests) {
+    contests = apiContests;
+  } else {
+    const votesByEntry = new Map<string, string[]>();
+    (contestVotesDocs || []).forEach((docSnap) => {
+      const d = docSnap.data();
+      const entryId = String(d.entryId || '');
+      const voterUid = String(d.voterUid || '');
+      if (!entryId || !voterUid) return;
+      const arr = votesByEntry.get(entryId) || [];
+      if (!arr.includes(voterUid)) arr.push(voterUid);
+      votesByEntry.set(entryId, arr);
+    });
+
+    const entriesByContest = new Map<string, ContestEntry[]>();
+    (contestEntriesDocs || []).forEach((docSnap) => {
+      const d = docSnap.data();
+      const contestId = String(d.contestId || '');
+      if (!contestId) return;
+      const voters = votesByEntry.get(docSnap.id) || [];
+      const storedVotes =
+        typeof d.votesCount === 'number' && Number.isFinite(d.votesCount) && d.votesCount >= 0
+          ? Math.round(d.votesCount)
+          : 0;
+      const item: ContestEntry = {
+        id: docSnap.id,
+        memberId: String(d.memberUid || ''),
+        title: String(d.title || ''),
+        note: String(d.note || ''),
+        photo: d.photo ? String(d.photo) : undefined,
+        voterIds: voters,
+        votesCount: Math.max(storedVotes, voters.length),
+      };
+      const arr = entriesByContest.get(contestId) || [];
+      arr.push(item);
+      entriesByContest.set(contestId, arr);
+    });
+
+    contests = (contestsDocs || []).map((docSnap) =>
+      mapContestDoc(docSnap.id, docSnap.data(), entriesByContest.get(docSnap.id) || [])
+    );
+  }
+
+  const lessons: Lesson[] = sortLessonsByLevel(
+    apiLessons || (lessonsDocs || []).map((docSnap) => mapLessonDoc(docSnap.id, docSnap.data()))
   );
-
-  const votesByEntry = new Map<string, string[]>();
-  contestVotesSnap.docs.forEach((docSnap) => {
-    const d = docSnap.data();
-    const entryId = String(d.entryId || '');
-    const voterUid = String(d.voterUid || '');
-    if (!entryId || !voterUid) return;
-    const arr = votesByEntry.get(entryId) || [];
-    if (!arr.includes(voterUid)) arr.push(voterUid);
-    votesByEntry.set(entryId, arr);
-  });
-
-  const entriesByContest = new Map<string, ContestEntry[]>();
-  contestEntriesSnap.docs.forEach((docSnap) => {
-    const d = docSnap.data();
-    const contestId = String(d.contestId || '');
-    if (!contestId) return;
-    const item: ContestEntry = {
-      id: docSnap.id,
-      memberId: String(d.memberUid || ''),
-      title: String(d.title || ''),
-      note: String(d.note || ''),
-      photo: d.photo ? String(d.photo) : undefined,
-      voterIds: votesByEntry.get(docSnap.id) || [],
-    };
-    const arr = entriesByContest.get(contestId) || [];
-    arr.push(item);
-    entriesByContest.set(contestId, arr);
-  });
-
-  const contests: Contest[] = contestsSnap.map((docSnap) =>
-    mapContestDoc(docSnap.id, docSnap.data(), entriesByContest.get(docSnap.id) || [])
-  );
-
-  const lessons: Lesson[] = lessonsSnap.map((docSnap) => mapLessonDoc(docSnap.id, docSnap.data()));
 
   const cfgData = configSnap && configSnap.exists() ? configSnap.data() : null;
   const config: AppConfig = {
@@ -1280,11 +1526,11 @@ export async function fetchPublicDirectoryData(options?: {
   };
 
   return {
-    roasteries: apiRoasteries || (roasteriesSnap?.docs || []).map((d) => mapRoastery(d.id, d.data())),
+    roasteries: apiRoasteries || (roasteriesDocs || []).map((d) => mapRoastery(d.id, d.data())),
     crops: apiCrops || (cropsDocs || []).map((d) => mapCrop(d.id, d.data())),
     grinders: apiGrinders || (grindersDocs || []).map((d) => mapGrinder(d.id, d.data())),
     recipes: apiRecipes || (recipesDocs || []).map((d) => mapRecipe(d.id, d.data())),
-    marketListings: marketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
+    marketListings: apiMarket || (marketDocs || []).map((d) => mapMarketListing(d.id, d.data())),
     cafes,
     suppliers,
     events,
@@ -1452,24 +1698,22 @@ export async function fetchAdminHeavyData(
 
   const [
     cafesPrivDocs,
-    suppliersPrivSnap,
-    placeAuditLogsSnap,
-    visitVerificationsSnap,
-    visitStampsSnap,
+    suppliersPrivDocs,
+    placeAuditLogsPage,
+    visitVerificationsDocs,
+    visitStampsDocs,
   ] = await Promise.all([
     canCafes ? fetchAllAdminCafesPrivateDocs().catch(() => []) : Promise.resolve([]),
-    canSuppliers
-      ? getDocs(query(collection(db, 'suppliers_private'), limit(200))).catch(() => null)
-      : Promise.resolve(null),
+    canSuppliers ? fetchAllDocsById('suppliers_private', 200).catch(() => []) : Promise.resolve([]),
     canAnyAdmin
-      ? getDocs(query(collection(db, 'place_audit_logs'), limit(300))).catch(() => null)
-      : Promise.resolve(null),
+      ? fetchNewestFeedPage('place_audit_logs', 40)
+      : Promise.resolve({ docs: [], hasMore: false, nextCursor: null }),
     canCafes || canRoasteries
-      ? getDocs(query(collection(db, 'visit_verifications'), limit(300))).catch(() => null)
-      : Promise.resolve(null),
+      ? fetchAllDocsById('visit_verifications', 200).catch(() => [])
+      : Promise.resolve([]),
     canCafes || canRoasteries
-      ? getDocs(query(collection(db, 'visit_stamps'), limit(300))).catch(() => null)
-      : Promise.resolve(null),
+      ? fetchAllDocsById('visit_stamps', 200).catch(() => [])
+      : Promise.resolve([]),
   ]);
 
   const cafePrivatePhones: Record<string, string> = {};
@@ -1479,20 +1723,20 @@ export async function fetchAdminHeavyData(
   }
 
   const supplierPrivatePhones: Record<string, string> = {};
-  for (const d of suppliersPrivSnap?.docs || []) {
+  for (const d of suppliersPrivDocs) {
     const phone = d.data().ownerPhone;
     if (phone) supplierPrivatePhones[d.id] = String(phone);
   }
 
-  const placeAuditLogs: PlaceAuditLog[] = (placeAuditLogsSnap?.docs || []).map((docSnap) =>
+  const placeAuditLogs: PlaceAuditLog[] = placeAuditLogsPage.docs.map((docSnap) =>
     mapPlaceAuditLogDoc(docSnap.id, docSnap.data())
   );
 
-  const serverlessVisitStamps = (visitStampsSnap?.docs || []).map((docSnap) =>
+  const serverlessVisitStamps = visitStampsDocs.map((docSnap) =>
     mapServerlessVisitStampDoc(docSnap, uid)
   );
   const visitVerifications = mergeVisitVerificationsWithStamps(
-    visitVerificationsSnap?.docs || [],
+    visitVerificationsDocs,
     serverlessVisitStamps
   );
   const ownServerlessStamps = serverlessVisitStamps.filter((s) => s.ownerId === uid);
@@ -1501,6 +1745,8 @@ export async function fetchAdminHeavyData(
     cafePrivatePhones,
     supplierPrivatePhones,
     placeAuditLogs,
+    auditLogsHasMore: placeAuditLogsPage.hasMore,
+    auditLogsNextCursor: placeAuditLogsPage.nextCursor,
     visitVerifications,
     ownServerlessStamps,
   };
@@ -1526,125 +1772,155 @@ export async function fetchAuthenticatedData(
   const includeCommunityDetails = options?.includeCommunityDetails === true;
 
   const [
-    membersPubSnap,
+    membersPubDocs,
     ownPrivSnap,
-    allPrivSnap,
-    personalBeansSnap,
+    allPrivDocs,
+    personalBeansDocs,
     privateRecipesDocs,
-    passportSnap,
-    journalSnap,
-    notificationsSnap,
-    postsSnap,
-    commentsSnap,
-    likesSnap,
-    questionsSnap,
-    answersSnap,
-    jobsSnap,
-    salariesSnap,
-    consultationsSnap,
-    premiumReqSnap,
-    reportsSnap,
+    passportDocs,
+    journalDocs,
+    notificationsPage,
+    postsPage,
+    commentsPage,
+    likesDocs,
+    questionsDocs,
+    answersDocs,
+    jobsDocs,
+    salariesDocs,
+    consultationsDocs,
+    premiumReqDocs,
+    reportsDocs,
     extraRoasteriesDocs,
-    extraMarketSnap,
+    extraMarketDocs,
     extraCafesDocs,
     extraSuppliersDocs,
     cafesPrivDocs,
-    suppliersPrivSnap,
-    adminsSnap,
-    expertRequestsSnap,
-    ownershipClaimsSnap,
-    placeAuditLogsSnap,
-    visitVerificationsSnap,
-    visitStampsSnap,
-    draftCropsSnap,
+    suppliersPrivDocs,
+    adminsDocs,
+    expertRequestsDocs,
+    ownershipClaimsDocs,
+    placeAuditLogsPage,
+    visitVerificationsDocs,
+    visitStampsDocs,
+    draftCropsDocs,
     adminEventsDocs,
     adminContestsDocs,
     adminLessonsDocs,
+    ownEventRsvpsDocs,
+    ownContestVotesDocs,
   ] = await Promise.all([
-    getDocs(query(collection(db, 'members_public'), where('points', '>=', 0), limit(250))),
+    fetchAllFilteredDocs('members_public', where('points', '>=', 0), 'points', 200),
     getDoc(doc(db, 'members_private', uid)).catch(() => null),
-    canMembers ? getDocs(query(collection(db, 'members_private'), limit(250))) : Promise.resolve(null),
-    getDocs(query(collection(db, 'members_private', uid, 'personal_beans'), where('ownerUid', '==', uid), limit(100))).catch(() => null),
+    canMembers ? fetchAllDocsById('members_private', 200).catch(() => []) : Promise.resolve([]),
+    fetchAllFilteredDocs(
+      `members_private/${uid}/personal_beans`,
+      where('ownerUid', '==', uid),
+      undefined,
+      100
+    ).catch(() => []),
     fetchAllOwnPrivateRecipesDocs(uid),
-    getDocs(query(collection(db, 'members_private', uid, 'passport_stamps'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
-    getDocs(query(collection(db, 'members_private', uid, 'tasting_journals'), where('ownerUid', '==', uid), limit(150))).catch(() => null),
-    canAnyAdmin
-      ? getDocs(query(collection(db, 'notifications'), limit(150)))
-      : getDocs(query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(100))),
-    getDocs(query(collection(db, 'posts'), where('content', '>', ''), limit(150))),
+    fetchAllFilteredDocs(
+      `members_private/${uid}/passport_stamps`,
+      where('ownerUid', '==', uid),
+      undefined,
+      150
+    ).catch(() => []),
+    fetchAllFilteredDocs(
+      `members_private/${uid}/tasting_journals`,
+      where('ownerUid', '==', uid),
+      undefined,
+      150
+    ).catch(() => []),
+    fetchNewestFeedPage('notifications', 30, null, {
+      whereConstraint: canAnyAdmin ? undefined : where('recipientUid', '==', uid),
+      fallbackConstraint: canAnyAdmin ? undefined : where('recipientUid', '==', uid),
+    }),
+    fetchNewestFeedPage('posts', 20, null, {
+      fallbackConstraint: where('content', '>', ''),
+      fallbackOrderField: 'content',
+    }),
     includeCommunityDetails
-      ? getDocs(query(collection(db, 'post_comments'), where('content', '>', ''), limit(400)))
-      : Promise.resolve(null),
+      ? fetchNewestFeedPage('post_comments', 60, null, {
+          fallbackConstraint: where('content', '>', ''),
+          fallbackOrderField: 'content',
+        })
+      : Promise.resolve({ docs: [], hasMore: false, nextCursor: null }),
     includeCommunityDetails
-      ? getDocs(query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(600)))
-      : Promise.resolve(null),
-    getDocs(query(collection(db, 'questions'), where('title', '>', ''), limit(150))),
+      ? fetchAllFilteredDocs('post_likes', where('userUid', '>', ''), 'userUid', 250).catch(() => [])
+      : Promise.resolve([]),
+    fetchAllFilteredDocs('questions', where('title', '>', ''), 'title', 150).catch(() => []),
     includeCommunityDetails
-      ? getDocs(query(collection(db, 'question_answers'), where('content', '>', ''), limit(300)))
-      : Promise.resolve(null),
-    getDocs(query(collection(db, 'jobs'), where('type', 'in', ['opening', 'shift']), limit(150))),
-    getDocs(query(collection(db, 'salaries'), where('monthlyIQD', '>=', 50000), limit(200))),
+      ? fetchAllFilteredDocs('question_answers', where('content', '>', ''), 'content', 200).catch(() => [])
+      : Promise.resolve([]),
+    fetchAllFilteredDocs('jobs', where('type', 'in', ['opening', 'shift']), undefined, 150).catch(() => []),
+    fetchAllFilteredDocs('salaries', where('monthlyIQD', '>=', 50000), 'monthlyIQD', 200).catch(() => []),
     canConsultReports
-      ? getDocs(query(collection(db, 'consultations'), limit(150)))
-      : getDocs(query(collection(db, 'consultations'), where('memberUid', '==', uid), limit(50))),
+      ? fetchAllDocsById('consultations', 150).catch(() => [])
+      : fetchAllFilteredDocs('consultations', where('memberUid', '==', uid), undefined, 100).catch(() => []),
     canConsultReports
-      ? getDocs(query(collection(db, 'premium_requests'), limit(150)))
-      : getDocs(query(collection(db, 'premium_requests'), where('memberUid', '==', uid), limit(50))),
+      ? fetchAllDocsById('premium_requests', 150).catch(() => [])
+      : fetchAllFilteredDocs('premium_requests', where('memberUid', '==', uid), undefined, 100).catch(() => []),
     canConsultReports
-      ? getDocs(query(collection(db, 'reports'), limit(150)))
-      : getDocs(query(collection(db, 'reports'), where('reporterUid', '==', uid), limit(50))),
+      ? fetchAllDocsById('reports', 150).catch(() => [])
+      : fetchAllFilteredDocs('reports', where('reporterUid', '==', uid), undefined, 100).catch(() => []),
     canRoasteries
-      ? getDocs(query(collection(db, 'roasteries'), limit(150))).then((s) => s.docs)
+      ? fetchAllDocsById('roasteries', 150)
       : fetchMemberOwnedAndManagedPlaceDocs('roasteries', uid, 150),
     canMarket
-      ? getDocs(query(collection(db, 'market_listings'), limit(200)))
-      : getDocs(query(collection(db, 'market_listings'), where('sellerUid', '==', uid), limit(50))),
+      ? fetchAllDocsById('market_listings', 200)
+      : Promise.all([
+          fetchAllFilteredDocs('market_listings', where('status', 'in', ['approved', 'sold']), undefined, 150).catch(() => []),
+          fetchAllFilteredDocs('market_listings', where('sellerUid', '==', uid), undefined, 100).catch(() => []),
+        ]).then(([approvedDocs, ownDocs]) => {
+          const merged = new Map<string, QueryDocumentSnapshot<DocumentData>>();
+          for (const d of approvedDocs) merged.set(d.id, d);
+          for (const d of ownDocs) merged.set(d.id, d);
+          return Array.from(merged.values());
+        }),
     canCafes
       ? fetchAllAdminCafesDocs()
       : fetchMemberOwnedAndManagedPlaceDocs('cafes', uid, 250),
     canSuppliers
-      ? getDocs(query(collection(db, 'suppliers'), limit(200))).then((s) => s.docs)
+      ? fetchAllDocsById('suppliers', 150)
       : fetchMemberOwnedAndManagedPlaceDocs('suppliers', uid, 200),
     includeAdminHeavyData && canCafes ? fetchAllAdminCafesPrivateDocs() : Promise.resolve([]),
     includeAdminHeavyData && canSuppliers
-      ? getDocs(query(collection(db, 'suppliers_private'), limit(200)))
-      : Promise.resolve(null),
+      ? fetchAllDocsById('suppliers_private', 200).catch(() => [])
+      : Promise.resolve([]),
+    adminProfile.isSuperAdmin ? fetchAllDocsById('admins', 100).catch(() => []) : Promise.resolve([]),
     adminProfile.isSuperAdmin
-      ? getDocs(query(collection(db, 'admins'), limit(100))).catch(() => null)
-      : Promise.resolve(null),
-    adminProfile.isSuperAdmin
-      ? getDocs(query(collection(db, 'expert_requests'), limit(150))).catch(() => null)
-      : getDocs(query(collection(db, 'expert_requests'), where('memberUid', '==', uid), limit(20))).catch(() => null),
+      ? fetchAllDocsById('expert_requests', 150).catch(() => [])
+      : fetchAllFilteredDocs('expert_requests', where('memberUid', '==', uid), undefined, 50).catch(() => []),
     canCafes || canSuppliers || canRoasteries
-      ? getDocs(query(collection(db, 'ownership_claims'), limit(200))).catch(() => null)
-      : getDocs(query(collection(db, 'ownership_claims'), where('applicantUid', '==', uid), limit(50))).catch(() => null),
+      ? fetchAllDocsById('ownership_claims', 200).catch(() => [])
+      : fetchAllFilteredDocs('ownership_claims', where('applicantUid', '==', uid), undefined, 100).catch(() => []),
     includeAdminHeavyData && canAnyAdmin
-      ? getDocs(query(collection(db, 'place_audit_logs'), limit(300))).catch(() => null)
-      : Promise.resolve(null),
+      ? fetchNewestFeedPage('place_audit_logs', 40)
+      : Promise.resolve({ docs: [], hasMore: false, nextCursor: null }),
     includeAdminHeavyData && (canCafes || canRoasteries)
-      ? getDocs(query(collection(db, 'visit_verifications'), limit(300))).catch(() => null)
-      : getDocs(query(collection(db, 'visit_verifications'), where('memberUid', '==', uid), limit(150))).catch(() => null),
+      ? fetchAllDocsById('visit_verifications', 200).catch(() => [])
+      : fetchAllFilteredDocs('visit_verifications', where('memberUid', '==', uid), undefined, 150).catch(() => []),
     includeAdminHeavyData && (canCafes || canRoasteries)
-      ? getDocs(query(collection(db, 'visit_stamps'), limit(300))).catch(() => null)
-      : getDocs(query(collection(db, 'visit_stamps'), where('uid', '==', uid), limit(150))).catch(() => null),
+      ? fetchAllDocsById('visit_stamps', 200).catch(() => [])
+      : fetchAllFilteredDocs('visit_stamps', where('uid', '==', uid), undefined, 150).catch(() => []),
     canRoasteries
-      ? getDocs(query(collection(db, 'crop_drafts'), limit(200))).catch(() => null)
-      : getDocs(query(collection(db, 'crop_drafts'), where('authorUid', '==', uid), limit(100))).catch(() => null),
+      ? fetchAllDocsById('crop_drafts', 200).catch(() => [])
+      : fetchAllFilteredDocs('crop_drafts', where('authorUid', '==', uid), undefined, 100).catch(() => []),
     canContent ? fetchAllAdminEditorialDocs('events') : Promise.resolve(null),
     canContent ? fetchAllAdminEditorialDocs('contests') : Promise.resolve(null),
     canContent ? fetchAllAdminEditorialDocs('lessons') : Promise.resolve(null),
+    fetchAllFilteredDocs('event_rsvps', where('userUid', '==', uid), undefined, 150).catch(() => []),
+    fetchAllFilteredDocs('contest_votes', where('voterUid', '==', uid), undefined, 200).catch(() => []),
   ]);
 
   const privByUid = new Map<string, Record<string, unknown>>();
   if (ownPrivSnap && ownPrivSnap.exists()) {
     privByUid.set(uid, ownPrivSnap.data());
   }
-  if (allPrivSnap) {
-    allPrivSnap.docs.forEach((d) => privByUid.set(d.id, d.data()));
-  }
+  allPrivDocs.forEach((d) => privByUid.set(d.id, d.data()));
 
   let ownMemberExists = false;
-  const members: Member[] = membersPubSnap.docs.map((docSnap) => {
+  const members: Member[] = membersPubDocs.map((docSnap) => {
     const pub = docSnap.data();
     const priv = privByUid.get(docSnap.id);
     if (docSnap.id === uid) ownMemberExists = true;
@@ -1687,7 +1963,7 @@ export async function fetchAuthenticatedData(
     : [];
 
   const commentsByPost = new Map<string, PostComment[]>();
-  (commentsSnap?.docs || []).forEach((docSnap) => {
+  commentsPage.docs.forEach((docSnap) => {
     const d = docSnap.data();
     const postId = String(d.postId || '');
     if (!postId) return;
@@ -1702,7 +1978,7 @@ export async function fetchAuthenticatedData(
   });
 
   const likesByPost = new Map<string, string[]>();
-  (likesSnap?.docs || []).forEach((docSnap) => {
+  likesDocs.forEach((docSnap) => {
     const d = docSnap.data();
     const postId = String(d.postId || '');
     const userUid = String(d.userUid || '');
@@ -1712,21 +1988,25 @@ export async function fetchAuthenticatedData(
     likesByPost.set(postId, arr);
   });
 
-  const posts: CommunityPost[] = postsSnap.docs.map((docSnap) => {
-    const d = docSnap.data();
-    return {
-      id: docSnap.id,
-      authorId: String(d.authorUid || ''),
-      content: String(d.content || ''),
-      photo: d.photo ? String(d.photo) : undefined,
-      likes: likesByPost.get(docSnap.id) || [],
-      comments: commentsByPost.get(docSnap.id) || [],
-      createdAt: toTimestampIso(d.createdAt),
-    };
-  });
+  const posts: CommunityPost[] = postsPage.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        id: docSnap.id,
+        authorId: String(d.authorUid || ''),
+        content: String(d.content || ''),
+        photo: d.photo ? String(d.photo) : undefined,
+        likes: likesByPost.get(docSnap.id) || [],
+        comments: (commentsByPost.get(docSnap.id) || []).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        ),
+        createdAt: toTimestampIso(d.createdAt),
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const answersByQuestion = new Map<string, ExpertAnswer[]>();
-  (answersSnap?.docs || []).forEach((docSnap) => {
+  answersDocs.forEach((docSnap) => {
     const d = docSnap.data();
     const qId = String(d.questionId || '');
     if (!qId) return;
@@ -1741,7 +2021,7 @@ export async function fetchAuthenticatedData(
     answersByQuestion.set(qId, arr);
   });
 
-  const questions: ExpertQuestion[] = questionsSnap.docs.map((docSnap) => {
+  const questions: ExpertQuestion[] = questionsDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1754,7 +2034,7 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const jobs: JobPosting[] = jobsSnap.docs.map((docSnap) => {
+  const jobs: JobPosting[] = jobsDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1773,7 +2053,7 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const salaries: SalaryEntry[] = salariesSnap.docs.map((docSnap) => {
+  const salaries: SalaryEntry[] = salariesDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1785,7 +2065,7 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const consultations: ConsultationRequest[] = consultationsSnap.docs.map((docSnap) => {
+  const consultations: ConsultationRequest[] = consultationsDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1800,7 +2080,7 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const personalBeans: PersonalBean[] = (personalBeansSnap?.docs || []).map((docSnap) => {
+  const personalBeans: PersonalBean[] = personalBeansDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1820,7 +2100,7 @@ export async function fetchAuthenticatedData(
     .map((docSnap) => mapPrivateRecipe(docSnap.id, docSnap.data(), uid))
     .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
 
-  const legacyPassportStamps: PassportStamp[] = (passportSnap?.docs || []).map((docSnap) => {
+  const legacyPassportStamps: PassportStamp[] = passportDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1843,18 +2123,17 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const serverlessVisitStamps: PassportStamp[] = (visitStampsSnap?.docs || []).map((docSnap) =>
+  const serverlessVisitStamps: PassportStamp[] = visitStampsDocs.map((docSnap) =>
     mapServerlessVisitStampDoc(docSnap, uid)
   );
 
-  // Member's own stamps combine serverless visit_stamps + any legacy passport_stamps
   const ownServerlessStamps = serverlessVisitStamps.filter((s) => s.ownerId === uid);
   const stampsMap = new Map<string, PassportStamp>();
   for (const s of legacyPassportStamps) stampsMap.set(s.id, s);
   for (const s of ownServerlessStamps) stampsMap.set(s.id, s);
   const passportStamps: PassportStamp[] = Array.from(stampsMap.values());
 
-  const journalEntries: TastingJournalEntry[] = (journalSnap?.docs || []).map((docSnap) => {
+  const journalEntries: TastingJournalEntry[] = journalDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1873,22 +2152,24 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const notifications: NotificationItem[] = notificationsSnap.docs.map((docSnap) => {
-    const d = docSnap.data();
-    const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
-    return {
-      id: docSnap.id,
-      recipientId: String(d.recipientUid || ''),
-      type: (d.type || 'system') as NotificationItem['type'],
-      title: String(d.title || ''),
-      body: String(d.body || ''),
-      read: Boolean(d.read),
-      targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
-      createdAt: toTimestampIso(d.createdAt),
-    };
-  });
+  const notifications: NotificationItem[] = notificationsPage.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
+      return {
+        id: docSnap.id,
+        recipientId: String(d.recipientUid || ''),
+        type: (d.type || 'system') as NotificationItem['type'],
+        title: String(d.title || ''),
+        body: String(d.body || ''),
+        read: Boolean(d.read),
+        targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
+        createdAt: toTimestampIso(d.createdAt),
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  const reports: ReportItem[] = reportsSnap.docs.map((docSnap) => {
+  const reports: ReportItem[] = reportsDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1902,7 +2183,7 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const premiumRequests: PremiumPaymentRequest[] = premiumReqSnap.docs.map((docSnap) => {
+  const premiumRequests: PremiumPaymentRequest[] = premiumReqDocs.map((docSnap) => {
     const d = docSnap.data();
     return {
       id: docSnap.id,
@@ -1923,12 +2204,12 @@ export async function fetchAuthenticatedData(
   });
 
   const supplierPrivatePhones: Record<string, string> = {};
-  (suppliersPrivSnap?.docs || []).forEach((d) => {
+  suppliersPrivDocs.forEach((d) => {
     const phone = d.data().ownerPhone;
     if (phone) supplierPrivatePhones[d.id] = String(phone);
   });
 
-  const adminStaff: AdminStaffRecord[] = (adminsSnap?.docs || []).map((docSnap) => {
+  const adminStaff: AdminStaffRecord[] = adminsDocs.map((docSnap) => {
     const d = docSnap.data();
     const role: AdminRole = d.role === 'moderator' ? 'moderator' : 'super_admin';
     const perms = Array.isArray(d.permissions)
@@ -1949,7 +2230,7 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const expertRequests: ExpertRequest[] = (expertRequestsSnap?.docs || []).map((docSnap) => {
+  const expertRequests: ExpertRequest[] = expertRequestsDocs.map((docSnap) => {
     const d = docSnap.data();
     const specs = Array.isArray(d.specialties)
       ? d.specialties.filter((s: unknown): s is ExpertSpecialty =>
@@ -1971,16 +2252,16 @@ export async function fetchAuthenticatedData(
     };
   });
 
-  const ownershipClaims: OwnershipClaim[] = (ownershipClaimsSnap?.docs || []).map((docSnap) =>
+  const ownershipClaims: OwnershipClaim[] = ownershipClaimsDocs.map((docSnap) =>
     mapOwnershipClaimDoc(docSnap.id, docSnap.data())
   );
 
-  const placeAuditLogs: PlaceAuditLog[] = (placeAuditLogsSnap?.docs || []).map((docSnap) =>
+  const placeAuditLogs: PlaceAuditLog[] = placeAuditLogsPage.docs.map((docSnap) =>
     mapPlaceAuditLogDoc(docSnap.id, docSnap.data())
   );
 
   const visitVerifications: VisitVerificationRecord[] = mergeVisitVerificationsWithStamps(
-    visitVerificationsSnap?.docs || [],
+    visitVerificationsDocs,
     serverlessVisitStamps
   );
 
@@ -1990,7 +2271,7 @@ export async function fetchAuthenticatedData(
 
   // Also fetch crop drafts belonging to any roastery owned/managed by this member
   const draftCropMap = new Map<string, Crop>();
-  for (const d of draftCropsSnap?.docs || []) {
+  for (const d of draftCropsDocs) {
     draftCropMap.set(d.id, { ...mapCrop(d.id, d.data()), status: 'draft' });
   }
   if (!canRoasteries && extraRoasteries.length > 0) {
@@ -1999,19 +2280,26 @@ export async function fetchAuthenticatedData(
       .map((r) => r.id)
       .slice(0, 10);
     if (ownedRoasteryIds.length > 0) {
-      const roasteryDraftSnaps = await Promise.all(
+      const roasteryDraftDocs = await Promise.all(
         ownedRoasteryIds.map((rid) =>
-          getDocs(query(collection(db, 'crop_drafts'), where('roasteryId', '==', rid), limit(50))).catch(() => null)
+          fetchAllFilteredDocs('crop_drafts', where('roasteryId', '==', rid), undefined, 100).catch(() => [])
         )
       );
-      for (const snap of roasteryDraftSnaps) {
-        for (const d of snap?.docs || []) {
+      for (const docsList of roasteryDraftDocs) {
+        for (const d of docsList) {
           draftCropMap.set(d.id, { ...mapCrop(d.id, d.data()), status: 'draft' });
         }
       }
     }
   }
   const draftCrops: Crop[] = Array.from(draftCropMap.values());
+
+  const userEventRsvpIds: string[] = ownEventRsvpsDocs
+    .map((d) => String(d.data().eventId || ''))
+    .filter(Boolean);
+  const userContestVoteEntryIds: string[] = ownContestVotesDocs
+    .map((d) => String(d.data().entryId || ''))
+    .filter(Boolean);
 
   return {
     members,
@@ -2034,7 +2322,7 @@ export async function fetchAuthenticatedData(
     placeAuditLogs,
     visitVerifications,
     extraRoasteries,
-    extraMarketListings: extraMarketSnap.docs.map((d) => mapMarketListing(d.id, d.data())),
+    extraMarketListings: extraMarketDocs.map((d) => mapMarketListing(d.id, d.data())),
     extraCafes,
     extraSuppliers,
     draftCrops,
@@ -2045,8 +2333,16 @@ export async function fetchAuthenticatedData(
       ? adminContestsDocs.map((d) => mapContestDoc(d.id, d.data(), []))
       : undefined,
     adminLessons: adminLessonsDocs
-      ? adminLessonsDocs.map((d) => mapLessonDoc(d.id, d.data()))
+      ? sortLessonsByLevel(adminLessonsDocs.map((d) => mapLessonDoc(d.id, d.data())))
       : undefined,
+    userEventRsvpIds,
+    userContestVoteEntryIds,
+    postsHasMore: postsPage.hasMore,
+    postsNextCursor: postsPage.nextCursor,
+    notificationsHasMore: notificationsPage.hasMore,
+    notificationsNextCursor: notificationsPage.nextCursor,
+    auditLogsHasMore: placeAuditLogsPage.hasMore,
+    auditLogsNextCursor: placeAuditLogsPage.nextCursor,
     cafePrivatePhones,
     supplierPrivatePhones,
     adminStaff,
@@ -4045,15 +4341,35 @@ export async function createEventInCloud(event: EventItem): Promise<void> {
 export async function setEventRsvpInCloud(eventId: string, uid: string, attending: boolean): Promise<void> {
   const safeEventId = sanitizeId(eventId);
   const rsvpId = `${safeEventId}_${uid}`;
+  const rsvpRef = doc(db, 'event_rsvps', rsvpId);
+  const eventRef = doc(db, 'events', safeEventId);
   try {
+    // Atomic batch keeps aggregate attendeesCount in sync with event_rsvps (Phase 7 rules).
+    // Falls back seamlessly to single-doc write if Phase 7 rules are not yet deployed.
+    const batch = writeBatch(db);
     if (attending) {
-      await setDoc(doc(db, 'event_rsvps', rsvpId), {
+      batch.set(rsvpRef, {
         eventId: safeEventId,
         userUid: uid,
         createdAt: serverTimestamp(),
       });
+      batch.update(eventRef, { attendeesCount: increment(1) });
     } else {
-      await deleteDoc(doc(db, 'event_rsvps', rsvpId));
+      batch.delete(rsvpRef);
+      batch.update(eventRef, { attendeesCount: increment(-1) });
+    }
+    try {
+      await batch.commit();
+    } catch {
+      if (attending) {
+        await setDoc(rsvpRef, {
+          eventId: safeEventId,
+          userUid: uid,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        await deleteDoc(rsvpRef);
+      }
     }
   } catch (error) {
     handleFirestoreError(error, attending ? OperationType.CREATE : OperationType.DELETE, `event_rsvps/${rsvpId}`);
@@ -4116,16 +4432,37 @@ export async function setContestVoteInCloud(
   const safeContestId = sanitizeId(contestId);
   const safeEntryId = sanitizeId(entryId);
   const voteId = `${safeContestId}_${safeEntryId}_${uid}`;
+  const voteRef = doc(db, 'contest_votes', voteId);
+  const entryRef = doc(db, 'contest_entries', safeEntryId);
   try {
+    // Atomic batch keeps aggregate votesCount in sync with contest_votes (Phase 7 rules).
+    // Falls back seamlessly to single-doc write if Phase 7 rules are not yet deployed.
+    const batch = writeBatch(db);
     if (shouldVote) {
-      await setDoc(doc(db, 'contest_votes', voteId), {
+      batch.set(voteRef, {
         contestId: safeContestId,
         entryId: safeEntryId,
         voterUid: uid,
         createdAt: serverTimestamp(),
       });
+      batch.update(entryRef, { votesCount: increment(1) });
     } else {
-      await deleteDoc(doc(db, 'contest_votes', voteId));
+      batch.delete(voteRef);
+      batch.update(entryRef, { votesCount: increment(-1) });
+    }
+    try {
+      await batch.commit();
+    } catch {
+      if (shouldVote) {
+        await setDoc(voteRef, {
+          contestId: safeContestId,
+          entryId: safeEntryId,
+          voterUid: uid,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        await deleteDoc(voteRef);
+      }
     }
   } catch (error) {
     handleFirestoreError(error, shouldVote ? OperationType.CREATE : OperationType.DELETE, `contest_votes/${voteId}`);
@@ -4650,684 +4987,11 @@ export async function removeAdminStaffInCloud(targetUid: string): Promise<void> 
 }
 
 // ============================================================================
-// Live Real-Time Firestore Subscriptions (onSnapshot with clean unsubscribe)
+// Scoped Live Listeners (Notifications & Community ONLY — NO public onSnapshot)
 // ============================================================================
 
-export interface PublicLiveCallbacks {
-  onRoasteries: (items: Roastery[]) => void;
-  onCrops: (items: Crop[]) => void;
-  onGrinders: (items: Grinder[]) => void;
-  onRecipes: (items: Recipe[]) => void;
-  onMarketListings: (items: UsedListing[]) => void;
-  onCafes: (items: Cafe[]) => void;
-  onSuppliers: (items: Supplier[]) => void;
-  onEvents: (items: EventItem[]) => void;
-  onContests: (items: Contest[]) => void;
-  onLessons: (items: Lesson[]) => void;
-  onError?: (err: Error, label: string) => void;
-}
-
-export function subscribePublicDirectoryLive(callbacks: PublicLiveCallbacks): Unsubscribe {
-  const unsubs: Unsubscribe[] = [];
-  const onErr = (label: string) => (err: Error) => {
-    console.warn(`[live:${label}]`, err.message);
-    callbacks.onError?.(err, label);
-  };
-
-  let cafesReady = false;
-  let cafesBase: Cafe[] = [];
-  let ratingsByCafe = new Map<string, CafeRating[]>();
-  let offersByCafe = new Map<string, CafeOffer[]>();
-
-  const emitCafes = () => {
-    if (!cafesReady) return;
-    callbacks.onCafes(
-      cafesBase.map((c) => ({
-        ...c,
-        ratings: ratingsByCafe.get(c.id) || [],
-        offers: offersByCafe.get(c.id) || [],
-      }))
-    );
-  };
-
-  let suppliersReady = false;
-  let suppliersBase: Supplier[] = [];
-  let postsBySupplier = new Map<string, SupplierPost[]>();
-
-  const emitSuppliers = () => {
-    if (!suppliersReady) return;
-    callbacks.onSuppliers(
-      suppliersBase.map((s) => ({
-        ...s,
-        posts: postsBySupplier.get(s.id) || [],
-      }))
-    );
-  };
-
-  let eventsReady = false;
-  let eventsBase: Omit<EventItem, 'attendeeIds'>[] = [];
-  let rsvpsByEvent = new Map<string, string[]>();
-
-  const emitEvents = () => {
-    if (!eventsReady) return;
-    callbacks.onEvents(
-      eventsBase.map((ev) => ({
-        ...ev,
-        attendeeIds: rsvpsByEvent.get(ev.id) || [],
-      }))
-    );
-  };
-
-  let contestsReady = false;
-  let contestsBase: Omit<Contest, 'entries'>[] = [];
-  let entriesDocs: { id: string; contestId: string; memberId: string; title: string; note: string; photo?: string }[] = [];
-  let votesByEntry = new Map<string, string[]>();
-
-  const emitContests = () => {
-    if (!contestsReady) return;
-    const entriesByContest = new Map<string, ContestEntry[]>();
-    entriesDocs.forEach((e) => {
-      const arr = entriesByContest.get(e.contestId) || [];
-      arr.push({
-        id: e.id,
-        memberId: e.memberId,
-        title: e.title,
-        note: e.note,
-        photo: e.photo,
-        voterIds: votesByEntry.get(e.id) || [],
-      });
-      entriesByContest.set(e.contestId, arr);
-    });
-    callbacks.onContests(
-      contestsBase.map((c) => ({
-        ...c,
-        entries: entriesByContest.get(c.id) || [],
-      }))
-    );
-  };
-
-  unsubs.push(
-    onSnapshot(
-      query(collection(db, 'roasteries'), where('status', '==', 'approved'), limit(100)),
-      (snap) => callbacks.onRoasteries(snap.docs.map((d) => mapRoastery(d.id, d.data()))),
-      onErr('roasteries')
-    ),
-    onSnapshot(
-      query(collection(db, 'crops'), where('name', '>', ''), limit(200)),
-      (snap) => callbacks.onCrops(snap.docs.map((d) => mapCrop(d.id, d.data()))),
-      onErr('crops')
-    ),
-    onSnapshot(
-      query(collection(db, 'grinders'), where('type', 'in', ['يدوية', 'كهربائية', 'تجارية']), limit(100)),
-      (snap) => callbacks.onGrinders(snap.docs.map((d) => mapGrinder(d.id, d.data()))),
-      onErr('grinders')
-    ),
-    onSnapshot(
-      query(collection(db, 'recipes'), where('doseGrams', '>', 0), limit(150)),
-      (snap) => callbacks.onRecipes(snap.docs.map((d) => mapRecipe(d.id, d.data()))),
-      onErr('recipes')
-    ),
-    onSnapshot(
-      query(collection(db, 'market_listings'), where('status', 'in', ['approved', 'sold']), limit(150)),
-      (snap) => callbacks.onMarketListings(snap.docs.map((d) => mapMarketListing(d.id, d.data()))),
-      onErr('market_listings')
-    ),
-    onSnapshot(
-      query(collection(db, 'cafes'), where('status', '==', 'approved'), limit(200)),
-      (snap) => {
-        cafesReady = true;
-        cafesBase = snap.docs.map((d) => mapCafeBase(d.id, d.data()));
-        emitCafes();
-      },
-      onErr('cafes')
-    ),
-    onSnapshot(
-      query(collection(db, 'cafe_ratings'), where('coffee', '>=', 1), limit(1000)),
-      (snap) => {
-        const nextMap = new Map<string, CafeRating[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const cafeId = String(d.cafeId || '');
-          if (!cafeId) return;
-          const arr = nextMap.get(cafeId) || [];
-          arr.push({
-            id: docSnap.id,
-            cafeId,
-            memberId: String(d.memberUid || ''),
-            authorName: d.authorName ? String(d.authorName) : undefined,
-            authorGovernorate: d.authorGovernorate ? String(d.authorGovernorate) : undefined,
-            coffee: Number(d.coffee || 5),
-            service: Number(d.service || 5),
-            place: Number(d.place || 5),
-            note: d.note ? String(d.note) : undefined,
-            ownerReply: d.ownerReply ? String(d.ownerReply) : undefined,
-            ownerReplyAt: d.ownerReplyAt ? String(d.ownerReplyAt) : undefined,
-            hidden: Boolean(d.hidden),
-            hasVisitStamp: d.hasVisitStamp === true,
-            verifiedVisit: d.verifiedVisit === true,
-            createdAt: toTimestampIso(d.createdAt),
-            updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : toTimestampIso(d.createdAt),
-          });
-          nextMap.set(cafeId, arr);
-        });
-        ratingsByCafe = nextMap;
-        emitCafes();
-      },
-      onErr('cafe_ratings')
-    ),
-    onSnapshot(
-      query(collection(db, 'cafe_offers'), where('title', '>', ''), limit(300)),
-      (snap) => {
-        const nextMap = new Map<string, CafeOffer[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const cafeId = String(d.cafeId || '');
-          if (!cafeId) return;
-          const arr = nextMap.get(cafeId) || [];
-          arr.push({
-            id: docSnap.id,
-            title: String(d.title || ''),
-            details: String(d.details || ''),
-            discountLabel: d.discountLabel ? String(d.discountLabel) : undefined,
-            memberCardRequired: d.memberCardRequired !== false,
-            validUntil: d.validUntil ? String(d.validUntil) : undefined,
-            createdAt: toIsoDate(d.createdAt),
-          });
-          nextMap.set(cafeId, arr);
-        });
-        offersByCafe = nextMap;
-        emitCafes();
-      },
-      onErr('cafe_offers')
-    ),
-    onSnapshot(
-      query(collection(db, 'suppliers'), where('status', '==', 'approved'), limit(150)),
-      (snap) => {
-        suppliersReady = true;
-        suppliersBase = snap.docs.map((d) => mapSupplierBase(d.id, d.data()));
-        emitSuppliers();
-      },
-      onErr('suppliers')
-    ),
-    onSnapshot(
-      query(collection(db, 'supplier_posts'), where('title', '>', ''), limit(200)),
-      (snap) => {
-        const nextMap = new Map<string, SupplierPost[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const supplierId = String(d.supplierId || '');
-          if (!supplierId) return;
-          const arr = nextMap.get(supplierId) || [];
-          arr.push({
-            id: docSnap.id,
-            type: (d.type || 'عرض خاص') as SupplierPostType,
-            title: String(d.title || ''),
-            details: String(d.details || ''),
-            priceIQD: typeof d.priceIQD === 'number' ? d.priceIQD : undefined,
-            createdAt: toIsoDate(d.createdAt),
-          });
-          nextMap.set(supplierId, arr);
-        });
-        postsBySupplier = nextMap;
-        emitSuppliers();
-      },
-      onErr('supplier_posts')
-    ),
-    onSnapshot(
-      query(collection(db, 'events'), where('date', '>=', '2000-01-01'), limit(100)),
-      (snap) => {
-        eventsReady = true;
-        eventsBase = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            title: String(d.title || ''),
-            date: String(d.date || ''),
-            time: String(d.time || ''),
-            governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
-            location: String(d.location || ''),
-            description: String(d.description || ''),
-            status: d.status === 'draft' ? 'draft' : 'published',
-          };
-        });
-        emitEvents();
-      },
-      onErr('events')
-    ),
-    onSnapshot(
-      query(collection(db, 'event_rsvps'), where('userUid', '>', ''), limit(500)),
-      (snap) => {
-        const nextMap = new Map<string, string[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const evId = String(d.eventId || '');
-          const uId = String(d.userUid || '');
-          if (!evId || !uId) return;
-          const arr = nextMap.get(evId) || [];
-          if (!arr.includes(uId)) arr.push(uId);
-          nextMap.set(evId, arr);
-        });
-        rsvpsByEvent = nextMap;
-        emitEvents();
-      },
-      onErr('event_rsvps')
-    ),
-    onSnapshot(
-      query(collection(db, 'contests'), where('deadline', '>=', '2000-01-01'), limit(50)),
-      (snap) => {
-        contestsReady = true;
-        contestsBase = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            title: String(d.title || ''),
-            category: (d.category || 'لاتيه آرت') as Contest['category'],
-            prize: String(d.prize || ''),
-            deadline: String(d.deadline || ''),
-            description: String(d.description || ''),
-            bannerImage: d.bannerImage ? String(d.bannerImage) : undefined,
-            active: d.active !== false,
-          };
-        });
-        emitContests();
-      },
-      onErr('contests')
-    ),
-    onSnapshot(
-      query(collection(db, 'contest_entries'), where('title', '>', ''), limit(300)),
-      (snap) => {
-        entriesDocs = snap.docs
-          .map((docSnap) => {
-            const d = docSnap.data();
-            return {
-              id: docSnap.id,
-              contestId: String(d.contestId || ''),
-              memberId: String(d.memberUid || ''),
-              title: String(d.title || ''),
-              note: String(d.note || ''),
-              photo: d.photo ? String(d.photo) : undefined,
-            };
-          })
-          .filter((e) => Boolean(e.contestId));
-        emitContests();
-      },
-      onErr('contest_entries')
-    ),
-    onSnapshot(
-      query(collection(db, 'contest_votes'), where('voterUid', '>', ''), limit(600)),
-      (snap) => {
-        const nextMap = new Map<string, string[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const entryId = String(d.entryId || '');
-          const voterUid = String(d.voterUid || '');
-          if (!entryId || !voterUid) return;
-          const arr = nextMap.get(entryId) || [];
-          if (!arr.includes(voterUid)) arr.push(voterUid);
-          nextMap.set(entryId, arr);
-        });
-        votesByEntry = nextMap;
-        emitContests();
-      },
-      onErr('contest_votes')
-    ),
-    onSnapshot(
-      query(collection(db, 'lessons'), where('durationMin', '>=', 1), limit(100)),
-      (snap) => {
-        callbacks.onLessons(
-          snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            return {
-              id: docSnap.id,
-              title: String(d.title || ''),
-              level: (d.level || 'مبتدئ') as MemberLevel,
-              durationMin: Number(d.durationMin || 5),
-              instructor: String(d.instructor || ''),
-              summary: String(d.summary || ''),
-              body: Array.isArray(d.body) ? d.body.map(String) : [],
-              status: d.status === 'draft' ? 'draft' : 'published',
-            };
-          })
-        );
-      },
-      onErr('lessons')
-    )
-  );
-
-  return () => {
-    unsubs.forEach((u) => {
-      try {
-        u();
-      } catch {
-        // ignore unsubscribe cleanup errors
-      }
-    });
-  };
-}
-
-export interface AuthenticatedLiveCallbacks {
-  onMembersPublic: (members: Member[], ownExists: boolean) => void;
-  onPosts: (posts: CommunityPost[]) => void;
-  onQuestions: (questions: ExpertQuestion[]) => void;
-  onJobs: (jobs: JobPosting[]) => void;
-  onNotifications: (items: NotificationItem[]) => void;
-  onExpertRequests: (items: ExpertRequest[]) => void;
-  onOwnershipClaims?: (items: OwnershipClaim[]) => void;
-  onPlaceAuditLogs?: (items: PlaceAuditLog[]) => void;
-  onError?: (err: Error, label: string) => void;
-}
-
-export function subscribeAuthenticatedLive(
-  uid: string,
-  adminProfile: AdminAccessProfile,
-  callbacks: AuthenticatedLiveCallbacks
-): Unsubscribe {
-  const unsubs: Unsubscribe[] = [];
-  const canAnyAdmin = canAccessAdminPanel(adminProfile);
-  const canPlaceClaims =
-    hasAdminPermission(adminProfile, 'manage_cafes') ||
-    hasAdminPermission(adminProfile, 'manage_suppliers') ||
-    hasAdminPermission(adminProfile, 'manage_roasteries');
-  const onErr = (label: string) => (err: Error) => {
-    console.warn(`[live-auth:${label}]`, err.message);
-    callbacks.onError?.(err, label);
-  };
-
-  let postsReady = false;
-  let postsBase: { id: string; authorId: string; content: string; photo?: string; createdAt: string }[] = [];
-  let commentsByPost = new Map<string, PostComment[]>();
-  let likesByPost = new Map<string, string[]>();
-
-  const emitPosts = () => {
-    if (!postsReady) return;
-    callbacks.onPosts(
-      postsBase.map((p) => ({
-        ...p,
-        likes: likesByPost.get(p.id) || [],
-        comments: commentsByPost.get(p.id) || [],
-      }))
-    );
-  };
-
-  let questionsReady = false;
-  let questionsBase: { id: string; authorId: string; title: string; details: string; bestAnswerId?: string; createdAt: string }[] = [];
-  let answersByQuestion = new Map<string, ExpertAnswer[]>();
-
-  const emitQuestions = () => {
-    if (!questionsReady) return;
-    callbacks.onQuestions(
-      questionsBase.map((q) => ({
-        ...q,
-        answers: answersByQuestion.get(q.id) || [],
-      }))
-    );
-  };
-
-  unsubs.push(
-    onSnapshot(
-      query(collection(db, 'members_public'), where('points', '>=', 0), limit(250)),
-      (snap) => {
-        let ownExists = false;
-        const mapped: Member[] = snap.docs.map((docSnap) => {
-          const pub = docSnap.data();
-          if (docSnap.id === uid) ownExists = true;
-          const memberNumber = String(pub.memberNumber || 'IQC-000000');
-          // Rule 6ب: Expert status strictly depends on explicit `isExpert == true`
-          const isExpert = pub.isExpert === true;
-          const expertSpecialties = Array.isArray(pub.expertSpecialties)
-            ? pub.expertSpecialties.filter((s: unknown): s is ExpertSpecialty =>
-                EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
-              )
-            : undefined;
-          return {
-            id: docSnap.id,
-            memberNumber,
-            fullName: String(pub.fullName || ''),
-            category: (pub.category || 'محب للقهوة') as MemberCategory,
-            governorate: (pub.governorate || 'بغداد') as IraqiGovernorate,
-            workplace: String(pub.workplace || ''),
-            bio: String(pub.bio || ''),
-            phone: '',
-            consentTonBonContact: false,
-            photo: pub.photo ? String(pub.photo) : undefined,
-            portfolioPhotos: Array.isArray(pub.portfolioPhotos) ? pub.portfolioPhotos.map(String) : [],
-            lookingForWork: Boolean(pub.lookingForWork),
-            gearList: Array.isArray(pub.gearList) ? pub.gearList.map(String) : [],
-            points: Number(pub.points || 0),
-            verified: Boolean(pub.verified),
-            premiumUntil: pub.premiumUntil ? String(pub.premiumUntil) : undefined,
-            isAdmin: docSnap.id === uid ? canAnyAdmin : undefined,
-            isExpert,
-            expertSpecialties: expertSpecialties && expertSpecialties.length > 0 ? expertSpecialties : undefined,
-            createdAt: toIsoDate(pub.createdAt),
-          };
-        });
-        callbacks.onMembersPublic(mapped, ownExists);
-      },
-      onErr('members_public')
-    ),
-    onSnapshot(
-      query(collection(db, 'posts'), where('content', '>', ''), limit(150)),
-      (snap) => {
-        postsReady = true;
-        postsBase = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            authorId: String(d.authorUid || ''),
-            content: String(d.content || ''),
-            photo: d.photo ? String(d.photo) : undefined,
-            createdAt: toTimestampIso(d.createdAt),
-          };
-        });
-        emitPosts();
-      },
-      onErr('posts')
-    ),
-    onSnapshot(
-      query(collection(db, 'post_comments'), where('content', '>', ''), limit(400)),
-      (snap) => {
-        const nextMap = new Map<string, PostComment[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const postId = String(d.postId || '');
-          if (!postId) return;
-          const arr = nextMap.get(postId) || [];
-          arr.push({
-            id: docSnap.id,
-            authorId: String(d.authorUid || ''),
-            content: String(d.content || ''),
-            createdAt: toTimestampIso(d.createdAt),
-          });
-          nextMap.set(postId, arr);
-        });
-        commentsByPost = nextMap;
-        emitPosts();
-      },
-      onErr('post_comments')
-    ),
-    onSnapshot(
-      query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(600)),
-      (snap) => {
-        const nextMap = new Map<string, string[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const postId = String(d.postId || '');
-          const userUid = String(d.userUid || '');
-          if (!postId || !userUid) return;
-          const arr = nextMap.get(postId) || [];
-          if (!arr.includes(userUid)) arr.push(userUid);
-          nextMap.set(postId, arr);
-        });
-        likesByPost = nextMap;
-        emitPosts();
-      },
-      onErr('post_likes')
-    ),
-    onSnapshot(
-      query(collection(db, 'questions'), where('title', '>', ''), limit(150)),
-      (snap) => {
-        questionsReady = true;
-        questionsBase = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            authorId: String(d.authorUid || ''),
-            title: String(d.title || ''),
-            details: String(d.details || ''),
-            bestAnswerId: d.bestAnswerId ? String(d.bestAnswerId) : undefined,
-            createdAt: toTimestampIso(d.createdAt),
-          };
-        });
-        emitQuestions();
-      },
-      onErr('questions')
-    ),
-    onSnapshot(
-      query(collection(db, 'question_answers'), where('content', '>', ''), limit(300)),
-      (snap) => {
-        const nextMap = new Map<string, ExpertAnswer[]>();
-        snap.docs.forEach((docSnap) => {
-          const d = docSnap.data();
-          const qId = String(d.questionId || '');
-          if (!qId) return;
-          const arr = nextMap.get(qId) || [];
-          arr.push({
-            id: docSnap.id,
-            expertId: String(d.expertUid || ''),
-            content: String(d.content || ''),
-            createdAt: toTimestampIso(d.createdAt),
-            updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
-          });
-          nextMap.set(qId, arr);
-        });
-        answersByQuestion = nextMap;
-        emitQuestions();
-      },
-      onErr('question_answers')
-    ),
-    onSnapshot(
-      query(collection(db, 'jobs'), where('type', 'in', ['opening', 'shift']), limit(150)),
-      (snap) => {
-        callbacks.onJobs(
-          snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            return {
-              id: docSnap.id,
-              authorId: String(d.authorUid || ''),
-              cafeId: d.cafeId ? String(d.cafeId) : undefined,
-              type: (d.type || 'opening') as JobPosting['type'],
-              title: String(d.title || ''),
-              placeName: String(d.placeName || ''),
-              governorate: (d.governorate || 'بغداد') as IraqiGovernorate,
-              salaryText: String(d.salaryText || ''),
-              shiftDate: d.shiftDate ? String(d.shiftDate) : undefined,
-              description: String(d.description || ''),
-              contact: String(d.contact || ''),
-              status: d.status === 'draft' ? 'draft' : 'published',
-              createdAt: toTimestampIso(d.createdAt),
-            };
-          })
-        );
-      },
-      onErr('jobs')
-    ),
-    onSnapshot(
-      canAnyAdmin
-        ? query(collection(db, 'notifications'), limit(150))
-        : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(100)),
-      (snap) => {
-        callbacks.onNotifications(
-          snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
-            return {
-              id: docSnap.id,
-              recipientId: String(d.recipientUid || ''),
-              type: (d.type || 'system') as NotificationItem['type'],
-              title: String(d.title || ''),
-              body: String(d.body || ''),
-              read: Boolean(d.read),
-              targetScreen: targetName ? ({ name: targetName } as ScreenRoute) : undefined,
-              createdAt: toTimestampIso(d.createdAt),
-            };
-          })
-        );
-      },
-      onErr('notifications')
-    ),
-    onSnapshot(
-      adminProfile.isSuperAdmin
-        ? query(collection(db, 'expert_requests'), limit(150))
-        : query(collection(db, 'expert_requests'), where('memberUid', '==', uid), limit(20)),
-      (snap) => {
-        callbacks.onExpertRequests(
-          snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            const specs = Array.isArray(d.specialties)
-              ? d.specialties.filter((s: unknown): s is ExpertSpecialty =>
-                  EXPERT_SPECIALTIES.includes(s as ExpertSpecialty)
-                )
-              : [];
-            return {
-              id: docSnap.id,
-              memberId: String(d.memberUid || ''),
-              memberName: String(d.memberName || ''),
-              memberNumber: String(d.memberNumber || ''),
-              specialties: specs,
-              certificates: String(d.certificates || ''),
-              experience: String(d.experience || ''),
-              status: (d.status || 'pending') as ExpertRequest['status'],
-              adminNote: d.adminNote ? String(d.adminNote) : undefined,
-              createdAt: toTimestampIso(d.createdAt),
-              updatedAt: d.updatedAt ? toTimestampIso(d.updatedAt) : undefined,
-            };
-          })
-        );
-      },
-      onErr('expert_requests')
-    )
-  );
-
-  if (callbacks.onOwnershipClaims) {
-    unsubs.push(
-      onSnapshot(
-        canPlaceClaims
-          ? query(collection(db, 'ownership_claims'), limit(200))
-          : query(collection(db, 'ownership_claims'), where('applicantUid', '==', uid), limit(50)),
-        (snap) => {
-          callbacks.onOwnershipClaims?.(snap.docs.map((d) => mapOwnershipClaimDoc(d.id, d.data())));
-        },
-        onErr('ownership_claims')
-      )
-    );
-  }
-
-  if (canAnyAdmin && callbacks.onPlaceAuditLogs) {
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'place_audit_logs'), limit(300)),
-        (snap) => {
-          callbacks.onPlaceAuditLogs?.(snap.docs.map((d) => mapPlaceAuditLogDoc(d.id, d.data())));
-        },
-        onErr('place_audit_logs')
-      )
-    );
-  }
-
-  return () => {
-    unsubs.forEach((u) => {
-      try {
-        u();
-      } catch {
-        // ignore unsubscribe cleanup errors
-      }
-    });
-  };
-}
-
 /**
- * Rule ج.5: Lightweight live listener strictly for notifications (1 collection instead of 20+).
+ * Rule ج.5 / Phase 7: Lightweight live listener strictly for newest notifications.
  */
 export function subscribeNotificationsLive(
   uid: string,
@@ -5338,11 +5002,11 @@ export function subscribeNotificationsLive(
   const canAnyAdmin = canAccessAdminPanel(adminProfile);
   return onSnapshot(
     canAnyAdmin
-      ? query(collection(db, 'notifications'), limit(100))
-      : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(60)),
+      ? query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(30))
+      : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(30)),
     (snap) => {
-      onNotifications(
-        snap.docs.map((docSnap) => {
+      const items = snap.docs
+        .map((docSnap) => {
           const d = docSnap.data();
           const targetName = d.targetRouteName ? String(d.targetRouteName) : undefined;
           return {
@@ -5356,14 +5020,16 @@ export function subscribeNotificationsLive(
             createdAt: toTimestampIso(d.createdAt),
           };
         })
-      );
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onNotifications(items);
     },
     (err) => onError?.(err, 'notifications')
   );
 }
 
 /**
- * Rule ج.5: Live listener strictly scoped to the Community screen while mounted.
+ * Rule ج.5 / Phase 7: Live listener strictly scoped to the Community screen while mounted,
+ * capped to newest slices so initial load never downloads all posts/comments.
  */
 export function subscribeCommunityLive(
   callbacks: {
@@ -5385,11 +5051,13 @@ export function subscribeCommunityLive(
   const emitPosts = () => {
     if (!postsReady) return;
     callbacks.onPosts(
-      postsBase.map((p) => ({
-        ...p,
-        likes: likesByPost.get(p.id) || [],
-        comments: commentsByPost.get(p.id) || [],
-      }))
+      postsBase
+        .map((p) => ({
+          ...p,
+          likes: likesByPost.get(p.id) || [],
+          comments: (commentsByPost.get(p.id) || []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+        }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     );
   };
 
@@ -5400,16 +5068,18 @@ export function subscribeCommunityLive(
   const emitQuestions = () => {
     if (!questionsReady) return;
     callbacks.onQuestions(
-      questionsBase.map((q) => ({
-        ...q,
-        answers: answersByQuestion.get(q.id) || [],
-      }))
+      questionsBase
+        .map((q) => ({
+          ...q,
+          answers: answersByQuestion.get(q.id) || [],
+        }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     );
   };
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'posts'), where('content', '>', ''), limit(80)),
+      query(collection(db, 'posts'), where('content', '>', ''), limit(25)),
       (snap) => {
         postsReady = true;
         postsBase = snap.docs.map((docSnap) => {
@@ -5427,7 +5097,7 @@ export function subscribeCommunityLive(
       onErr('posts')
     ),
     onSnapshot(
-      query(collection(db, 'post_comments'), where('content', '>', ''), limit(250)),
+      query(collection(db, 'post_comments'), where('content', '>', ''), limit(80)),
       (snap) => {
         const nextMap = new Map<string, PostComment[]>();
         snap.docs.forEach((docSnap) => {
@@ -5449,7 +5119,7 @@ export function subscribeCommunityLive(
       onErr('post_comments')
     ),
     onSnapshot(
-      query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(350)),
+      query(collection(db, 'post_likes'), where('userUid', '>', ''), limit(200)),
       (snap) => {
         const nextMap = new Map<string, string[]>();
         snap.docs.forEach((docSnap) => {
@@ -5467,7 +5137,7 @@ export function subscribeCommunityLive(
       onErr('post_likes')
     ),
     onSnapshot(
-      query(collection(db, 'questions'), where('title', '>', ''), limit(80)),
+      query(collection(db, 'questions'), where('title', '>', ''), limit(50)),
       (snap) => {
         questionsReady = true;
         questionsBase = snap.docs.map((docSnap) => {
@@ -5486,7 +5156,7 @@ export function subscribeCommunityLive(
       onErr('questions')
     ),
     onSnapshot(
-      query(collection(db, 'question_answers'), where('content', '>', ''), limit(200)),
+      query(collection(db, 'question_answers'), where('content', '>', ''), limit(150)),
       (snap) => {
         const nextMap = new Map<string, ExpertAnswer[]>();
         snap.docs.forEach((docSnap) => {
@@ -5522,8 +5192,8 @@ export function subscribeCommunityLive(
 }
 
 /**
- * Rule ب.8: Super Admin helper to replace legacy base64 data URLs with verified Vercel Blob URLs
- * in public collections ONLY (never touches ownership_claims or private proofs).
+ * Rule ب.8 / Phase 7: Super Admin helper to replace legacy base64 data URLs with verified Vercel Blob URLs
+ * in public collections ONLY (never touches ownership_claims or private proofs). Loads in full paginated batches.
  */
 export { ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS, type LegacyImageMigrationCollection };
 
@@ -5531,15 +5201,15 @@ export async function listCollectionDocsForImageMigration(
   collectionName: LegacyImageMigrationCollection
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
   const filter = LEGACY_IMAGE_MIGRATION_LIST_FILTERS[collectionName];
-  const q = filter
-    ? query(
-        collection(db, collectionName),
+  const docs = filter
+    ? await fetchAllFilteredDocs(
+        collectionName,
         where(filter.field, filter.op, filter.value),
-        limit(300)
+        filter.op === '>' || filter.op === '>=' ? filter.field : undefined,
+        200
       )
-    : query(collection(db, collectionName), limit(300));
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+    : await fetchAllDocsById(collectionName, 200);
+  return docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
 }
 
 export async function updateLegacyImageFieldInCloud(

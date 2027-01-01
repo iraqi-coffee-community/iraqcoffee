@@ -80,6 +80,12 @@ export interface Translations {
     comingSoon: string;
     closed: string;
     open: string;
+    loadMore: string;
+    loadingMore: string;
+    all: string;
+    copy: string;
+    print: string;
+    memberFallback: string;
   };
   auth: {
     joinTitle: string;
@@ -131,6 +137,7 @@ export interface Translations {
     seatsLabel: string;
     registrationLink: string;
     openMapDirections: string;
+    nextDayLabel: string;
   };
   contests: {
     emptyTitle: string;
@@ -254,6 +261,150 @@ export interface Translations {
     customGrinderPlaceholder: string;
     customGrinderLabel: string;
   };
+  market: {
+    title: string;
+    subtitle: string;
+    addListing: string;
+    allGovernorates: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    statusPending: string;
+    statusSold: string;
+    statusRejected: string;
+    statusAvailable: string;
+    signInForPhone: string;
+    markSold: string;
+    reportListing: string;
+    formTitleNew: string;
+    formTitleEdit: string;
+    itemTitleLabel: string;
+    priceLabel: string;
+    descLabel: string;
+    photosLabel: string;
+    addPhotos: string;
+    submitNew: string;
+    submitEdit: string;
+  };
+  community: {
+    guestGateTitle: string;
+    postsTab: string;
+    askTab: string;
+    composerLabel: string;
+    composerPlaceholder: string;
+    attachPhoto: string;
+    removePhoto: string;
+    samplePhoto: string;
+    publish: string;
+    emptyPostsTitle: string;
+    emptyPostsDesc: string;
+    likeUnit: string;
+    commentUnit: string;
+    addCommentPlaceholder: string;
+    certifiedExpert: string;
+    askHeading: string;
+    askSubtitle: string;
+    requestExpert: string;
+    questionTitleLabel: string;
+    questionDetailsLabel: string;
+    sendQuestion: string;
+    askerLabel: string;
+    waitingForExpert: string;
+    bestAnswer: string;
+    markBestAnswer: string;
+    editedTag: string;
+    publishAnswer: string;
+    expertOnlyNote: string;
+    answerPlaceholder: string;
+    showMoreComments: string;
+  };
+  notifications: {
+    title: string;
+    markAllRead: string;
+    emptyTitle: string;
+    emptyDesc: string;
+  };
+  consultations: {
+    badge: string;
+    heading: string;
+    subtitle: string;
+    formTitle: string;
+    fullNameLabel: string;
+    phoneLabel: string;
+    govLabel: string;
+    budgetLabel: string;
+    conceptLabel: string;
+    conceptPlaceholder: string;
+    submitBtn: string;
+    previousRequests: string;
+    statusPending: string;
+    statusApproved: string;
+    statusClosed: string;
+  };
+  leaderboard: {
+    guestGateTitle: string;
+    infoPrefix: string;
+    levelsTrack: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    pointsUnit: string;
+  };
+  passport: {
+    title: string;
+    subtitle: string;
+    stampsUnit: string;
+    signInPrompt: string;
+    signInAction: string;
+    roasteriesHeading: string;
+    cafesHeading: string;
+    emptyRoasteries: string;
+    emptyCafes: string;
+    verifiedVisit: string;
+    visitsUnit: string;
+    lastVisit: string;
+    stampAction: string;
+  };
+  journal: {
+    newEntryTitle: string;
+    coffeePlaceholder: string;
+    roasterPlaceholder: string;
+    acidity: string;
+    sweetness: string;
+    body: string;
+    notesPlaceholder: string;
+    saveBtn: string;
+    emptyTitle: string;
+    emptyDesc: string;
+  };
+  glossary: {
+    searchPlaceholder: string;
+    emptyTitle: string;
+  };
+  templates: {
+    exportPdf: string;
+    print: string;
+  };
+  invite: {
+    title: string;
+    subtitle: string;
+  };
+  blocked: {
+    title: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    unblockBtn: string;
+  };
+  privacy: {
+    title: string;
+    intro: string;
+    s1Title: string;
+    s1Body: string;
+    s2Title: string;
+    s2Body: string;
+    s3Title: string;
+    s3Body: string;
+    s4Title: string;
+    s4Body: string;
+  };
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -338,6 +489,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       comingSoon: 'قريباً',
       closed: 'مغلقة',
       open: 'مفتوحة',
+      loadMore: 'عرض المزيد',
+      loadingMore: 'جاري التحميل...',
+      all: 'الكل',
+      copy: 'نسخ',
+      print: 'طباعة',
+      memberFallback: 'عضو',
     },
     auth: {
       joinTitle: 'تسجيل الدخول إلى مجتمع القهوة',
@@ -392,6 +549,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       seatsLabel: 'المقاعد:',
       registrationLink: 'رابط التسجيل',
       openMapDirections: 'الاتجاهات على الخريطة',
+      nextDayLabel: 'اليوم التالي',
     },
     contests: {
       emptyTitle: 'لا توجد مسابقات حالياً',
@@ -515,6 +673,150 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       customGrinderPlaceholder: 'مثال: Baratza Encore أو Timemore C3',
       customGrinderLabel: 'اسم الطاحونة (اختياري)',
     },
+    market: {
+      title: 'سوق معدات القهوة المستعملة',
+      subtitle: 'تخضع جميع الإعلانات لمراجعة الإدارة قبل النشر لضمان المصداقية وسلامة التعامل.',
+      addListing: 'أضف إعلاناً',
+      allGovernorates: 'كل المحافظات',
+      emptyTitle: 'لا توجد معدات مستعملة حالياً',
+      emptyDesc: 'جرب اختيار جميع المحافظات أو أضف إعلانك الأول.',
+      statusPending: 'قيد مراجعة الإدارة',
+      statusSold: 'مباع',
+      statusRejected: 'مرفوض',
+      statusAvailable: 'متاح للبيع',
+      signInForPhone: 'سجّل لإظهار الرقم',
+      markSold: 'تمييز كـ «مباع»',
+      reportListing: 'إبلاغ عن الإعلان',
+      formTitleNew: 'إضافة معدة مستعملة للبيع',
+      formTitleEdit: 'تعديل الإعلان (سيُعاد لمراجعة الإدارة)',
+      itemTitleLabel: 'اسم المعدة *',
+      priceLabel: 'السعر (د.ع) *',
+      descLabel: 'الوصف وحالة الاستخدام *',
+      photosLabel: 'الصور',
+      addPhotos: 'إضافة صور',
+      submitNew: 'إرسال الإعلان لمراجعة الإدارة',
+      submitEdit: 'حفظ وإرسال للمراجعة',
+    },
+    community: {
+      guestGateTitle: 'المجتمع واسأل خبير',
+      postsTab: 'المنشورات',
+      askTab: 'اسأل خبير',
+      composerLabel: 'شارك تجربتك أو كوب اليوم مع المجتمع',
+      composerPlaceholder: 'اكتب عن محصول جربته، رسمة لاتيه، أو نصيحة للباريستات...',
+      attachPhoto: 'إرفاق صورة',
+      removePhoto: 'إزالة الصورة',
+      samplePhoto: 'صورة تجريبية',
+      publish: 'نشر',
+      emptyPostsTitle: 'لا توجد منشورات بعد',
+      emptyPostsDesc: 'كن أول من ينشر في مجتمع القهوة العراقي!',
+      likeUnit: 'إعجاب',
+      commentUnit: 'تعليق',
+      addCommentPlaceholder: 'أضف تعليقاً...',
+      certifiedExpert: 'خبير معتمد',
+      askHeading: 'اسأل خبراء القهوة المعتمدين في العراق',
+      askSubtitle: 'الإجابات في هذا القسم مخصصة للخبراء المعتمدين من إدارة المجتمع لضمان دقة المعلومات الفنية.',
+      requestExpert: 'اطلب صفة خبير',
+      questionTitleLabel: 'عنوان سؤالك *',
+      questionDetailsLabel: 'تفاصيل إضافية (المكينة، الطاحونة، المحصول)',
+      sendQuestion: 'إرسال السؤال للخبراء',
+      askerLabel: 'السائل:',
+      waitingForExpert: 'بانتظار إجابة أحد الخبراء المعتمدين...',
+      bestAnswer: 'أفضل إجابة',
+      markBestAnswer: 'تحديد كأفضل إجابة',
+      editedTag: '(معدّلة)',
+      publishAnswer: 'نشر الإجابة',
+      expertOnlyNote: '* الإجابة متاحة فقط للخبراء المعتمدين من إدارة المجتمع.',
+      answerPlaceholder: 'اكتب إجابتك التخصصية المفصّلة كخبير معتمد (حتى 1500 حرف)...',
+      showMoreComments: 'عرض كل التعليقات',
+    },
+    notifications: {
+      title: 'الإشعارات',
+      markAllRead: 'تحديد الكل كمقروء',
+      emptyTitle: 'لا توجد إشعارات حالياً',
+      emptyDesc: 'ستصلك هنا تنبيهات التعليقات وإجابات الخبراء وموافقات الإدارة.',
+    },
+    consultations: {
+      badge: 'استشارات مجتمع القهوة العراقي ومحمصة طن بن',
+      heading: 'هل تخطط لفتح كافيه مختص في العراق؟',
+      subtitle: 'نساعدك في اختيار المكائن والمطاحن، تصميم البار، تسعير القائمة، تدريب الباريستات، وتوريد المحاصيل الطازجة.',
+      formTitle: 'تقديم طلب استشارة',
+      fullNameLabel: 'الاسم الكامل *',
+      phoneLabel: 'رقم الهاتف العراقي *',
+      govLabel: 'المحافظة',
+      budgetLabel: 'الميزانية التقديرية',
+      conceptLabel: 'فكرة المشروع والاحتياجات *',
+      conceptPlaceholder: 'اشرح المساحة، الموقع التقريبي، وما تحتاج استشارة فيه...',
+      submitBtn: 'إرسال طلب الاستشارة',
+      previousRequests: 'طلباتك السابقة',
+      statusPending: 'قيد المراجعة',
+      statusApproved: 'تم القبول',
+      statusClosed: 'مغلق',
+    },
+    leaderboard: {
+      guestGateTitle: 'المتصدرون وتصنيف الباريستات',
+      infoPrefix: 'يتم احتساب نقاط المساهمين وتوثيق الإنجازات عبر إدارة المجتمع للترقي من',
+      levelsTrack: 'مبتدئ ← متمرس ← محترف ← خبير',
+      emptyTitle: 'لا يوجد متصدرون بعد',
+      emptyDesc: 'سيظهر الأعضاء هنا حسب نشاطهم ونقاطهم المعتمدة.',
+      pointsUnit: 'نقطة',
+    },
+    passport: {
+      title: 'جواز القهوة العراقي',
+      subtitle: 'وثّق زياراتك الفعلية للمحامص والكافيهات المختصة عبر الموقع الجغرافي ورمز QR',
+      stampsUnit: 'ختم زيارة',
+      signInPrompt: 'سجّل دخولك لبدء جمع أختام الزيارات',
+      signInAction: 'تسجيل العضوية',
+      roasteriesHeading: 'المحامص في العراق',
+      cafesHeading: 'الكافيهات في العراق',
+      emptyRoasteries: 'لا توجد محامص مسجلة بعد',
+      emptyCafes: 'لا توجد كافيهات مسجلة بعد',
+      verifiedVisit: 'زيارة مؤكدة',
+      visitsUnit: 'زيارة',
+      lastVisit: 'آخر زيارة:',
+      stampAction: 'اختم زيارتي',
+    },
+    journal: {
+      newEntryTitle: 'تدوينة تذوق جديدة',
+      coffeePlaceholder: 'المحصول (مثال: عشار) *',
+      roasterPlaceholder: 'المحمصة',
+      acidity: 'الحموضة',
+      sweetness: 'الحلاوة',
+      body: 'القوام',
+      notesPlaceholder: 'الإيحاءات، النهاية، وتأثير انخفاض الحرارة...',
+      saveBtn: 'حفظ في دفتر التذوق',
+      emptyTitle: 'دفتر التذوق فارغ حالياً',
+      emptyDesc: 'سجّل ملاحظاتك حول المحاصيل التي تجربها لتبني مرجعك الشخصي.',
+    },
+    glossary: {
+      searchPlaceholder: 'ابحث في قاموس القهوة المختصة...',
+      emptyTitle: 'لم نجد مصطلحاً بهذا الاسم',
+    },
+    templates: {
+      exportPdf: 'تحميل PDF بالعربية',
+      print: 'طباعة',
+    },
+    invite: {
+      title: 'ادعُ أصدقاءك لمجتمع القهوة العراقي',
+      subtitle: 'شارك رابط الدعوة أو رمز QR مع كل باريستا ومحبي القهوة المختصة في محافظتك',
+    },
+    blocked: {
+      title: 'قائمة المستخدمين المحظورين',
+      emptyTitle: 'لا يوجد مستخدمون محظورون',
+      emptyDesc: 'عند حظر أي مستخدم، سيختفي محتواه فوراً ويمكنك إلغاء الحظر من هنا.',
+      unblockBtn: 'إلغاء الحظر',
+    },
+    privacy: {
+      title: 'سياسة الخصوصية وحماية البيانات',
+      intro: 'يلتزم «مجتمع القهوة العراقي» برعاية «محمصة طن بن – البصرة» بحماية خصوصية جميع الأعضاء من باريستات وهوم باريستا ومحامص وأصحاب كافيهات.',
+      s1Title: '1. سرية رقم الهاتف:',
+      s1Body: 'رقم هاتف ملفك الشخصي سري، ولا تراه إلا إدارة المجتمع ومحمصة طن بن وفق موافقتك. أما رقم التواصل الذي تكتبه في إعلان وظيفة أو بيع أو صفحة نشاطك التجاري فيظهر لمن يرى الإعلان.',
+      s2Title: '2. ضوابط الظهور للزوار:',
+      s2Body: 'يمكن للزوار تصفح المحامص والمحاصيل والوصفات والكافيهات والمجهّزين وسوق المستعمل والدروس والفعاليات والمسابقات وقاموس القهوة والأدوات، بينما تبقى ملفات الأعضاء والمنشورات والوظائف والنشر والتقييم مخصصة للأعضاء المسجلين فقط.',
+      s3Title: '3. الأمان والحظر والإبلاغ:',
+      s3Body: 'يمكنك الإبلاغ عن أي محتوى مخالف أو حظر أي مستخدم فوراً لإخفاء كافة منشوراته وتعليقاته وإعلاناته من حسابك.',
+      s4Title: '4. الموقع الجغرافي (الأقرب لي):',
+      s4Body: 'عند الضغط على زر «الأقرب لي» يُستخدم موقعك محلياً داخل متصفحك فقط لحساب المسافات وعرض أقرب الكافيهات والمجهّزين، ولا يتم حفظه في قاعدة البيانات أو إرساله لأي جهة.',
+    },
   },
   ku: {
     appName: 'کۆمەڵگای قاوەی عێراقی',
@@ -597,6 +899,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       comingSoon: 'بەم زووانە',
       closed: 'داخراوە',
       open: 'کراوەیە',
+      loadMore: 'پیشاندانی زیاتر',
+      loadingMore: 'چاوەڕوانبە...',
+      all: 'هەموو',
+      copy: 'کۆپیکردن',
+      print: 'چاپکردن',
+      memberFallback: 'ئەندام',
     },
     auth: {
       joinTitle: 'چوونەژوورەوە بۆ کۆمەڵگای قاوە',
@@ -651,6 +959,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       seatsLabel: 'کورسییەکان:',
       registrationLink: 'بەستەری تۆمارکردن',
       openMapDirections: 'ڕێنمایی لەسەر نەخشە',
+      nextDayLabel: 'ڕۆژی دواتر',
     },
     contests: {
       emptyTitle: 'هیچ پێشبڕکێیەک لە ئێستادا نییە',
@@ -774,6 +1083,150 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       customGrinderPlaceholder: 'نموونە: Baratza Encore یان Timemore C3',
       customGrinderLabel: 'ناوی ئاشی قاوە (ئارەزوومەندانە)',
     },
+    market: {
+      title: 'بازاڕی ئامێرە بەکارهاتووەکانی قاوە',
+      subtitle: 'هەموو ڕیکلامەکان پێش بڵاوکردنەوە لەلایەن بەڕێوەبەرەوە پێداچوونەوەیان بۆ دەکرێت.',
+      addListing: 'زیادکردنی ڕیکلام',
+      allGovernorates: 'هەموو پارێزگاکان',
+      emptyTitle: 'لە ئێستادا هیچ ئامێرێکی بەکارهاتوو نییە',
+      emptyDesc: 'هەموو پارێزگاکان هەڵبژێرە یان یەکەم ڕیکلامت زیاد بکە.',
+      statusPending: 'لە ژێر پێداچوونەوەدایە',
+      statusSold: 'فرۆشرا',
+      statusRejected: 'ڕەتکرایەوە',
+      statusAvailable: 'بەردەستە بۆ فرۆشتن',
+      signInForPhone: 'بچۆ ژوورەوە بۆ بینینی ژمارە',
+      markSold: 'دیاریکردن وەک «فرۆشرا»',
+      reportListing: 'سکاڵا لەسەر ڕیکلام',
+      formTitleNew: 'زیادکردنی ئامێری بەکارهاتوو بۆ فرۆشتن',
+      formTitleEdit: 'دەستکاریکردنی ڕیکلام (دووبارە پێداچوونەوەی بۆ دەکرێت)',
+      itemTitleLabel: 'ناوی ئامێر *',
+      priceLabel: 'نرخ (د.ع) *',
+      descLabel: 'وەسف و دۆخی بەکارهێنان *',
+      photosLabel: 'وێنەکان',
+      addPhotos: 'زیادکردنی وێنە',
+      submitNew: 'ناردنی ڕیکلام بۆ پێداچوونەوە',
+      submitEdit: 'پاشەکەوتکردن و ناردن بۆ پێداچوونەوە',
+    },
+    community: {
+      guestGateTitle: 'کۆمەڵگا و پرسیار لە شارەزا',
+      postsTab: 'بڵاوکراوەکان',
+      askTab: 'پرسیار لە شارەزا',
+      composerLabel: 'ئەزموون یان کوپی ئەمڕۆت لەگەڵ کۆمەڵگا هاوبەش بکە',
+      composerPlaceholder: 'لەسەر قاوەیەک، وێنەی لاتی ئارت، یان ئامۆژگارییەک بنووسە...',
+      attachPhoto: 'هاوپێچکردنی وێنە',
+      removePhoto: 'لابردنی وێنە',
+      samplePhoto: 'وێنەی نموونە',
+      publish: 'بڵاوکردنەوە',
+      emptyPostsTitle: 'تا ئێستا هیچ بڵاوکراوەیەک نییە',
+      emptyPostsDesc: 'ببە بە یەکەم کەس کە لە کۆمەڵگای قاوەی عێراقی بڵاودەکاتەوە!',
+      likeUnit: 'بەدڵبوون',
+      commentUnit: 'لێدوان',
+      addCommentPlaceholder: 'لێدوانێک زیاد بکە...',
+      certifiedExpert: 'شارەزای پەسەندکراو',
+      askHeading: 'پرسیار لە شارەزایانی پەسەندکراوی قاوە لە عێراق بکە',
+      askSubtitle: 'وەڵامەکان لێرە تەنها بۆ شارەزایانی پەسەندکراون بۆ دڵنیابوون لە وردیی زانیارییەکان.',
+      requestExpert: 'داوای نازناوی شارەزا',
+      questionTitleLabel: 'ناونیشانی پرسیارەکەت *',
+      questionDetailsLabel: 'وردەکاری زیادە (ئامێر، ئاش، قاوە)',
+      sendQuestion: 'ناردنی پرسیار بۆ شارەزایان',
+      askerLabel: 'پرسیارکەر:',
+      waitingForExpert: 'چاوەڕوانی وەڵامی شارەزایەکی پەسەندکراو...',
+      bestAnswer: 'باشترین وەڵام',
+      markBestAnswer: 'دیاریکردن وەک باشترین وەڵام',
+      editedTag: '(دەستکاریکراو)',
+      publishAnswer: 'بڵاوکردنەوەی وەڵام',
+      expertOnlyNote: '* وەڵامدانەوە تەنها بۆ شارەزایانی پەسەندکراوە.',
+      answerPlaceholder: 'وەڵامی پسپۆڕیت بنووسە (تا ١٥٠٠ پیت)...',
+      showMoreComments: 'پیشاندانی هەموو لێدوانەکان',
+    },
+    notifications: {
+      title: 'ئاگادارکردنەوەکان',
+      markAllRead: 'هەمووی وەک خوێندراوە دیاری بکە',
+      emptyTitle: 'لە ئێستادا هیچ ئاگادارکردنەوەیەک نییە',
+      emptyDesc: 'ئاگادارکردنەوەی لێدوانەکان و وەڵامی شارەزایان لێرە دەردەکەون.',
+    },
+    consultations: {
+      badge: 'ڕاوێژکاری کۆمەڵگای قاوەی عێراقی و محمصة طن بن',
+      heading: 'پلانت هەیە کافێیەکی قاوەی تایبەت لە عێراق بکەیتەوە؟',
+      subtitle: 'یارمەتیت دەدەین لە هەڵبژاردنی ئامێر و ئاش، دیزاینی بار، نرخاندنی مینیو، ڕاهێنانی باریستاکان و دابینکردنی قاوەی تازە.',
+      formTitle: 'پێشکەشکردنی داواکاری ڕاوێژکاری',
+      fullNameLabel: 'ناوی تەواو *',
+      phoneLabel: 'ژمارەی مۆبایلی عێراقی *',
+      govLabel: 'پارێزگا',
+      budgetLabel: 'بودجەی خەمڵێنراو',
+      conceptLabel: 'بیرۆکەی پڕۆژە و پێداویستییەکان *',
+      conceptPlaceholder: 'ڕووبەر، شوێن و ئەوەی پێویستت بە ڕاوێژکارییە ڕوون بکەرەوە...',
+      submitBtn: 'ناردنی داواکاری ڕاوێژکاری',
+      previousRequests: 'داواکارییەکانی پێشووت',
+      statusPending: 'لە ژێر پێداچوونەوەدایە',
+      statusApproved: 'پەسەندکرا',
+      statusClosed: 'داخرا',
+    },
+    leaderboard: {
+      guestGateTitle: 'پێشەنگەکان و پلەبەندی باریستاکان',
+      infoPrefix: 'خاڵەکانی بەشداربووان لەلایەن بەڕێوەبەرایەتی کۆمەڵگاوە هەژمار دەکرێن بۆ بەرزبوونەوە لە',
+      levelsTrack: 'سەرەتایی ← شارەزا ← پیشەگەر ← پسپۆڕ',
+      emptyTitle: 'تا ئێستا هیچ پێشەنگێک نییە',
+      emptyDesc: 'ئەندامان بەپێی چالاکی و خاڵەکانیان لێرە دەردەکەون.',
+      pointsUnit: 'خاڵ',
+    },
+    passport: {
+      title: 'پاسپۆرتی قاوەی عێراقی',
+      subtitle: 'سەردانە ڕاستەقینەکانت بۆ برژاندنگە و کافێ تایبەتەکان بە شوێنی جوگرافی و کۆدی QR تۆمار بکە',
+      stampsUnit: 'مۆری سەردان',
+      signInPrompt: 'بچۆ ژوورەوە بۆ کۆکردنەوەی مۆری سەردانەکان',
+      signInAction: 'تۆمارکردنی ئەندامێتی',
+      roasteriesHeading: 'برژاندنگەکان لە عێراق',
+      cafesHeading: 'کافێکان لە عێراق',
+      emptyRoasteries: 'تا ئێستا هیچ برژاندنگەیەک تۆمار نەکراوە',
+      emptyCafes: 'تا ئێستا هیچ کافێیەک تۆمار نەکراوە',
+      verifiedVisit: 'سەردانی پشتڕاستکراو',
+      visitsUnit: 'سەردان',
+      lastVisit: 'دوایین سەردان:',
+      stampAction: 'مۆرکردنی سەردان',
+    },
+    journal: {
+      newEntryTitle: 'تۆماری نوێی تامکردن',
+      coffeePlaceholder: 'ناوی قاوە *',
+      roasterPlaceholder: 'برژاندنگە',
+      acidity: 'ترشی',
+      sweetness: 'شیرینی',
+      body: 'قەبارە',
+      notesPlaceholder: 'تامەکان، کۆتایی و کاریگەری ساردبوونەوە...',
+      saveBtn: 'پاشەکەوتکردن لە دەفتەری تامکردن',
+      emptyTitle: 'دەفتەری تامکردن لە ئێستادا بەتاڵە',
+      emptyDesc: 'تێبینییەکانت لەسەر ئەو قاوانەی تاقیان دەکەیتەوە تۆمار بکە.',
+    },
+    glossary: {
+      searchPlaceholder: 'گەڕان لە فەرهەنگی قاوەی تایبەتدا...',
+      emptyTitle: 'هیچ زاراوەیەک بەم ناوە نەدۆزرایەوە',
+    },
+    templates: {
+      exportPdf: 'داگرتنی PDF',
+      print: 'چاپکردن',
+    },
+    invite: {
+      title: 'هاوڕێکانت بانگهێشت بکە بۆ کۆمەڵگای قاوەی عێراقی',
+      subtitle: 'بەستەری بانگهێشت یان کۆدی QR لەگەڵ هەموو باریستا و قاوەدۆستانی پارێزگاکەت هاوبەش بکە',
+    },
+    blocked: {
+      title: 'لیستی بەکارهێنەرە بلۆککراوەکان',
+      emptyTitle: 'هیچ بەکارهێنەرێکی بلۆککراو نییە',
+      emptyDesc: 'کەسێک بلۆک بکەیت ناوەڕۆکەکەی دەشاردرێتەوە و دەتوانیت لێرەوە بلۆکەکەی لاببەیت.',
+      unblockBtn: 'لابردنی بلۆک',
+    },
+    privacy: {
+      title: 'سیاسەتی تایبەتمەندی و پاراستنی داتا',
+      intro: '«کۆمەڵگای قاوەی عێراقی» بە سپۆنسەری «محمصة طن بن – بەسرە» پابەندە بە پاراستنی تایبەتمەندی هەموو ئەندامان.',
+      s1Title: '١. نهێنیبوونی ژمارەی مۆبایل:',
+      s1Body: 'ژمارەی مۆبایلی پڕۆفایلەکەت نهێنییە و تەنها بەڕێوەبەرایەتی کۆمەڵگا و محمصة طن بن بە ڕەزامەندی خۆت دەیبینن. ژمارەی پەیوەندی ناو ڕیکلامی کار یان فرۆشتن بۆ بینەرانی ڕیکلامەکە دەردەکەوێت.',
+      s2Title: '٢. سنوورەکانی میوانان:',
+      s2Body: 'میوانان دەتوانن برژاندنگەکان، قاوەکان، ڕێچکەکان، کافێکان، دابینکەران، بازاڕی بەکارهاتوو، وانەکان، بۆنەکان، پێشبڕکێکان، فەرهەنگ و ئامرازەکان ببینن، بەڵام بڵاوکراوە و کار و هەڵسەنگاندن تایبەتن بە ئەندامان.',
+      s3Title: '٣. ئاسایش و بلۆک و سکاڵا:',
+      s3Body: 'دەتوانیت سکاڵا لەسەر هەر ناوەڕۆکێکی نەشیاو بکەیت یان هەر بەکارهێنەرێک بلۆک بکەیت.',
+      s4Title: '٤. شوێنی جوگرافی (نزیکترین لە منەوە):',
+      s4Body: 'کاتی داگرتنی «نزیکترین لە منەوە»، شوێنەکەت تەنها لە ناو وێبگەڕەکەت بەکاردێت بۆ هەژمارکردنی دووری و لە بنکەدراوە پاشەکەوت ناکرێت.',
+    },
   },
   en: {
     appName: 'Iraqi Coffee Community',
@@ -856,6 +1309,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       comingSoon: 'Coming Soon',
       closed: 'Closed',
       open: 'Open',
+      loadMore: 'Load More',
+      loadingMore: 'Loading...',
+      all: 'All',
+      copy: 'Copy',
+      print: 'Print',
+      memberFallback: 'Member',
     },
     auth: {
       joinTitle: 'Sign In to Iraqi Coffee Community',
@@ -910,6 +1369,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       seatsLabel: 'Seats:',
       registrationLink: 'Registration Link',
       openMapDirections: 'Directions on Map',
+      nextDayLabel: 'Next day',
     },
     contests: {
       emptyTitle: 'No contests right now',
@@ -1032,6 +1492,150 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       customGrinderOption: 'Other grinder (type its name)',
       customGrinderPlaceholder: 'e.g. Baratza Encore or Timemore C3',
       customGrinderLabel: 'Grinder Name (optional)',
+    },
+    market: {
+      title: 'Used Coffee Gear Market',
+      subtitle: 'All listings are reviewed by admins before publishing for safety and trust.',
+      addListing: 'Add Listing',
+      allGovernorates: 'All Governorates',
+      emptyTitle: 'No used equipment listed yet',
+      emptyDesc: 'Try selecting all governorates or post your first listing.',
+      statusPending: 'Pending Admin Review',
+      statusSold: 'Sold',
+      statusRejected: 'Rejected',
+      statusAvailable: 'Available',
+      signInForPhone: 'Sign in to view phone',
+      markSold: 'Mark as Sold',
+      reportListing: 'Report Listing',
+      formTitleNew: 'List Used Coffee Gear',
+      formTitleEdit: 'Edit Listing (returns to admin review)',
+      itemTitleLabel: 'Equipment Name *',
+      priceLabel: 'Price (IQD) *',
+      descLabel: 'Description & Condition *',
+      photosLabel: 'Photos',
+      addPhotos: 'Add Photos',
+      submitNew: 'Submit Listing for Review',
+      submitEdit: 'Save & Submit for Review',
+    },
+    community: {
+      guestGateTitle: 'Community & Ask an Expert',
+      postsTab: 'Posts',
+      askTab: 'Ask an Expert',
+      composerLabel: 'Share your brew or coffee experience with the community',
+      composerPlaceholder: 'Write about a crop you tried, latte art, or a barista tip...',
+      attachPhoto: 'Attach Photo',
+      removePhoto: 'Remove Photo',
+      samplePhoto: 'Sample Photo',
+      publish: 'Publish',
+      emptyPostsTitle: 'No posts yet',
+      emptyPostsDesc: 'Be the first to share in the Iraqi Coffee Community!',
+      likeUnit: 'likes',
+      commentUnit: 'comments',
+      addCommentPlaceholder: 'Add a comment...',
+      certifiedExpert: 'Certified Expert',
+      askHeading: 'Ask Certified Coffee Experts in Iraq',
+      askSubtitle: 'Answers in this section are reserved for community-verified experts to guarantee accuracy.',
+      requestExpert: 'Apply as Expert',
+      questionTitleLabel: 'Question Title *',
+      questionDetailsLabel: 'Extra Details (machine, grinder, beans)',
+      sendQuestion: 'Send Question to Experts',
+      askerLabel: 'Asked by:',
+      waitingForExpert: 'Waiting for a certified expert answer...',
+      bestAnswer: 'Best Answer',
+      markBestAnswer: 'Mark as Best Answer',
+      editedTag: '(edited)',
+      publishAnswer: 'Publish Answer',
+      expertOnlyNote: '* Answering is limited to community-certified experts.',
+      answerPlaceholder: 'Write your detailed expert answer (up to 1500 chars)...',
+      showMoreComments: 'Show all comments',
+    },
+    notifications: {
+      title: 'Notifications',
+      markAllRead: 'Mark all as read',
+      emptyTitle: 'No notifications yet',
+      emptyDesc: 'Comment replies, expert answers, and admin approvals will appear here.',
+    },
+    consultations: {
+      badge: 'Iraqi Coffee Community & TonBon Roastery Consulting',
+      heading: 'Planning to open a specialty cafe in Iraq?',
+      subtitle: 'We help with equipment selection, bar layout, menu pricing, barista training, and fresh specialty beans.',
+      formTitle: 'Request a Consultation',
+      fullNameLabel: 'Full Name *',
+      phoneLabel: 'Iraqi Phone Number *',
+      govLabel: 'Governorate',
+      budgetLabel: 'Estimated Budget',
+      conceptLabel: 'Project Idea & Needs *',
+      conceptPlaceholder: 'Describe your space, rough location, and what you need guidance on...',
+      submitBtn: 'Submit Consultation Request',
+      previousRequests: 'Your Previous Requests',
+      statusPending: 'Under Review',
+      statusApproved: 'Approved',
+      statusClosed: 'Closed',
+    },
+    leaderboard: {
+      guestGateTitle: 'Leaderboard & Barista Rankings',
+      infoPrefix: 'Contribution points and verified achievements are awarded by admins to level up through',
+      levelsTrack: 'Beginner → Intermediate → Pro → Expert',
+      emptyTitle: 'No ranked members yet',
+      emptyDesc: 'Members will appear here based on their verified community points.',
+      pointsUnit: 'pts',
+    },
+    passport: {
+      title: 'Iraqi Coffee Passport',
+      subtitle: 'Verify your real visits to specialty roasteries and cafes via location and QR code',
+      stampsUnit: 'visit stamps',
+      signInPrompt: 'Sign in to start collecting visit stamps',
+      signInAction: 'Sign In',
+      roasteriesHeading: 'Roasteries in Iraq',
+      cafesHeading: 'Cafes in Iraq',
+      emptyRoasteries: 'No registered roasteries yet',
+      emptyCafes: 'No registered cafes yet',
+      verifiedVisit: 'Verified Visit',
+      visitsUnit: 'visits',
+      lastVisit: 'Last visit:',
+      stampAction: 'Stamp Visit',
+    },
+    journal: {
+      newEntryTitle: 'New Tasting Entry',
+      coffeePlaceholder: 'Coffee / Crop Name *',
+      roasterPlaceholder: 'Roastery',
+      acidity: 'Acidity',
+      sweetness: 'Sweetness',
+      body: 'Body',
+      notesPlaceholder: 'Tasting notes, finish, and cooling changes...',
+      saveBtn: 'Save to Journal',
+      emptyTitle: 'Your tasting journal is empty',
+      emptyDesc: 'Log notes on the coffees you try to build your personal tasting reference.',
+    },
+    glossary: {
+      searchPlaceholder: 'Search specialty coffee glossary...',
+      emptyTitle: 'No matching terms found',
+    },
+    templates: {
+      exportPdf: 'Download PDF',
+      print: 'Print',
+    },
+    invite: {
+      title: 'Invite Friends to Iraqi Coffee Community',
+      subtitle: 'Share your invite link or QR code with baristas and specialty coffee lovers in your city',
+    },
+    blocked: {
+      title: 'Blocked Users',
+      emptyTitle: 'No blocked users',
+      emptyDesc: 'When you block someone, their content disappears immediately and you can unblock them here.',
+      unblockBtn: 'Unblock',
+    },
+    privacy: {
+      title: 'Privacy & Data Protection Policy',
+      intro: 'Iraqi Coffee Community (sponsored by TonBon Roastery – Basra) is committed to protecting the privacy of all members, baristas, roasteries, and cafe owners.',
+      s1Title: '1. Phone Number Privacy:',
+      s1Body: 'Your profile phone number stays private and is visible only to community admins and TonBon Roastery per your consent. Contact numbers entered in job ads, used market listings, or public business pages are shown to viewers of those listings.',
+      s2Title: '2. Visitor Access Rules:',
+      s2Body: 'Visitors can browse roasteries, crops, recipes, cafes, suppliers, used market, lessons, events, contests, glossary, and tools, while member profiles, posts, jobs, posting, and ratings are reserved for registered members.',
+      s3Title: '3. Safety, Blocking & Reporting:',
+      s3Body: 'You can report inappropriate content or block any user immediately to hide all of their posts, comments, and listings from your account.',
+      s4Title: '4. Geolocation (Nearest to Me):',
+      s4Body: 'When tapping "Nearest to me", your location is used locally in your browser only to calculate distances and is never saved to the database or shared with any third party.',
     },
   },
 };

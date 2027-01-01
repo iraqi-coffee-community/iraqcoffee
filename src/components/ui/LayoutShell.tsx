@@ -118,8 +118,51 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
   const refreshLabel =
     lang === 'en' ? 'Refresh data' : lang === 'ku' ? 'نوێکردنەوەی داتا' : 'تحديث البيانات';
 
+  const pullCopy =
+    lang === 'en'
+      ? { refreshing: 'Refreshing...', release: 'Release to refresh', pull: 'Pull to refresh' }
+      : lang === 'ku'
+      ? {
+          refreshing: 'نوێکردنەوەی داتا...',
+          release: 'بەریدە بۆ نوێکردنەوە',
+          pull: 'ڕایبکێشە بۆ خوارەوە بۆ نوێکردنەوە',
+        }
+      : {
+          refreshing: 'جاري تحديث البيانات...',
+          release: 'أفلت للتحديث',
+          pull: 'اسحب للأسفل للتحديث',
+        };
+
+  const dataErrCopy =
+    lang === 'en'
+      ? {
+          title: 'Could not load data — please update the app',
+          desc: 'A newer version of the app may be available, or the database connection failed temporarily.',
+          updating: 'Updating...',
+          updateBtn: 'Update App',
+          retryBtn: 'Try Again',
+          navAria: 'Primary navigation',
+        }
+      : lang === 'ku'
+      ? {
+          title: 'بارکردنی داتا سەرکەوتوو نەبوو، ئەپەکە نوێ بکەرەوە',
+          desc: 'لەوانەیە وەشانێکی نوێتر هەبێت یان پەیوەندی بە بنکەدراوە کاتییەن پچڕابێت.',
+          updating: 'نوێکردنەوە...',
+          updateBtn: 'نوێکردنەوەی ئەپ',
+          retryBtn: 'هەوڵدانەوە',
+          navAria: 'ڕێنمایی سەرەکی',
+        }
+      : {
+          title: 'تعذّر تحميل البيانات، حدّث التطبيق',
+          desc: 'قد تكون هناك نسخة أحدث من التطبيق أو تعذّر الاتصال بقاعدة البيانات حالياً.',
+          updating: 'جاري التحديث...',
+          updateBtn: 'حدّث التطبيق',
+          retryBtn: 'إعادة المحاولة',
+          navAria: 'التنقل الرئيسي',
+        };
+
   return (
-    <div className="min-h-[100dvh] bg-[#F6EDE0] text-[#2A1A14] flex flex-col">
+    <div className="min-h-[100dvh] bg-[#F6EDE0] text-[#2A1A14] flex flex-col overflow-x-clip">
       {/* Compact Red Top Header (56px + top safe-area inset) */}
       <header
         className={`sticky top-0 z-30 bg-[#8E1B1B] text-[#FFFDF9] border-b border-[#6F1414] no-print ${
@@ -213,16 +256,10 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
             />
             <span>
               {isRefreshing
-                ? lang === 'en'
-                  ? 'Refreshing...'
-                  : 'جاري تحديث البيانات...'
+                ? pullCopy.refreshing
                 : pullDistance >= PULL_TRIGGER_PX
-                ? lang === 'en'
-                  ? 'Release to refresh'
-                  : 'أفلت للتحديث'
-                : lang === 'en'
-                ? 'Pull to refresh'
-                : 'اسحب للأسفل للتحديث'}
+                ? pullCopy.release
+                : pullCopy.pull}
             </span>
           </div>
         )}
@@ -239,10 +276,10 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
             </div>
             <div className="space-y-1.5">
               <h2 className="font-heading text-base font-bold text-[#2A1A14]">
-                تعذّر تحميل البيانات، حدّث التطبيق
+                {dataErrCopy.title}
               </h2>
               <p className="text-xs text-[#7A675C] leading-relaxed">
-                قد تكون هناك نسخة أحدث من التطبيق أو تعذّر الاتصال بقاعدة البيانات حالياً.
+                {dataErrCopy.desc}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -254,14 +291,14 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                 className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-sm font-semibold hover:bg-[#6F1414] disabled:opacity-60 inline-flex items-center gap-2"
               >
                 <RefreshCw className={`w-4 h-4 ${forcingAppUpdate ? 'animate-spin' : ''}`} />
-                <span>{forcingAppUpdate ? 'جاري التحديث...' : 'حدّث التطبيق'}</span>
+                <span>{forcingAppUpdate ? dataErrCopy.updating : dataErrCopy.updateBtn}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void reloadData()}
                 className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-[#2A1A14] text-sm font-medium hover:bg-[#F6EDE0]"
               >
-                إعادة المحاولة
+                {dataErrCopy.retryBtn}
               </button>
             </div>
           </div>
@@ -276,7 +313,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertTriangle className="w-4 h-4 text-[#8E1B1B] shrink-0" aria-hidden="true" />
                   <span className="text-xs sm:text-sm font-semibold text-[#2A1A14]">
-                    تعذّر تحميل البيانات، حدّث التطبيق
+                    {dataErrCopy.title}
                   </span>
                 </div>
                 <button
@@ -286,7 +323,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                   className="min-h-[38px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${forcingAppUpdate ? 'animate-spin' : ''}`} />
-                  <span>{forcingAppUpdate ? 'جاري التحديث...' : 'حدّث التطبيق'}</span>
+                  <span>{forcingAppUpdate ? dataErrCopy.updating : dataErrCopy.updateBtn}</span>
                 </button>
               </div>
             )}
@@ -297,7 +334,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
 
       {/* Fixed Bottom Tab Bar (62px height, 5 evenly distributed tabs) */}
       <nav
-        aria-label="التنقل الرئيسي"
+        aria-label={dataErrCopy.navAria}
         className="fixed bottom-0 inset-x-0 z-40 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E6D8C6] safe-bottom-nav no-print"
       >
         <div className="max-w-[720px] mx-auto grid grid-cols-5 h-[62px]">
@@ -310,14 +347,14 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                 type="button"
                 onClick={() => selectMainTab(tab.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-0.5 min-w-0 transition-colors ${
                   isActive
                     ? 'text-[#8E1B1B] font-semibold'
                     : 'text-[#7A675C] hover:text-[#2A1A14]'
                 }`}
               >
                 <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
-                <span className="text-[11px] leading-tight whitespace-nowrap">{tab.label}</span>
+                <span className="text-[11px] leading-tight truncate max-w-full">{tab.label}</span>
               </button>
             );
           })}

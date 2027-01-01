@@ -155,6 +155,44 @@ export function splitLessonBodyInput(text: string): string[] {
     .slice(0, LESSON_MAX_BODY_BLOCKS);
 }
 
+export const LESSON_LEVEL_ORDER: Record<string, number> = {
+  'مبتدئ': 0,
+  'متمرس': 1,
+  'محترف': 2,
+  'خبير': 3,
+};
+
+/**
+ * Sorts lessons strictly by level order: مبتدئ -> متمرس -> محترف -> خبير.
+ */
+export function sortLessonsByLevel<T extends { level: string; title?: string }>(lessons: T[]): T[] {
+  return [...lessons].sort((a, b) => {
+    const rankA = LESSON_LEVEL_ORDER[a.level] ?? 99;
+    const rankB = LESSON_LEVEL_ORDER[b.level] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    return (a.title || '').localeCompare(b.title || '', 'ar');
+  });
+}
+
+/**
+ * Formats lesson duration with proper Arabic pluralization ("6 دقائق", "دقيقة واحدة", "دقيقتان", "15 دقيقة")
+ * as well as Sorani Kurdish and English.
+ */
+export function formatLessonDuration(durationMin: number, lang: 'ar' | 'ku' | 'en' = 'ar'): string {
+  const n = Math.max(1, Math.round(Number(durationMin) || 1));
+  if (lang === 'en') {
+    return n === 1 ? '1 min' : `${n} mins`;
+  }
+  if (lang === 'ku') {
+    return `${n} خولەک`;
+  }
+  if (n === 1) return 'دقيقة واحدة';
+  if (n === 2) return 'دقيقتان';
+  const rem = n % 100;
+  if (rem >= 3 && rem <= 10) return `${n} دقائق`;
+  return `${n} دقيقة`;
+}
+
 /**
  * Validates strict 24-hour HH:MM time strings (00:00 to 23:59).
  */
@@ -164,12 +202,21 @@ export function isValidTimeHHMM(value?: string): boolean {
 }
 
 /**
- * Validates Event startTime and endTime (both HH:MM; if both present, endTime must be after startTime).
+ * Returns true when an event spans past midnight (e.g. 20:00 to 00:30).
+ */
+export function isOvernightEventTime(startTime?: string, endTime?: string): boolean {
+  const start = (startTime || '').trim();
+  const end = (endTime || '').trim();
+  return isValidTimeHHMM(start) && isValidTimeHHMM(end) && end < start;
+}
+
+/**
+ * Validates Event startTime and endTime (both HH:MM; allows overnight endTime after midnight, rejects identical start/end).
  */
 export function validateEventTimes(
   startTime?: string,
   endTime?: string
-): { valid: boolean; error?: string } {
+): { valid: boolean; error?: string; isOvernight?: boolean } {
   const start = (startTime || '').trim();
   const end = (endTime || '').trim();
   if (!start) {
@@ -182,38 +229,73 @@ export function validateEventTimes(
     if (!isValidTimeHHMM(end)) {
       return { valid: false, error: 'صيغة وقت النهاية غير صحيحة (مثال: 20:00).' };
     }
-    if (end <= start) {
-      return { valid: false, error: 'يجب أن يكون وقت النهاية بعد وقت البداية.' };
+    if (end === start) {
+      return { valid: false, error: 'وقت النهاية يجب أن يختلف عن وقت البداية.' };
     }
+    return { valid: true, isOvernight: end < start };
   }
-  return { valid: true };
+  return { valid: true, isOvernight: false };
 }
 
 /**
- * Formats an event's time display from `startTime` / `endTime`, falling back to legacy `time`.
+ * Formats an event's time display from `startTime` / `endTime`, appending nextDayLabel when endTime crosses midnight.
  */
-export function formatEventTimeRange(ev: {
-  startTime?: string;
-  endTime?: string;
-  time?: string;
-}): string {
+export function formatEventTimeRange(
+  ev: {
+    startTime?: string;
+    endTime?: string;
+    time?: string;
+  },
+  nextDayLabel = 'اليوم التالي'
+): string {
   const start = (ev.startTime || '').trim();
   const end = (ev.endTime || '').trim();
-  if (start && end) return `${start} – ${end}`;
+  if (start && end) {
+    if (isOvernightEventTime(start, end)) {
+      return `${start} – ${end} (${nextDayLabel})`;
+    }
+    return `${start} – ${end}`;
+  }
   if (start) return start;
   return (ev.time || '').trim();
 }
 
 /**
+ * Returns the aggregate attendee count for an event (supports public API counts without UID arrays).
+ */
+export function getEventAttendeesCount(ev: { attendeesCount?: number; attendeeIds: string[] }): number {
+  const countVal =
+    typeof ev.attendeesCount === 'number' && Number.isFinite(ev.attendeesCount) && ev.attendeesCount >= 0
+      ? Math.round(ev.attendeesCount)
+      : 0;
+  return Math.max(countVal, ev.attendeeIds.length);
+}
+
+/**
  * Returns true when an event has a finite positive capacity and has reached or exceeded it.
  */
-export function isEventFull(ev: { capacity?: number; attendeeIds: string[] }): boolean {
+export function isEventFull(ev: {
+  capacity?: number;
+  attendeeIds: string[];
+  attendeesCount?: number;
+}): boolean {
   return (
     typeof ev.capacity === 'number' &&
     Number.isFinite(ev.capacity) &&
     ev.capacity > 0 &&
-    ev.attendeeIds.length >= ev.capacity
+    getEventAttendeesCount(ev) >= ev.capacity
   );
+}
+
+/**
+ * Returns the aggregate vote count for a contest entry (supports public API counts without voter UID arrays).
+ */
+export function getContestEntryVotesCount(entry: { votesCount?: number; voterIds: string[] }): number {
+  const countVal =
+    typeof entry.votesCount === 'number' && Number.isFinite(entry.votesCount) && entry.votesCount >= 0
+      ? Math.round(entry.votesCount)
+      : 0;
+  return Math.max(countVal, entry.voterIds.length);
 }
 
 /**

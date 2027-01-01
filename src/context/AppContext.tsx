@@ -52,7 +52,13 @@ import {
   VisitVerificationRecord,
 } from '../types';
 import { auth } from '../firebase';
-import { isContestNotStarted, isEventFull } from '../lib/contentLogic';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
+import {
+  getContestEntryVotesCount,
+  getEventAttendeesCount,
+  isContestNotStarted,
+  isEventFull,
+} from '../lib/contentLogic';
 import {
   adminDeleteCafeInCloud,
   adminDeleteMemberInCloud,
@@ -119,6 +125,9 @@ import {
   fetchAuthenticatedData,
   fetchCachedPublicEndpoint,
   fetchMemberPlaceStampsForAdminInCloud,
+  fetchMoreNotificationsPage,
+  fetchMorePlaceAuditLogsPage,
+  fetchMorePostsPage,
   fetchPublicDirectoryData,
   type PrefetchedPublicApiPromises,
   getCafeRatingDocId,
@@ -241,6 +250,10 @@ export interface PublicListLoadingState {
   suppliers: boolean;
   recipes: boolean;
   grinders: boolean;
+  lessons: boolean;
+  events: boolean;
+  contests: boolean;
+  market: boolean;
 }
 
 interface AppContextValue {
@@ -319,6 +332,15 @@ interface AppContextValue {
   blockedUserIds: string[];
   config: AppConfig;
   unreadNotificationsCount: number;
+  postsHasMore: boolean;
+  loadingMorePosts: boolean;
+  loadMorePosts: () => Promise<void>;
+  notificationsHasMore: boolean;
+  loadingMoreNotifications: boolean;
+  loadMoreNotifications: () => Promise<void>;
+  auditLogsHasMore: boolean;
+  loadingMoreAuditLogs: boolean;
+  loadMoreAuditLogs: () => Promise<void>;
 
   // Auth & Profile actions (Firestore-backed)
   registerMember: (input: {
@@ -702,7 +724,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     suppliers: true,
     recipes: true,
     grinders: true,
+    lessons: true,
+    events: true,
+    contests: true,
+    market: true,
   });
+  const [postsHasMore, setPostsHasMore] = useState(false);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
+  const postsNextCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [notificationsHasMore, setNotificationsHasMore] = useState(false);
+  const [loadingMoreNotifications, setLoadingMoreNotifications] = useState(false);
+  const notificationsNextCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [auditLogsHasMore, setAuditLogsHasMore] = useState(false);
+  const [loadingMoreAuditLogs, setLoadingMoreAuditLogs] = useState(false);
+  const auditLogsNextCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [hasLoadedData, setHasLoadedData] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -938,11 +973,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setPassportStamps(priv.passportStamps);
           setJournalEntries(priv.journalEntries);
           setNotifications(priv.notifications);
+          postsNextCursorRef.current = priv.postsNextCursor;
+          setPostsHasMore(priv.postsHasMore);
+          notificationsNextCursorRef.current = priv.notificationsNextCursor;
+          setNotificationsHasMore(priv.notificationsHasMore);
           setReports(priv.reports);
           setPremiumRequests(priv.premiumRequests);
           setOwnershipClaims(priv.ownershipClaims);
           if (priv.adminHeavyLoaded || !hasExistingHeavyForUser) {
             setPlaceAuditLogs(priv.placeAuditLogs);
+            auditLogsNextCursorRef.current = priv.auditLogsNextCursor;
+            setAuditLogsHasMore(priv.auditLogsHasMore);
           }
           if (priv.adminHeavyLoaded) {
             setVisitVerifications(priv.visitVerifications);
@@ -964,17 +1005,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             activeSupplierPrivatePhones
           );
           if (priv.adminEvents && priv.adminEvents.length > 0) {
-            const attendeesById = new Map(pub.events.map((ev) => [ev.id, ev.attendeeIds]));
-            nextEvents = priv.adminEvents.map((ev) => ({
-              ...ev,
-              attendeeIds: attendeesById.get(ev.id) || ev.attendeeIds,
-            }));
+            const pubEventsById = new Map(pub.events.map((ev) => [ev.id, ev]));
+            nextEvents = priv.adminEvents.map((ev) => {
+              const pubEv = pubEventsById.get(ev.id);
+              const attendeeIds = pubEv?.attendeeIds || ev.attendeeIds;
+              const count = Math.max(
+                typeof ev.attendeesCount === 'number' ? ev.attendeesCount : 0,
+                typeof pubEv?.attendeesCount === 'number' ? pubEv.attendeesCount : 0,
+                attendeeIds.length
+              );
+              return {
+                ...ev,
+                attendeeIds,
+                attendeesCount: count,
+              };
+            });
+          }
+          if (priv.userEventRsvpIds.length > 0) {
+            const rsvpSet = new Set(priv.userEventRsvpIds);
+            nextEvents = nextEvents.map((ev) => {
+              if (!rsvpSet.has(ev.id)) return ev;
+              const attendeeIds = ev.attendeeIds.includes(user.uid)
+                ? ev.attendeeIds
+                : [...ev.attendeeIds, user.uid];
+              return {
+                ...ev,
+                attendeeIds,
+                attendeesCount: Math.max(getEventAttendeesCount(ev), attendeeIds.length),
+              };
+            });
           }
           if (priv.adminContests && priv.adminContests.length > 0) {
             const entriesById = new Map(pub.contests.map((ct) => [ct.id, ct.entries]));
             nextContests = priv.adminContests.map((ct) => ({
               ...ct,
               entries: entriesById.get(ct.id) || ct.entries,
+            }));
+          }
+          if (priv.userContestVoteEntryIds.length > 0) {
+            const votedSet = new Set(priv.userContestVoteEntryIds);
+            nextContests = nextContests.map((ct) => ({
+              ...ct,
+              entries: ct.entries.map((ent) => {
+                if (!votedSet.has(ent.id)) return ent;
+                const voterIds = ent.voterIds.includes(user.uid)
+                  ? ent.voterIds
+                  : [...ent.voterIds, user.uid];
+                return {
+                  ...ent,
+                  voterIds,
+                  votesCount: Math.max(getContestEntryVotesCount(ent), voterIds.length),
+                };
+              }),
             }));
           }
           if (priv.adminLessons && priv.adminLessons.length > 0) {
@@ -989,6 +1071,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           extraSuppliersRef.current = [];
           cafePrivatePhonesRef.current = {};
           supplierPrivatePhonesRef.current = {};
+          postsNextCursorRef.current = null;
+          notificationsNextCursorRef.current = null;
+          auditLogsNextCursorRef.current = null;
+          setPostsHasMore(false);
+          setNotificationsHasMore(false);
+          setAuditLogsHasMore(false);
 
           setMembers([]);
           setOwnMemberExists(false);
@@ -1032,6 +1120,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           suppliers: false,
           recipes: false,
           grinders: false,
+          lessons: false,
+          events: false,
+          contests: false,
+          market: false,
         });
         hasLoadedOnceRef.current = true;
         setHasLoadedData(true);
@@ -1057,6 +1149,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             suppliers: false,
             recipes: false,
             grinders: false,
+            lessons: false,
+            events: false,
+            contests: false,
+            market: false,
           });
           setIsRefreshing(false);
         }
@@ -1065,7 +1161,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Immediately fetch all 6 /api/public/* lists independently on mount (without waiting for Auth or Firestore)
+  // Immediately fetch all 10 /api/public/* lists independently on mount (without waiting for Auth or Firestore)
   useEffect(() => {
     let cancelled = false;
     const roasteriesPromise = fetchCachedPublicEndpoint<Roastery>('/api/public/roasteries');
@@ -1074,6 +1170,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const suppliersPromise = fetchCachedPublicEndpoint<Supplier>('/api/public/suppliers');
     const recipesPromise = fetchCachedPublicEndpoint<Recipe>('/api/public/recipes');
     const grindersPromise = fetchCachedPublicEndpoint<Grinder>('/api/public/grinders');
+    const lessonsPromise = fetchCachedPublicEndpoint<Lesson>('/api/public/lessons');
+    const eventsPromise = fetchCachedPublicEndpoint<EventItem>('/api/public/events');
+    const contestsPromise = fetchCachedPublicEndpoint<Contest>('/api/public/contests');
+    const marketPromise = fetchCachedPublicEndpoint<UsedListing>('/api/public/market');
 
     initialPublicApiPromisesRef.current = {
       roasteries: roasteriesPromise,
@@ -1082,6 +1182,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       suppliers: suppliersPromise,
       recipes: recipesPromise,
       grinders: grindersPromise,
+      lessons: lessonsPromise,
+      events: eventsPromise,
+      contests: contestsPromise,
+      market: marketPromise,
     };
 
     void roasteriesPromise.then((items) => {
@@ -1113,6 +1217,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (cancelled || fullHydrationCompletedRef.current || !items) return;
       setGrinders(items);
       setPublicLoading((prev) => (prev.grinders ? { ...prev, grinders: false } : prev));
+    });
+    void lessonsPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setLessons(items);
+      setPublicLoading((prev) => (prev.lessons ? { ...prev, lessons: false } : prev));
+    });
+    void eventsPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setEvents(items);
+      setPublicLoading((prev) => (prev.events ? { ...prev, events: false } : prev));
+    });
+    void contestsPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setContests(items);
+      setPublicLoading((prev) => (prev.contests ? { ...prev, contests: false } : prev));
+    });
+    void marketPromise.then((items) => {
+      if (cancelled || fullHydrationCompletedRef.current || !items) return;
+      setMarketListings(items);
+      setPublicLoading((prev) => (prev.market ? { ...prev, market: false } : prev));
     });
 
     return () => {
@@ -1159,13 +1283,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [authReady, firebaseUser, adminProfile.isAdmin]);
 
-  // Rule ج.5: Minimal live onSnapshot — notifications ONLY while signed in (replaces 20+ permanent listeners)
+  // Rule ج.5 / Phase 7: Minimal live onSnapshot — newest notifications ONLY (merges on top of loaded older pages)
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     const unsub = subscribeNotificationsLive(
       firebaseUser.uid,
       adminProfile,
-      (items) => setNotifications(items),
+      (liveItems) =>
+        setNotifications((prev) =>
+          mergeById(prev, liveItems).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        ),
       (err) => {
         if (isFirestoreReadRejectionError(err)) {
           setDataError('تعذّر تحميل البيانات، حدّث التطبيق');
@@ -1175,11 +1302,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsub();
   }, [authReady, firebaseUser, adminProfile]);
 
-  // Rule ج.5: Community live listener ONLY while the user is viewing the Community screen
+  // Rule ج.5 / Phase 7: Community live listener ONLY while viewing Community (preserves older loaded pages)
   useEffect(() => {
     if (!authReady || !firebaseUser || route.name !== 'community') return;
     const unsub = subscribeCommunityLive({
-      onPosts: (items) => setPosts(items),
+      onPosts: (liveItems) =>
+        setPosts((prev) =>
+          mergeById(prev, liveItems).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        ),
       onQuestions: (items) => setQuestions(items),
       onError: (err) => {
         if (isFirestoreReadRejectionError(err)) {
@@ -1203,6 +1333,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cafePrivatePhonesRef.current = heavy.cafePrivatePhones;
         supplierPrivatePhonesRef.current = heavy.supplierPrivatePhones;
         setPlaceAuditLogs(heavy.placeAuditLogs);
+        auditLogsNextCursorRef.current = heavy.auditLogsNextCursor;
+        setAuditLogsHasMore(heavy.auditLogsHasMore);
         setVisitVerifications((prev) => mergeById(prev, heavy.visitVerifications));
         if (Object.keys(heavy.cafePrivatePhones).length > 0) {
           setCafes((prev) =>
@@ -1228,6 +1360,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelled = true;
     };
   }, [authReady, firebaseUser, adminProfile, route.name]);
+
+  const loadMorePosts = useCallback(async () => {
+    if (loadingMorePosts || !postsHasMore || !postsNextCursorRef.current) return;
+    setLoadingMorePosts(true);
+    try {
+      const page = await fetchMorePostsPage(postsNextCursorRef.current, 20);
+      postsNextCursorRef.current = page.nextCursor;
+      setPostsHasMore(page.hasMore);
+      if (page.posts.length > 0) {
+        setPosts((prev) =>
+          mergeById(prev, page.posts).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        );
+      }
+    } catch (err) {
+      console.error('loadMorePosts failed:', err);
+    } finally {
+      setLoadingMorePosts(false);
+    }
+  }, [loadingMorePosts, postsHasMore]);
+
+  const loadMoreNotifications = useCallback(async () => {
+    if (
+      !firebaseUser ||
+      loadingMoreNotifications ||
+      !notificationsHasMore ||
+      !notificationsNextCursorRef.current
+    ) {
+      return;
+    }
+    setLoadingMoreNotifications(true);
+    try {
+      const page = await fetchMoreNotificationsPage(
+        firebaseUser.uid,
+        adminProfile,
+        notificationsNextCursorRef.current,
+        30
+      );
+      notificationsNextCursorRef.current = page.nextCursor;
+      setNotificationsHasMore(page.hasMore);
+      if (page.notifications.length > 0) {
+        setNotifications((prev) =>
+          mergeById(prev, page.notifications).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        );
+      }
+    } catch (err) {
+      console.error('loadMoreNotifications failed:', err);
+    } finally {
+      setLoadingMoreNotifications(false);
+    }
+  }, [firebaseUser, adminProfile, loadingMoreNotifications, notificationsHasMore]);
+
+  const loadMoreAuditLogs = useCallback(async () => {
+    if (loadingMoreAuditLogs || !auditLogsHasMore || !auditLogsNextCursorRef.current) return;
+    setLoadingMoreAuditLogs(true);
+    try {
+      const page = await fetchMorePlaceAuditLogsPage(auditLogsNextCursorRef.current, 40);
+      auditLogsNextCursorRef.current = page.nextCursor;
+      setAuditLogsHasMore(page.hasMore);
+      if (page.logs.length > 0) {
+        setPlaceAuditLogs((prev) =>
+          mergeById(prev, page.logs).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        );
+      }
+    } catch (err) {
+      console.error('loadMoreAuditLogs failed:', err);
+    } finally {
+      setLoadingMoreAuditLogs(false);
+    }
+  }, [loadingMoreAuditLogs, auditLogsHasMore]);
 
   // Refetch on visibilitychange, pageshow, focus, and online if > 60s elapsed since last fetch
   useEffect(() => {
@@ -3258,16 +3459,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await setEventRsvpInCloud(eventId, user.uid, !attending);
       setEvents((prev) =>
-        prev.map((ev) =>
-          ev.id !== eventId
-            ? ev
-            : {
-                ...ev,
-                attendeeIds: attending
-                  ? ev.attendeeIds.filter((id) => id !== user.uid)
-                  : [...ev.attendeeIds, user.uid],
-              }
-        )
+        prev.map((ev) => {
+          if (ev.id !== eventId) return ev;
+          const nextIds = attending
+            ? ev.attendeeIds.filter((id) => id !== user.uid)
+            : [...ev.attendeeIds, user.uid];
+          const nextCount = Math.max(0, getEventAttendeesCount(ev) + (attending ? -1 : 1));
+          return {
+            ...ev,
+            attendeeIds: nextIds,
+            attendeesCount: nextCount,
+          };
+        })
       );
       showToast(attending ? 'تم إلغاء تسجيلك في الفعالية' : 'تم تأكيد حضورك في الفعالية');
       return true;
@@ -3304,7 +3507,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? {
                 ...ct,
                 entries: [
-                  { id: entryId, memberId: user.uid, title: title.trim(), note: note.trim(), photo, voterIds: [] },
+                  {
+                    id: entryId,
+                    memberId: user.uid,
+                    title: title.trim(),
+                    note: note.trim(),
+                    photo,
+                    voterIds: [],
+                    votesCount: 0,
+                  },
                   ...ct.entries,
                 ],
               }
@@ -3339,16 +3550,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? ct
             : {
                 ...ct,
-                entries: ct.entries.map((ent) =>
-                  ent.id !== entryId
-                    ? ent
-                    : {
-                        ...ent,
-                        voterIds: voted
-                          ? ent.voterIds.filter((id) => id !== user.uid)
-                          : [...ent.voterIds, user.uid],
-                      }
-                ),
+                entries: ct.entries.map((ent) => {
+                  if (ent.id !== entryId) return ent;
+                  const nextVoterIds = voted
+                    ? ent.voterIds.filter((id) => id !== user.uid)
+                    : [...ent.voterIds, user.uid];
+                  const nextCount = Math.max(0, getContestEntryVotesCount(ent) + (voted ? -1 : 1));
+                  return {
+                    ...ent,
+                    voterIds: nextVoterIds,
+                    votesCount: nextCount,
+                  };
+                }),
               }
         )
       );
@@ -5652,6 +5865,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     blockedUserIds,
     config,
     unreadNotificationsCount,
+    postsHasMore,
+    loadingMorePosts,
+    loadMorePosts,
+    notificationsHasMore,
+    loadingMoreNotifications,
+    loadMoreNotifications,
+    auditLogsHasMore,
+    loadingMoreAuditLogs,
+    loadMoreAuditLogs,
     registerMember,
     updateMemberProfile,
     submitExpertRequest,

@@ -94,7 +94,8 @@ test('event time HH:MM validation, formatting, pricing (0 = free), capacity, and
   assert.equal(validateEventTimes('17:00', '').valid, true);
   assert.equal(validateEventTimes('', '20:00').valid, false);
   assert.equal(validateEventTimes('18:00', '18:00').valid, false);
-  assert.equal(validateEventTimes('19:30', '18:00').valid, false);
+  assert.equal(validateEventTimes('19:30', '18:00').valid, true);
+  assert.equal(validateEventTimes('19:30', '18:00').isOvernight, true);
 
   assert.equal(formatEventTimeRange({ startTime: '17:00', endTime: '20:30' }), '17:00 – 20:30');
   assert.equal(formatEventTimeRange({ startTime: '17:00' }), '17:00');
@@ -292,8 +293,9 @@ test('firestore.rules enforces draft privacy, new Phase 6 fields, and low expres
   const eventFn = rules.slice(eventFnStart, rules.indexOf('function isValidEventRsvp'));
   assert.ok(eventFn.includes("let st = data.get('startTime', '');"));
   assert.ok(eventFn.includes("let et = data.get('endTime', '');"));
-  assert.ok(eventFn.includes('et > st'));
-  assert.ok(eventFn.includes("'priceIQD', 'capacity', 'registrationUrl', 'photo', 'photoThumb'"));
+  assert.ok(eventFn.includes('et != st'));
+  assert.ok(eventFn.includes("'priceIQD', 'capacity', 'attendeesCount', 'registrationUrl'"));
+  assert.ok(eventFn.includes("'photo', 'photoThumb'"));
 
   const contestFnStart = rules.indexOf('function isValidContest(data)');
   const contestFn = rules.slice(contestFnStart, rules.indexOf('function isContestOpen'));

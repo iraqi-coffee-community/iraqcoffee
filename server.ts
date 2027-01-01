@@ -8,6 +8,10 @@ import publicCropsHandler from './api/public/crops';
 import publicSuppliersHandler from './api/public/suppliers';
 import publicRecipesHandler from './api/public/recipes';
 import publicGrindersHandler from './api/public/grinders';
+import publicLessonsHandler from './api/public/lessons';
+import publicEventsHandler from './api/public/events';
+import publicContestsHandler from './api/public/contests';
+import publicMarketHandler from './api/public/market';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +46,18 @@ async function startServer() {
   });
   app.get('/api/public/grinders', async (req, res) => {
     await publicGrindersHandler(req, res);
+  });
+  app.get('/api/public/lessons', async (req, res) => {
+    await publicLessonsHandler(req, res);
+  });
+  app.get('/api/public/events', async (req, res) => {
+    await publicEventsHandler(req, res);
+  });
+  app.get('/api/public/contests', async (req, res) => {
+    await publicContestsHandler(req, res);
+  });
+  app.get('/api/public/market', async (req, res) => {
+    await publicMarketHandler(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {

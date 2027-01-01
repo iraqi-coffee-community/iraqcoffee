@@ -7,20 +7,66 @@ export type PublicListSkeletonVariant =
   | 'suppliers'
   | 'recipes'
   | 'grinders'
+  | 'lessons'
+  | 'events'
+  | 'contests'
+  | 'market'
   | 'compact';
 
 interface PublicListSkeletonProps {
   variant: PublicListSkeletonVariant;
   count?: number;
+  loadingLabel?: string;
 }
 
 /**
  * Branded loading skeleton cards in the site's warm cream / sand / crimson palette.
  * Displayed while each `/api/public/*` list is loading so pages never look blank or flash "لا توجد نتائج".
  */
-export const PublicListSkeleton: React.FC<PublicListSkeletonProps> = ({ variant, count }) => {
+export const PublicListSkeleton: React.FC<PublicListSkeletonProps> = ({
+  variant,
+  count,
+  loadingLabel,
+}) => {
   const itemCount = count ?? (variant === 'roasteries' || variant === 'compact' ? 3 : 4);
   const items = Array.from({ length: itemCount }, (_, idx) => idx);
+
+  if (variant === 'lessons' || variant === 'events' || variant === 'contests' || variant === 'market') {
+    const label = loadingLabel || 'جاري التحميل...';
+    const showMedia = variant !== 'lessons';
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={label}
+        data-testid={`public-list-skeleton-${variant}`}
+        className="space-y-3"
+      >
+        <div className="flex items-center justify-center gap-2 py-2 text-xs font-semibold text-[#7A675C]">
+          <span className="w-2 h-2 rounded-full bg-[#8E1B1B] animate-pulse" aria-hidden="true" />
+          <span>{label}</span>
+        </div>
+        {items.map((idx) => (
+          <div
+            key={idx}
+            className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl overflow-hidden animate-pulse"
+          >
+            {showMedia && (
+              <div className="w-full h-36 bg-gradient-to-br from-[#F6EDE0] via-[#EFE2CF] to-[#E6D8C6]/70" />
+            )}
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-4 w-2/3 rounded-lg bg-[#E6D8C6]/80" />
+                <div className="h-5 w-16 rounded-lg bg-[#C49A3F]/20 shrink-0" />
+              </div>
+              <div className="h-3 w-1/2 rounded-md bg-[#F6EDE0]" />
+              <div className="h-3 w-5/6 rounded-md bg-[#F6EDE0]" />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   if (variant === 'roasteries') {
     return (

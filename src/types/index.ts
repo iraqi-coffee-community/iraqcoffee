@@ -501,6 +501,7 @@ export interface EventItem {
   description: string;
   status?: 'draft' | 'published';
   attendeeIds: string[];
+  attendeesCount?: number;
 }
 
 export interface ContestEntry {
@@ -510,6 +511,7 @@ export interface ContestEntry {
   note: string;
   photo?: string;
   voterIds: string[];
+  votesCount?: number;
 }
 
 export interface Contest {
