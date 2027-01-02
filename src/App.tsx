@@ -10,6 +10,7 @@ import { ToolsScreen } from './components/screens/ToolsScreen';
 import { RoasteriesScreen } from './components/screens/RoasteriesScreen';
 import { MarketScreen } from './components/screens/MarketScreen';
 import { CafesScreen } from './components/screens/CafesScreen';
+import { FavoritesScreen } from './components/screens/FavoritesScreen';
 import { SuppliersScreen } from './components/screens/SuppliersScreen';
 import { ProfileScreen } from './components/screens/ProfileScreen';
 import { AdminScreen } from './components/screens/AdminScreen';
@@ -57,6 +58,8 @@ const AppRouter: React.FC<{ hasTopAlertBanner?: boolean }> = ({ hasTopAlertBanne
         return t.sections.market;
       case 'cafes':
         return t.sections.cafes;
+      case 'favorites':
+        return t.sections.favorites;
       case 'suppliers':
         return t.sections.suppliers;
       case 'consultations':
@@ -121,6 +124,8 @@ const AppRouter: React.FC<{ hasTopAlertBanner?: boolean }> = ({ hasTopAlertBanne
         return <MarketScreen />;
       case 'cafes':
         return <CafesScreen initialCafeId={route.cafeId} />;
+      case 'favorites':
+        return <FavoritesScreen />;
       case 'suppliers':
         return <SuppliersScreen initialSupplierId={route.supplierId} />;
       case 'consultations':

@@ -47,6 +47,10 @@ const ROUTE_SEO_AR: Record<string, { title: string; description: string }> = {
     title: 'خريطة ودليل كافيهات القهوة المختصة في العراق',
     description: 'خريطة تفاعلية للكافيهات في العراق مع تقييمات وتجارب الأعضاء وعروضهم الحصرية وأفضل 10 كافيهات.',
   },
+  favorites: {
+    title: 'مفضلتي — الكافيهات المحفوظة',
+    description: 'قائمتك الخاصة للكافيهات المختصة المحفوظة في مجتمع القهوة العراقي.',
+  },
   suppliers: {
     title: 'دليل وخريطة مجهّزي القهوة والمكائن في العراق',
     description: 'المجهّزون للبن والمكائن والأكواب والتغليف في جميع محافظات العراق على الخريطة.',
@@ -172,7 +176,11 @@ export function buildPageSeo(
 
   const entry = ROUTE_SEO_AR[route.name] || ROUTE_SEO_AR.home;
   const fullTitle = route.name === 'home' ? entry.title : `${entry.title} | ${siteName}`;
-  const isPrivateScreen = route.name === 'admin' || route.name === 'blocked' || route.name === 'notifications';
+  const isPrivateScreen =
+    route.name === 'admin' ||
+    route.name === 'blocked' ||
+    route.name === 'notifications' ||
+    route.name === 'favorites';
 
   return {
     title: fullTitle,

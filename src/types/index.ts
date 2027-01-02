@@ -422,6 +422,12 @@ export interface Cafe {
   createdAt?: string;
 }
 
+export interface SavedCafeEntry {
+  cafeId: string;
+  ownerUid: string;
+  createdAt: string;
+}
+
 export type SupplierCategory = 'بن ومحاصيل' | 'تغليف وأكواب' | 'أثاث وديكور' | 'مكائن ومعدات';
 
 export type SupplierPostType = 'عرض خاص' | 'وصل حديثاً' | 'خدمة';
@@ -721,6 +727,7 @@ export type ScreenRoute =
   | { name: 'roasteries'; roasteryId?: string; cropId?: string }
   | { name: 'market' }
   | { name: 'cafes'; cafeId?: string }
+  | { name: 'favorites' }
   | { name: 'suppliers'; supplierId?: string }
   | { name: 'consultations' }
   | { name: 'events' }

@@ -42,6 +42,7 @@ import {
   ReportItem,
   Roastery,
   SalaryEntry,
+  SavedCafeEntry,
   ScreenRoute,
   Supplier,
   SupplierPost,
@@ -64,6 +65,7 @@ import {
   executeContestVoteToggle,
   executeEventRsvpToggle,
 } from '../lib/communitySyncLogic';
+import { executeFavoriteCafeToggle } from '../lib/favoritesLogic';
 import {
   adminDeleteCafeInCloud,
   adminDeleteMemberInCloud,
@@ -134,6 +136,7 @@ import {
   fetchMorePlaceAuditLogsPage,
   fetchMorePostsPage,
   fetchPublicDirectoryData,
+  fetchSavedCafesInCloud,
   type PrefetchedPublicApiPromises,
   getCafeRatingDocId,
   getOrCreatePlaceQrCodeInCloud,
@@ -144,11 +147,13 @@ import {
   proposeSupplierLocationInCloud,
   removeAdminStaffInCloud,
   replyToCafeRatingInCloud,
+  removeCafeFavoriteInCloud,
   resolveAdminProfile,
   resolveCafeLocationProposalInCloud,
   resolveSupplierLocationProposalInCloud,
   rotatePlaceQrCodeInCloud,
   saveAppConfigInCloud,
+  saveCafeFavoriteInCloud,
   sendPhoneOtpFirebase,
   setContestVoteInCloud,
   setEventRsvpInCloud,
@@ -326,6 +331,11 @@ interface AppContextValue {
   privateRecipes: PrivateRecipe[];
   passportStamps: PassportStamp[];
   journalEntries: TastingJournalEntry[];
+  savedCafes: SavedCafeEntry[];
+  savedCafesLoading: boolean;
+  isCafeSaved: (cafeId: string) => boolean;
+  isCafeFavoriteSaving: (cafeId: string) => boolean;
+  toggleFavoriteCafe: (cafeId: string) => Promise<boolean>;
   notifications: NotificationItem[];
   reports: ReportItem[];
   premiumRequests: PremiumPaymentRequest[];
@@ -803,6 +813,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [privateRecipes, setPrivateRecipes] = useState<PrivateRecipe[]>([]);
   const [passportStamps, setPassportStamps] = useState<PassportStamp[]>([]);
   const [journalEntries, setJournalEntries] = useState<TastingJournalEntry[]>([]);
+  const [savedCafes, setSavedCafes] = useState<SavedCafeEntry[]>([]);
+  const [savedCafesLoading, setSavedCafesLoading] = useState<boolean>(true);
+  const [savingFavoriteIds, setSavingFavoriteIds] = useState<string[]>([]);
+  const savedCafesRef = useRef<SavedCafeEntry[]>([]);
+  savedCafesRef.current = savedCafes;
+  const savedCafesLoadedUidRef = useRef<string | null>(null);
+  const savingFavoriteIdsRef = useRef<Set<string>>(new Set());
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [premiumRequests, setPremiumRequests] = useState<PremiumPaymentRequest[]>([]);
@@ -1270,6 +1287,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [hydrateFromFirestore]);
 
+  // Private "مفضلتي": load once per signed-in user (orderBy createdAt desc, limit 200) and clear on logout/switch
+  useEffect(() => {
+    if (!authReady) return;
+    const uid = firebaseUser?.uid || null;
+    if (!uid) {
+      savedCafesLoadedUidRef.current = null;
+      savingFavoriteIdsRef.current.clear();
+      setSavingFavoriteIds([]);
+      setSavedCafes([]);
+      setSavedCafesLoading(false);
+      return;
+    }
+    if (savedCafesLoadedUidRef.current === uid) {
+      setSavedCafesLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    savingFavoriteIdsRef.current.clear();
+    setSavingFavoriteIds([]);
+    setSavedCafes([]);
+    setSavedCafesLoading(true);
+
+    void fetchSavedCafesInCloud(uid)
+      .then((items) => {
+        if (cancelled) return;
+        savedCafesLoadedUidRef.current = uid;
+        setSavedCafes(items);
+      })
+      .finally(() => {
+        if (!cancelled) setSavedCafesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser?.uid]);
+
   // Rule ب.10: Probe Vercel Blob store configuration for admins so missing BLOB_STORE_ID shows clear Arabic alert
   useEffect(() => {
     if (!authReady || !firebaseUser || !adminProfile.isAdmin) {
@@ -1522,6 +1577,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signOutCloud = async (): Promise<void> => {
     try {
+      savedCafesLoadedUidRef.current = null;
+      savingFavoriteIdsRef.current.clear();
+      setSavingFavoriteIds([]);
+      setSavedCafes([]);
+      setSavedCafesLoading(false);
       await signOutFirebase();
       showToast('تم تسجيل الخروج بنجاح');
     } catch {
@@ -3449,6 +3509,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
   };
+
+  const savedCafeIdsSet = useMemo(
+    () => new Set(savedCafes.map((entry) => entry.cafeId)),
+    [savedCafes]
+  );
+
+  const isCafeSaved = useCallback(
+    (cafeId: string) => savedCafeIdsSet.has(cafeId),
+    [savedCafeIdsSet]
+  );
+
+  const isCafeFavoriteSaving = useCallback(
+    (cafeId: string) => savingFavoriteIds.includes(cafeId),
+    [savingFavoriteIds]
+  );
+
+  const toggleFavoriteCafe = useCallback(
+    async (cafeId: string): Promise<boolean> => {
+      return executeFavoriteCafeToggle({
+        cafeId,
+        user: firebaseUser
+          ? {
+              uid: firebaseUser.uid,
+              emailVerified: firebaseUser.emailVerified,
+              phoneNumber: firebaseUser.phoneNumber,
+            }
+          : null,
+        currentEntries: savedCafesRef.current,
+        inFlightIds: savingFavoriteIdsRef.current,
+        nowIso: nowTimestampIso,
+        applyEntries: setSavedCafes,
+        onInFlightChange: setSavingFavoriteIds,
+        saveToCloud: saveCafeFavoriteInCloud,
+        removeFromCloud: removeCafeFavoriteInCloud,
+        onRequireSignIn: () => setAuthModalOpen(true),
+        onErrorMessage: (msg) => showToast(msg, 'error'),
+        formatFallbackError: (err) => {
+          console.error('toggleFavoriteCafe failed:', err);
+          return formatWriteError(err);
+        },
+      });
+    },
+    [firebaseUser]
+  );
 
   const toggleEventRsvp = async (eventId: string): Promise<boolean> => {
     const user = requireSignedIn();
@@ -5836,6 +5940,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     privateRecipes,
     passportStamps,
     journalEntries,
+    savedCafes,
+    savedCafesLoading,
+    isCafeSaved,
+    isCafeFavoriteSaving,
+    toggleFavoriteCafe,
     notifications,
     reports,
     premiumRequests,

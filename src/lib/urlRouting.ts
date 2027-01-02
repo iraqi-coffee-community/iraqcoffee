@@ -33,6 +33,8 @@ export function routeToPath(route: ScreenRoute): string {
     }
     case 'cafes':
       return route.cafeId ? `/cafes/${encodeURIComponent(route.cafeId)}` : '/cafes';
+    case 'favorites':
+      return '/favorites';
     case 'suppliers':
       return route.supplierId ? `/suppliers/${encodeURIComponent(route.supplierId)}` : '/suppliers';
     case 'profile':
@@ -112,6 +114,8 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
     }
     case 'cafes':
       return { name: 'cafes', cafeId: segments[1] };
+    case 'favorites':
+      return { name: 'favorites' };
     case 'suppliers':
       return { name: 'suppliers', supplierId: segments[1] };
     case 'profile':
@@ -160,6 +164,8 @@ export function getParentRoute(route: ScreenRoute): ScreenRoute | null {
     case 'cafes':
       if (route.cafeId) return { name: 'cafes' };
       return { name: 'home' };
+    case 'favorites':
+      return { name: 'cafes' };
     case 'suppliers':
       if (route.supplierId) return { name: 'suppliers' };
       return { name: 'home' };

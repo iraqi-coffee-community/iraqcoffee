@@ -40,6 +40,7 @@ export interface Translations {
     roasteries: string;
     market: string;
     cafes: string;
+    favorites: string;
     suppliers: string;
     consultations: string;
     events: string;
@@ -448,6 +449,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       roasteries: 'المحامص العراقية',
       market: 'المستعمل',
       cafes: 'الكافيهات',
+      favorites: 'مفضلتي',
       suppliers: 'مجهزين القهوة',
       consultations: 'استشارات فتح كافيه',
       events: 'الفعاليات',
@@ -857,6 +859,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       roasteries: 'برژاندنگەکان',
       market: 'بەکارهاتوو',
       cafes: 'کافێکان',
+      favorites: 'دڵخوازەکانم',
       suppliers: 'دابینکەران',
       consultations: 'ڕاوێژکاری کافێ',
       events: 'بۆنەکان',
@@ -1266,6 +1269,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       roasteries: 'Iraqi Roasteries',
       market: 'Used Market',
       cafes: 'Cafes',
+      favorites: 'My Favorites',
       suppliers: 'Suppliers',
       consultations: 'Cafe Consulting',
       events: 'Events',

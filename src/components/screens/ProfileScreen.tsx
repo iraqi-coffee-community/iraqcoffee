@@ -8,6 +8,7 @@ import {
   Edit3,
   FileText,
   Flag,
+  Heart,
   ImagePlus,
   Lock,
   MapPin,
@@ -33,6 +34,7 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
     roleMode,
     currentMember,
     members,
+    savedCafes,
     expertRequests,
     updateMemberProfile,
     submitExpertRequest,
@@ -235,6 +237,24 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
           <span>إنشاء سيرة ذاتية (PNG)</span>
         </button>
       </div>
+
+      {/* Private "My Favorites" Shortcut (Own Profile Only) */}
+      {isOwn && (
+        <button
+          type="button"
+          data-testid="profile-favorites-btn"
+          onClick={() => navigate({ name: 'favorites' })}
+          className="w-full min-h-[48px] px-4 rounded-xl border border-[#8E1B1B]/30 bg-[#FFFDF9] text-[#2A1A14] text-sm font-bold hover:border-[#8E1B1B] hover:bg-[#FDF6E7] flex items-center justify-between gap-2 transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Heart className="w-4 h-4 fill-[#8E1B1B] text-[#8E1B1B]" aria-hidden="true" />
+            <span>مفضلتي</span>
+          </span>
+          <span className="px-2.5 py-0.5 rounded-lg bg-[#8E1B1B]/10 text-[#8E1B1B] text-xs font-bold tabular-nums">
+            {savedCafes.length}
+          </span>
+        </button>
+      )}
 
       {/* Edit Profile Form */}
       {editing && isOwn ? (

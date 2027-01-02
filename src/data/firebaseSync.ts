@@ -51,6 +51,7 @@ import {
   extractTrulyDeletedIds,
   parseFirestoreTimestampMs,
 } from '../lib/communitySyncLogic';
+import { buildSavedCafePayload } from '../lib/favoritesLogic';
 import {
   ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
   LEGACY_IMAGE_MIGRATION_LIST_FILTERS,
@@ -106,6 +107,7 @@ import {
   ReportItem,
   Roastery,
   SalaryEntry,
+  SavedCafeEntry,
   ScreenRoute,
   Supplier,
   SupplierCategory,
@@ -4357,6 +4359,62 @@ export async function createJournalEntryInCloud(uid: string, entry: TastingJourn
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `members_private/${uid}/tasting_journals/${safeId}`);
+  }
+}
+
+/**
+ * Private saved cafes ("مفضلتي"):
+ * - Loaded once after sign-in ordered by `createdAt desc`, capped at 200.
+ * - Stored at `members_private/{uid}/saved_cafes/{cafeId}` with strictly 3 fields:
+ *   `ownerUid`, `cafeId`, `createdAt` (serverTimestamp).
+ */
+export async function fetchSavedCafesInCloud(uid: string): Promise<SavedCafeEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'members_private', uid, 'saved_cafes'),
+      orderBy('createdAt', 'desc'),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        cafeId: String(d.cafeId || docSnap.id),
+        ownerUid: String(d.ownerUid || uid),
+        createdAt: toTimestampIso(d.createdAt),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCafeFavoriteInCloud(uid: string, cafeId: string): Promise<void> {
+  const cleanCafeId = cafeId.trim();
+  try {
+    await setDoc(
+      doc(db, 'members_private', uid, 'saved_cafes', cleanCafeId),
+      buildSavedCafePayload(uid, cleanCafeId, serverTimestamp())
+    );
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `members_private/${uid}/saved_cafes/${cleanCafeId}`
+    );
+  }
+}
+
+export async function removeCafeFavoriteInCloud(uid: string, cafeId: string): Promise<void> {
+  const cleanCafeId = cafeId.trim();
+  try {
+    await deleteDoc(doc(db, 'members_private', uid, 'saved_cafes', cleanCafeId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `members_private/${uid}/saved_cafes/${cleanCafeId}`
+    );
   }
 }
 

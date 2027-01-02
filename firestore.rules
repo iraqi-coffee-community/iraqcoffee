@@ -469,6 +469,14 @@ service cloud.firestore {
       );
     }
 
+    // Private "my list" entry: one document per cafe, document id == cafeId
+    function isValidSavedCafe(data, ownerUid, cafeId) {
+      return data.keys().hasOnly(['ownerUid', 'cafeId', 'createdAt'])
+        && data.keys().hasAll(['ownerUid', 'cafeId', 'createdAt'])
+        && data.ownerUid == ownerUid
+        && data.cafeId == cafeId;
+    }
+
     function isValidTastingJournal(data, ownerUid) {
       return data.keys().hasAll(['ownerUid', 'coffeeName', 'method', 'acidity', 'sweetness', 'body', 'overall', 'createdAt'])
         && data.keys().hasOnly([
@@ -1429,6 +1437,18 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'revokedAt', 'revokedByUid']);
         allow delete: if isValidId(memberUid) && isValidId(stampId)
           && (hasAdminPerm('manage_cafes') || hasAdminPerm('manage_roasteries'));
+      }
+
+      match /saved_cafes/{cafeId} {
+        allow get: if isValidId(memberUid) && isValidId(cafeId) && isOwner(memberUid);
+        allow list: if isValidId(memberUid) && isOwner(memberUid);
+        allow create: if isValidId(memberUid) && isValidId(cafeId)
+          && isOwner(memberUid)
+          && isValidSavedCafe(incoming(), memberUid, cafeId)
+          && exists(/databases/$(database)/documents/members_private/$(memberUid))
+          && get(/databases/$(database)/documents/cafes/$(cafeId)).data.status == 'approved'
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(memberUid) && isValidId(cafeId) && isOwner(memberUid);
       }
 
       match /tasting_journals/{entryId} {
