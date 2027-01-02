@@ -63,6 +63,17 @@ import {
 } from '../lib/cafeTeamLogic';
 import { buildSavedCafePayload } from '../lib/favoritesLogic';
 import {
+  sanitizeCafeFeatures,
+  sanitizeCafeHours,
+  sanitizeCafeSmoking,
+} from '../lib/cafeFeaturesLogic';
+import {
+  buildCafeMenuWritePayload,
+  CAFE_MENU_CONFLICT_ERROR_CODE,
+  hasCafeMenuConflict,
+  sanitizeCafeMenuForRead,
+} from '../lib/cafeMenuLogic';
+import {
   ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
   LEGACY_IMAGE_MIGRATION_LIST_FILTERS,
   type LegacyImageMigrationCollection,
@@ -76,9 +87,15 @@ import {
   AppConfig,
   BrewMethod,
   Cafe,
+  CafeFeatureCode,
+  CafeHours,
+  CafeMenu,
+  CafeMenuItem,
+  CafeMenuSection,
   CafeOffer,
   CafePlan,
   CafeRating,
+  CafeSmokingPolicy,
   CafeTeamMember,
   CafeTeamRole,
   CafeType,
@@ -649,6 +666,12 @@ const mapCafeBase = (id: string, d: Record<string, unknown>): Cafe => {
     proposedLat: typeof d.proposedLat === 'number' && Number.isFinite(d.proposedLat) ? d.proposedLat : undefined,
     proposedLng: typeof d.proposedLng === 'number' && Number.isFinite(d.proposedLng) ? d.proposedLng : undefined,
     proposedLocationAt: d.proposedLocationAt ? String(d.proposedLocationAt) : undefined,
+    features: (() => {
+      const f = sanitizeCafeFeatures(d.features);
+      return f.length > 0 ? f : undefined;
+    })(),
+    smoking: sanitizeCafeSmoking(d.smoking),
+    hours: sanitizeCafeHours(d.hours),
     ratings: [],
     offers: [],
     createdAt: toIsoDate(d.createdAt),
@@ -4632,6 +4655,117 @@ export async function syncMemberProfileToActiveCafeTeamsInCloud(params: {
   );
 }
 
+// ============================================================================
+// Cafe Features, Smoking, Hours (separate updateDoc per firestore.rules v10)
+// & Cafe Menu (`cafe_menus/{cafeId}`)
+// ============================================================================
+
+export async function updateCafeFeaturesInCloud(
+  cafeId: string,
+  payload: {
+    features: CafeFeatureCode[];
+    smoking?: CafeSmokingPolicy | null;
+    hours?: CafeHours | null;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const cleanFeatures = sanitizeCafeFeatures(payload.features);
+  const cleanSmoking = sanitizeCafeSmoking(payload.smoking);
+  const cleanHours = sanitizeCafeHours(payload.hours);
+
+  const update: Record<string, unknown> = {
+    features: cleanFeatures.length > 0 ? cleanFeatures : deleteField(),
+    smoking: cleanSmoking ? cleanSmoking : deleteField(),
+    hours: cleanHours ? cleanHours : deleteField(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'cafes', safeId), update);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafes/${safeId}`);
+  }
+}
+
+/**
+ * Loads `cafe_menus/{cafeId}` in a single getDoc read.
+ * Returns `null` ONLY when the document does not exist yet.
+ * Throws via `handleFirestoreError` on any read/network/permission error (never returns null on error).
+ */
+export async function fetchCafeMenuInCloud(cafeId: string): Promise<CafeMenu | null> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDoc(doc(db, 'cafe_menus', safeId));
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Record<string, unknown>;
+    const updatedAtMs = parseFirestoreTimestampMs(raw.updatedAt);
+    const updatedAtIso = toBaghdadTimestampIso(raw.updatedAt);
+    return sanitizeCafeMenuForRead(raw, safeId, updatedAtIso, updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `cafe_menus/${safeId}`);
+  }
+}
+
+/**
+ * Saves the full `cafe_menus/{cafeId}` document via runTransaction (full set without merge).
+ * Checks remote `updatedAt` against `expectedUpdatedAtMs` to detect edits from another device
+ * and throws `CAFE_MENU_CONFLICT` unless `forceOverwrite === true`.
+ */
+export async function saveCafeMenuInCloud(params: {
+  cafeId: string;
+  sections: CafeMenuSection[];
+  items: CafeMenuItem[];
+  updatedByUid: string;
+  expectedUpdatedAtMs: number | null;
+  forceOverwrite?: boolean;
+}): Promise<CafeMenu> {
+  const safeId = sanitizeId(params.cafeId);
+  const menuRef = doc(db, 'cafe_menus', safeId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const remoteSnap = await tx.get(menuRef);
+      const remoteMs = remoteSnap.exists()
+        ? parseFirestoreTimestampMs((remoteSnap.data() as Record<string, unknown>).updatedAt)
+        : null;
+
+      if (
+        !params.forceOverwrite &&
+        hasCafeMenuConflict(params.expectedUpdatedAtMs, remoteMs)
+      ) {
+        throw new Error(CAFE_MENU_CONFLICT_ERROR_CODE);
+      }
+
+      const payload = buildCafeMenuWritePayload({
+        cafeId: safeId,
+        sections: params.sections,
+        items: params.items,
+        updatedByUid: params.updatedByUid,
+        timestamp: serverTimestamp(),
+      });
+
+      tx.set(menuRef, payload);
+    });
+
+    const refreshed = await fetchCafeMenuInCloud(safeId);
+    if (refreshed) return refreshed;
+    const nowMs = Date.now();
+    return {
+      cafeId: safeId,
+      sections: params.sections,
+      items: params.items,
+      updatedByUid: params.updatedByUid,
+      updatedAt: new Date(nowMs).toISOString(),
+      updatedAtMs: nowMs,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes(CAFE_MENU_CONFLICT_ERROR_CODE)) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `cafe_menus/${safeId}`);
+  }
+}
+
 // Events, Contests, Lessons
 export async function createEventInCloud(event: EventItem): Promise<void> {
   const safeId = sanitizeId(event.id);
@@ -4962,6 +5096,18 @@ export async function adminUpdateCafeInCloud(cafeId: string, patch: Partial<Cafe
     if (isValidIraqCoords(patch.lat, patch.lng)) {
       update.lat = Number(patch.lat);
       update.lng = Number(patch.lng);
+    }
+    if ('features' in patch) {
+      const cleanF = sanitizeCafeFeatures(patch.features);
+      update.features = cleanF.length > 0 ? cleanF : deleteField();
+    }
+    if ('smoking' in patch) {
+      const cleanS = sanitizeCafeSmoking(patch.smoking);
+      update.smoking = cleanS ? cleanS : deleteField();
+    }
+    if ('hours' in patch) {
+      const cleanH = sanitizeCafeHours(patch.hours);
+      update.hours = cleanH ? cleanH : deleteField();
     }
     await updateDoc(doc(db, 'cafes', safeId), update);
   } catch (error) {

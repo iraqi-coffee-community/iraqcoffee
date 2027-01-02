@@ -392,6 +392,65 @@ export interface CafeOffer {
 
 export type CafePlan = 'free' | 'premium';
 
+export type CafeFeatureCode =
+  | 'garden'
+  | 'outdoor_seating'
+  | 'parking'
+  | 'family_section'
+  | 'kids_area'
+  | 'private_rooms'
+  | 'prayer_room'
+  | 'wheelchair'
+  | 'wifi'
+  | 'power_outlets'
+  | 'quiet_study'
+  | 'meeting_room'
+  | 'specialty_coffee'
+  | 'v60'
+  | 'espresso'
+  | 'cold_brew'
+  | 'decaf'
+  | 'plant_milk'
+  | 'beans_retail'
+  | 'food'
+  | 'desserts'
+  | 'delivery'
+  | 'drive_thru'
+  | 'card_payment'
+  | 'reservation'
+  | 'board_games'
+  | 'sports_screens'
+  | 'shisha';
+
+export type CafeSmokingPolicy = 'none' | 'outdoor' | 'separate' | 'allowed';
+
+/** 7 entries ordered Saturday (0) through Friday (6). Each entry: '', 'closed', '24h', or 'HH:MM-HH:MM'. */
+export type CafeHours = [string, string, string, string, string, string, string];
+
+export interface CafeMenuSection {
+  id: string;
+  name: string;
+}
+
+export interface CafeMenuItem {
+  id: string;
+  sectionId: string;
+  name: string;
+  description: string;
+  priceIQD: number;
+  photo: string;
+  available: boolean;
+}
+
+export interface CafeMenu {
+  cafeId: string;
+  sections: CafeMenuSection[];
+  items: CafeMenuItem[];
+  updatedByUid: string;
+  updatedAt: string;
+  updatedAtMs: number;
+}
+
 export interface Cafe {
   id: string;
   name: string;
@@ -418,6 +477,9 @@ export interface Cafe {
   proposedLat?: number;
   proposedLng?: number;
   proposedLocationAt?: string;
+  features?: CafeFeatureCode[];
+  smoking?: CafeSmokingPolicy;
+  hours?: CafeHours;
   offers?: CafeOffer[];
   createdAt?: string;
 }
@@ -744,7 +806,7 @@ export type ScreenRoute =
   | { name: 'tools'; subTab?: 'ratio' | 'cost' | 'timer' | 'dialin' | 'water' | 'mybeans'; recipeId?: string }
   | { name: 'roasteries'; roasteryId?: string; cropId?: string }
   | { name: 'market' }
-  | { name: 'cafes'; cafeId?: string }
+  | { name: 'cafes'; cafeId?: string; subView?: 'menu' }
   | { name: 'favorites' }
   | { name: 'suppliers'; supplierId?: string }
   | { name: 'consultations' }

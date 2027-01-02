@@ -199,7 +199,7 @@ export const CafeTeamSection: React.FC<CafeTeamSectionProps> = ({ cafe }) => {
       await loadTeam();
     } catch (err) {
       console.error('Failed to invite cafe team member:', err);
-      showToast(t.cafeTeam.loadError, 'error');
+      showToast(t.cafeTeam.actionError, 'error');
     } finally {
       setBusyKey(null);
     }
@@ -221,12 +221,12 @@ export const CafeTeamSection: React.FC<CafeTeamSectionProps> = ({ cafe }) => {
         memberName: currentMember.fullName,
         memberPhoto: currentMember.photo,
       });
-      showToast(t.cafeTeam.inviteSentToast);
+      showToast(t.cafeTeam.addedMyselfToast);
       setShowSelfForm(false);
       await loadTeam();
     } catch (err) {
       console.error('Failed to add self to cafe team:', err);
-      showToast(t.cafeTeam.loadError, 'error');
+      showToast(t.cafeTeam.actionError, 'error');
     } finally {
       setBusyKey(null);
     }
@@ -240,7 +240,7 @@ export const CafeTeamSection: React.FC<CafeTeamSectionProps> = ({ cafe }) => {
       await loadTeam();
     } catch (err) {
       console.error('Failed to update cafe team role:', err);
-      showToast(t.cafeTeam.loadError, 'error');
+      showToast(t.cafeTeam.actionError, 'error');
     } finally {
       setBusyKey(null);
     }
@@ -254,7 +254,7 @@ export const CafeTeamSection: React.FC<CafeTeamSectionProps> = ({ cafe }) => {
       await loadTeam();
     } catch (err) {
       console.error('Failed to delete cafe team entry:', err);
-      showToast(t.cafeTeam.loadError, 'error');
+      showToast(t.cafeTeam.actionError, 'error');
     } finally {
       setBusyKey(null);
     }

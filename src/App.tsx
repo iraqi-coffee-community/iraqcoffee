@@ -123,7 +123,7 @@ const AppRouter: React.FC<{ hasTopAlertBanner?: boolean }> = ({ hasTopAlertBanne
       case 'market':
         return <MarketScreen />;
       case 'cafes':
-        return <CafesScreen initialCafeId={route.cafeId} />;
+        return <CafesScreen initialCafeId={route.cafeId} initialSubView={route.subView} />;
       case 'favorites':
         return <FavoritesScreen />;
       case 'suppliers':

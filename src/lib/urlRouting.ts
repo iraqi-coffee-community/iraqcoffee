@@ -32,6 +32,9 @@ export function routeToPath(route: ScreenRoute): string {
       return '/roasteries';
     }
     case 'cafes':
+      if (route.cafeId && route.subView === 'menu') {
+        return `/cafes/${encodeURIComponent(route.cafeId)}/menu`;
+      }
       return route.cafeId ? `/cafes/${encodeURIComponent(route.cafeId)}` : '/cafes';
     case 'favorites':
       return '/favorites';
@@ -112,8 +115,14 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
       }
       return { name: 'roasteries', roasteryId };
     }
-    case 'cafes':
-      return { name: 'cafes', cafeId: segments[1] };
+    case 'cafes': {
+      const cafeId = segments[1];
+      if (!cafeId) return { name: 'cafes' };
+      if (segments[2] === 'menu') {
+        return { name: 'cafes', cafeId, subView: 'menu' };
+      }
+      return { name: 'cafes', cafeId };
+    }
     case 'favorites':
       return { name: 'favorites' };
     case 'suppliers':
@@ -162,6 +171,9 @@ export function getParentRoute(route: ScreenRoute): ScreenRoute | null {
       }
       return { name: 'home' };
     case 'cafes':
+      if (route.cafeId && route.subView === 'menu') {
+        return { name: 'cafes', cafeId: route.cafeId };
+      }
       if (route.cafeId) return { name: 'cafes' };
       return { name: 'home' };
     case 'favorites':

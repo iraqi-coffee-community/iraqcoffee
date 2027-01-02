@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BadgeCheck,
+  BookOpen,
   Briefcase,
   Clock,
   CreditCard,
@@ -21,6 +22,7 @@ import {
   NotebookPen,
   Phone,
   Plus,
+  QrCode,
   RefreshCw,
   Stamp,
   Star,
@@ -73,6 +75,10 @@ import {
 import { EmptyState } from '../ui/StateViews';
 import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 import { CafeCard, hasRealCafePhoto } from '../cafes/CafeCard';
+import { CafeFeaturesSection } from '../cafes/CafeFeaturesSection';
+import { CafeMenuQrModal } from '../cafes/CafeMenuQrModal';
+import { CafeMenuView } from '../cafes/CafeMenuView';
+import { CafesFilterBar } from '../cafes/CafesFilterBar';
 import { CafeTeamSection } from '../cafes/CafeTeamSection';
 import { MemberOffersSection } from '../cafes/MemberOffersSection';
 import { Top10CafesSection } from '../cafes/Top10CafesSection';
@@ -81,8 +87,19 @@ import { VisitCheckInModal } from '../visits/VisitCheckInModal';
 import { PlaceQrCodeManager } from '../visits/PlaceQrCodeManager';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
+import {
+  buildCafeFiltersSearch,
+  EMPTY_CAFE_FILTER_CRITERIA,
+  filterCafesByCriteria,
+  hasActiveCafeFilters,
+  parseCafeFiltersFromSearch,
+  type CafeFilterCriteria,
+} from '../../lib/cafeFeaturesLogic';
 
-export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeId }) => {
+export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'menu' }> = ({
+  initialCafeId,
+  initialSubView,
+}) => {
   const {
     cafes,
     publicLoading,
@@ -137,6 +154,42 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
   const [radiusKm, setRadiusKmState] = useState<number | 'all'>(() =>
     getScreenFilter<number | 'all'>('cafes', 'radiusKm', 'all')
   );
+  const [filterCriteria, setFilterCriteriaState] = useState<CafeFilterCriteria>(() => {
+    if (typeof window !== 'undefined' && !initialCafeId && window.location.search) {
+      const parsed = parseCafeFiltersFromSearch(window.location.search);
+      if (hasActiveCafeFilters(parsed)) return parsed;
+    }
+    return getScreenFilter<CafeFilterCriteria>('cafes', 'criteria', EMPTY_CAFE_FILTER_CRITERIA);
+  });
+  const [menuQrModalOpen, setMenuQrModalOpen] = useState(false);
+
+  const syncFiltersToUrl = (next: CafeFilterCriteria) => {
+    if (typeof window === 'undefined' || selectedCafeId) return;
+    const qs = buildCafeFiltersSearch(next);
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+  };
+
+  const handleFilterCriteriaChange = (next: CafeFilterCriteria, _mode: 'search' | 'filter') => {
+    setFilterCriteriaState(next);
+    setScreenFilter('cafes', 'criteria', next);
+    syncFiltersToUrl(next);
+  };
+
+  useEffect(() => {
+    if (selectedCafeId || typeof window === 'undefined') return;
+    if (window.location.search) {
+      const parsed = parseCafeFiltersFromSearch(window.location.search);
+      if (hasActiveCafeFilters(parsed)) {
+        setFilterCriteriaState(parsed);
+        setScreenFilter('cafes', 'criteria', parsed);
+        return;
+      }
+    }
+    if (hasActiveCafeFilters(filterCriteria)) {
+      syncFiltersToUrl(filterCriteria);
+    }
+  }, [selectedCafeId]);
 
   const setSelectedGov = (val: IraqiGovernorate | 'الكل') => {
     setSelectedGovState(val);
@@ -151,6 +204,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     setScreenFilter('cafes', 'radiusKm', val);
   };
   const openCafe = (id: string) => navigate({ name: 'cafes', cafeId: id });
+  const openCafeMenu = (id: string) => navigate({ name: 'cafes', cafeId: id, subView: 'menu' });
 
   // Register Cafe form state (zero fake defaults — 9.ج & 9.د)
   const [showRegisterForm, setShowRegisterForm] = useState(false);
@@ -311,12 +365,18 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
     [cafes, currentMember]
   );
 
-  // Apply governorate filter, compute weighted score & proximity sorting/radius
+  // Governorate-filtered approved cafes (used as pool for live filter option counts)
+  const govFilteredCafes = useMemo(
+    () =>
+      approvedCafes.filter((c) => selectedGov === 'الكل' || c.governorate === selectedGov),
+    [approvedCafes, selectedGov]
+  );
+
+  // Apply search + features + smoking + open-now filters client-side (zero Firestore reads),
+  // then compute weighted score & proximity sorting/radius
   const proximityData = useMemo(() => {
-    const govFiltered = approvedCafes.filter(
-      (c) => selectedGov === 'الكل' || c.governorate === selectedGov
-    );
-    const enriched = govFiltered
+    const featureFiltered = filterCafesByCriteria(govFilteredCafes, filterCriteria);
+    const enriched = featureFiltered
       .map((c) => ({
         cafe: c,
         lat: c.lat,
@@ -327,7 +387,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
       .sort((a, b) => b.stats.weightedScore - a.stats.weightedScore);
 
     return filterAndSortByProximity(enriched, userCoords, radiusKm);
-  }, [approvedCafes, selectedGov, passportStamps, journalEntries, userCoords, radiusKm]);
+  }, [govFilteredCafes, filterCriteria, passportStamps, journalEntries, userCoords, radiusKm]);
 
   const mapPlaces: RegisteredMapPlace[] = useMemo(() => {
     return proximityData.items.map(({ item: { cafe, stats, tried }, distanceLabel }) => {
@@ -396,6 +456,16 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
       <div className="space-y-4">
         <PublicListSkeleton variant="cafes" count={3} />
       </div>
+    );
+  }
+
+  // ================= CAFE MENU PAGE (/cafes/:id/menu) =================
+  if (selectedCafe && initialSubView === 'menu') {
+    return (
+      <CafeMenuView
+        cafe={selectedCafe}
+        onBackToCafe={() => openCafe(selectedCafe.id)}
+      />
     );
   }
 
@@ -655,6 +725,26 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
                 })()}
                 <button
                   type="button"
+                  data-testid="cafe-detail-menu-btn"
+                  onClick={() => openCafeMenu(selectedCafe.id)}
+                  className="min-h-[44px] px-4 rounded-xl text-xs font-bold border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] hover:bg-[#F6EDE0] inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <BookOpen className="w-4 h-4 text-[#8E1B1B]" />
+                  <span>{t.cafeMenu.menuButton}</span>
+                </button>
+                {isCafeOwnerOrAdmin && (
+                  <button
+                    type="button"
+                    data-testid="cafe-detail-menu-qr-btn"
+                    onClick={() => setMenuQrModalOpen(true)}
+                    className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold border border-[#E6D8C6] bg-[#FFFDF9] text-[#2A1A14] hover:border-[#C49A3F] inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <QrCode className="w-4 h-4 text-[#8E1B1B]" />
+                    <span>{t.cafeMenu.qrButton}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
                   onClick={() => {
                     if (!currentMember || !firebaseUser) {
                       setAuthModalOpen(true);
@@ -673,6 +763,13 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           </div>
         </article>
 
+        {/* Printable Menu QR Modal (Separate from Visit Check-In QR) */}
+        <CafeMenuQrModal
+          cafe={selectedCafe}
+          open={menuQrModalOpen}
+          onClose={() => setMenuQrModalOpen(false)}
+        />
+
         {/* Unified Ownership, Claim, Managers & Removal Bar (7.ب – 7.ط) */}
         <PlaceOwnershipBar
           entityType="cafe"
@@ -680,6 +777,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           onOpenEdit={() => openEditCafeModal(selectedCafe)}
           editLabel="تعديل بيانات الكافيه"
         />
+
+        {/* Cafe Features, Smoking & Opening Hours (Free, Separate updateDoc) */}
+        <CafeFeaturesSection cafe={selectedCafe} />
 
         {/* Bar Team & Owner Team Management (Free, Approved Cafes) */}
         {selectedCafe.status === 'approved' && <CafeTeamSection cafe={selectedCafe} />}
@@ -2460,6 +2560,14 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
         </form>
       )}
 
+      {/* SEARCH + QUICK FILTERS + ALL FILTERS BOTTOM SHEET (Client-Side) */}
+      <CafesFilterBar
+        cafesPool={govFilteredCafes}
+        filteredCount={proximityData.items.length}
+        criteria={filterCriteria}
+        onChangeCriteria={handleFilterCriteriaChange}
+      />
+
       {/* VIEW TOGGLE (MAP / LIST) + NEAREST TO ME + RADIUS FILTER */}
       <section className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2639,16 +2747,28 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
       {/* INTERACTIVE OPENSTREETMAP (MAP VIEW) */}
       {viewMode === 'map' && (
-        <RegisteredPlacesMap
-          entityType="cafe"
-          title="خريطة الكافيهات في العراق"
-          subtitle="اضغط على أي دبوس لعرض التقييم، المسافة، فتح الصفحة، أو الاتجاهات"
-          governorate={selectedGov}
-          places={mapPlaces}
-          userCoords={userCoords}
-          onOpenPlace={(id) => openCafe(id)}
-          testId="osm-cafes-map"
-        />
+        <div className="space-y-3">
+          {!publicLoading.cafes &&
+            proximityData.items.length === 0 &&
+            hasActiveCafeFilters(filterCriteria) && (
+              <EmptyState
+                title={t.cafeFeatures.noFilterMatches}
+                description=""
+                actionLabel={t.cafeFeatures.clearFiltersButton}
+                onAction={() => handleFilterCriteriaChange({ ...EMPTY_CAFE_FILTER_CRITERIA }, 'filter')}
+              />
+            )}
+          <RegisteredPlacesMap
+            entityType="cafe"
+            title="خريطة الكافيهات في العراق"
+            subtitle="اضغط على أي دبوس لعرض التقييم، المسافة، فتح الصفحة، أو الاتجاهات"
+            governorate={selectedGov}
+            places={mapPlaces}
+            userCoords={userCoords}
+            onOpenPlace={(id) => openCafe(id)}
+            testId="osm-cafes-map"
+          />
+        </div>
       )}
 
       {/* 19-Governorate Filter Tile Map (applies to both Map and List views) */}
@@ -2717,6 +2837,13 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
 
           {publicLoading.cafes && proximityData.items.length === 0 ? (
             <PublicListSkeleton variant="cafes" />
+          ) : proximityData.items.length === 0 && hasActiveCafeFilters(filterCriteria) ? (
+            <EmptyState
+              title={t.cafeFeatures.noFilterMatches}
+              description=""
+              actionLabel={t.cafeFeatures.clearFiltersButton}
+              onAction={() => handleFilterCriteriaChange({ ...EMPTY_CAFE_FILTER_CRITERIA }, 'filter')}
+            />
           ) : proximityData.items.length === 0 ? (
             <EmptyState
               title={

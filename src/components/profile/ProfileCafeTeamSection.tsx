@@ -100,7 +100,7 @@ export const ProfileCafeTeamSection: React.FC<ProfileCafeTeamSectionProps> = ({
       if (isCafeTeamInviteInvalidError(err)) {
         showToast(t.cafeTeam.inviteInvalidError, 'error');
       } else {
-        showToast(t.cafeTeam.loadError, 'error');
+        showToast(t.cafeTeam.actionError, 'error');
       }
       await loadEntries();
     } finally {
@@ -115,7 +115,7 @@ export const ProfileCafeTeamSection: React.FC<ProfileCafeTeamSectionProps> = ({
       await loadEntries();
     } catch (err) {
       console.error('Failed to decline cafe team invite:', err);
-      showToast(t.cafeTeam.loadError, 'error');
+      showToast(t.cafeTeam.actionError, 'error');
     } finally {
       setBusyId(null);
     }
@@ -129,7 +129,7 @@ export const ProfileCafeTeamSection: React.FC<ProfileCafeTeamSectionProps> = ({
       await loadEntries();
     } catch (err) {
       console.error('Failed to delete cafe team entry:', err);
-      showToast(t.cafeTeam.loadError, 'error');
+      showToast(t.cafeTeam.actionError, 'error');
     } finally {
       setBusyId(null);
     }

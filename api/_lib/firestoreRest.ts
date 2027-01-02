@@ -199,9 +199,60 @@ export function serializePublicCafe(
     out.lat = lat;
     out.lng = lng;
   }
+  const features = sanitizePublicCafeFeatures(d.features);
+  if (features.length > 0) out.features = features;
+  const smoking = sanitizePublicCafeSmoking(d.smoking);
+  if (smoking) out.smoking = smoking;
+  const hours = sanitizePublicCafeHours(d.hours);
+  if (hours) out.hours = hours;
   const createdAt = asDateIso(d.createdAt);
   if (createdAt) out.createdAt = createdAt;
   return out;
+}
+
+const PUBLIC_CAFE_FEATURE_ALLOWLIST = new Set([
+  'garden', 'outdoor_seating', 'parking', 'family_section', 'kids_area', 'private_rooms', 'prayer_room', 'wheelchair',
+  'wifi', 'power_outlets', 'quiet_study', 'meeting_room',
+  'specialty_coffee', 'v60', 'espresso', 'cold_brew', 'decaf', 'plant_milk', 'beans_retail',
+  'food', 'desserts', 'delivery', 'drive_thru', 'card_payment', 'reservation',
+  'board_games', 'sports_screens', 'shisha',
+]);
+
+const PUBLIC_CAFE_SMOKING_ALLOWLIST = new Set(['none', 'outdoor', 'separate', 'allowed']);
+const PUBLIC_HOURS_DAY_REGEX =
+  /^(|closed|24h|([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9])$/;
+
+function sanitizePublicCafeFeatures(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!PUBLIC_CAFE_FEATURE_ALLOWLIST.has(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+function sanitizePublicCafeSmoking(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return PUBLIC_CAFE_SMOKING_ALLOWLIST.has(trimmed) ? trimmed : undefined;
+}
+
+function sanitizePublicCafeHours(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 7) return undefined;
+  const out: string[] = [];
+  let hasAny = false;
+  for (const item of raw) {
+    if (typeof item !== 'string' || !PUBLIC_HOURS_DAY_REGEX.test(item)) return undefined;
+    if (item !== '') hasAny = true;
+    out.push(item);
+  }
+  return hasAny ? out : undefined;
 }
 
 export function serializePublicCafeRating(

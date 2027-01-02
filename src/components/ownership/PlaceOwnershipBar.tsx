@@ -304,7 +304,11 @@ export const PlaceOwnershipBar: React.FC<PlaceOwnershipBarProps> = ({
             className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-semibold hover:bg-[#6F1414] transition-colors inline-flex items-center gap-1.5"
           >
             <KeyRound className="w-4 h-4" aria-hidden="true" />
-            <span>هل هذا مكانك؟ استلم إدارته</span>
+            <span>
+              {entityType === 'cafe'
+                ? 'هل أنت صاحب الكافيه؟ استلم الصفحة وأضف المعلومات'
+                : 'هل هذا مكانك؟ استلم إدارته'}
+            </span>
           </button>
         )}
 

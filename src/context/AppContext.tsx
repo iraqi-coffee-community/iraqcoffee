@@ -7,8 +7,11 @@ import {
   AdminStaffRecord,
   AppConfig,
   Cafe,
+  CafeFeatureCode,
+  CafeHours,
   CafeOffer,
   CafeRating,
+  CafeSmokingPolicy,
   ClaimApplicantRole,
   CommunityPost,
   ConsultationRequest,
@@ -165,6 +168,7 @@ import {
   syncMemberProfileToActiveCafeTeamsInCloud,
   updateBaristaOfTheWeekInCloud,
   updateBlockedUsersInCloud,
+  updateCafeFeaturesInCloud,
   updateCafeOfferInCloud,
   updateContestInCloud,
   updateCropInCloud,
@@ -496,6 +500,14 @@ interface AppContextValue {
   adminDeleteCrop: (id: string) => Promise<boolean>;
   adminSetCafeStatus: (id: string, status: NonNullable<Cafe['status']>) => Promise<boolean>;
   adminUpdateCafe: (id: string, patch: Partial<Cafe>) => Promise<boolean>;
+  updateCafeFeatures: (
+    cafeId: string,
+    payload: {
+      features: CafeFeatureCode[];
+      smoking?: CafeSmokingPolicy | null;
+      hours?: CafeHours | null;
+    }
+  ) => Promise<boolean>;
   adminResolveCafeLocationProposal: (id: string, approve: boolean) => Promise<boolean>;
   adminDeleteCafe: (id: string) => Promise<boolean>;
   adminSetSupplierStatus: (id: string, status: Supplier['status']) => Promise<boolean>;
@@ -4039,6 +4051,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateCafeFeatures: AppContextValue['updateCafeFeatures'] = async (cafeId, payload) => {
+    const user = requireSignedIn();
+    if (!user) return false;
+    try {
+      await updateCafeFeaturesInCloud(cafeId, payload);
+      const nextFeatures = payload.features.length > 0 ? [...payload.features] : undefined;
+      const nextSmoking = payload.smoking || undefined;
+      const nextHours =
+        payload.hours && payload.hours.some((d) => d !== '') ? payload.hours : undefined;
+      setCafes((prev) =>
+        prev.map((c) =>
+          c.id === cafeId
+            ? {
+                ...c,
+                features: nextFeatures,
+                smoking: nextSmoking,
+                hours: nextHours,
+              }
+            : c
+        )
+      );
+      showToast(TRANSLATIONS[lang].cafeFeatures.savedToast);
+      return true;
+    } catch (err) {
+      console.error('updateCafeFeatures failed:', err);
+      showToast(TRANSLATIONS[lang].cafeFeatures.saveError, 'error');
+      return false;
+    }
+  };
+
   const adminResolveCafeLocationProposal = async (id: string, approve: boolean): Promise<boolean> => {
     if (!requirePerm('manage_cafes')) return false;
     const target = cafes.find((c) => c.id === id);
@@ -6111,6 +6153,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminDeleteCrop,
     adminSetCafeStatus,
     adminUpdateCafe,
+    updateCafeFeatures,
     adminResolveCafeLocationProposal,
     adminDeleteCafe,
     adminSetSupplierStatus,

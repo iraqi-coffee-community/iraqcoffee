@@ -153,6 +153,14 @@ export function buildPageSeo(
   if (route.name === 'cafes' && route.cafeId && options.cafes) {
     const cafe = options.cafes.find((c) => c.id === route.cafeId);
     if (cafe) {
+      if (route.subView === 'menu') {
+        return {
+          title: `منيو ${cafe.name} – ${cafe.governorate} | ${siteName}`,
+          description: `تصفح قائمة المشروبات والأسعار في ${cafe.name} (${cafe.governorate}) على ${siteName}.`,
+          canonical,
+          robots: 'index, follow',
+        };
+      }
       return {
         title: `${cafe.name} – ${cafe.governorate} | ${siteName}`,
         description: `${cafe.about || cafe.specialty} — تقييمات وتجارب الأعضاء وعروض ${cafe.name} في ${cafe.governorate}.`,

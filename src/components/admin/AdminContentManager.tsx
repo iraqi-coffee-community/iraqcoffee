@@ -53,6 +53,8 @@ import { isValidIraqCoords } from '../../config/mapConfig';
 import { formatEventPrice, formatEventTimeRange } from '../../lib/contentLogic';
 import { MapLocationPicker } from '../ui/IraqiCafesMap';
 import { EmptyState } from '../ui/StateViews';
+import { CafeFeaturesEditor } from '../cafes/CafeFeaturesSection';
+import { EMPTY_CAFE_HOURS, hasAnyCafeHours } from '../../lib/cafeFeaturesLogic';
 import { AdminPlaceOwnershipModal } from './AdminPlaceOwnershipModal';
 import { AdminGrindersManager } from './AdminGrindersManager';
 import { CropForm } from './CropForm';
@@ -176,6 +178,8 @@ export const AdminContentManager: React.FC = () => {
     adminFetchMemberPlaceStamps,
     adminRevokeVisitStamp,
     showToast,
+    lang,
+    t,
   } = useApp();
 
   const availableSections = useMemo(() => {
@@ -487,6 +491,9 @@ export const AdminContentManager: React.FC = () => {
                           ...(isValidIraqCoords(editingCafe.lat, editingCafe.lng)
                             ? { lat: Number(editingCafe.lat), lng: Number(editingCafe.lng) }
                             : {}),
+                          features: editingCafe.features || [],
+                          smoking: editingCafe.smoking,
+                          hours: hasAnyCafeHours(editingCafe.hours) ? editingCafe.hours : undefined,
                         });
                         setBusyId(null);
                         if (ok) setEditingCafe(null);
@@ -703,6 +710,30 @@ export const AdminContentManager: React.FC = () => {
                         onChange={(c) => setEditingCafe({ ...editingCafe, lat: c.lat, lng: c.lng })}
                         label="تعديل موقع الكافيه على الخريطة"
                       />
+
+                      <div className="p-3 rounded-xl bg-[#F6EDE0]/50 border border-[#E6D8C6] space-y-2">
+                        <div className="text-xs font-bold text-[#8E1B1B]">
+                          {t.cafeFeatures.sectionTitle}
+                        </div>
+                        <CafeFeaturesEditor
+                          value={{
+                            features: editingCafe.features || [],
+                            smoking: editingCafe.smoking,
+                            hours: editingCafe.hours || [...EMPTY_CAFE_HOURS],
+                          }}
+                          onChange={(next) =>
+                            setEditingCafe({
+                              ...editingCafe,
+                              features: next.features,
+                              smoking: next.smoking || undefined,
+                              hours: hasAnyCafeHours(next.hours) ? next.hours : undefined,
+                            })
+                          }
+                          lang={lang}
+                          tFeatures={t.cafeFeatures}
+                        />
+                      </div>
+
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"

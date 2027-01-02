@@ -439,6 +439,82 @@ export interface Translations {
     memberInviteSuffix: string;
     noMemberMatch: string;
     alreadyInTeam: string;
+    actionError: string;
+    addedMyselfToast: string;
+  };
+  cafeFeatures: {
+    sectionTitle: string;
+    editButton: string;
+    saveButton: string;
+    savedToast: string;
+    saveError: string;
+    emptyState: string;
+    smokingTitle: string;
+    smokingUnset: string;
+    hoursTitle: string;
+    copyToAllDays: string;
+    openNow: string;
+    closedNow: string;
+    open24h: string;
+    closedDay: string;
+    unsetDay: string;
+    customHours: string;
+    fromLabel: string;
+    toLabel: string;
+    claimUnclaimedPrompt: string;
+    searchPlaceholder: string;
+    allFiltersButton: string;
+    clearAllButton: string;
+    clearFiltersButton: string;
+    showResultsPrefix: string;
+    showResultsSuffix: string;
+    noFilterMatches: string;
+    quickOpenNow: string;
+    quickNoSmoking: string;
+  };
+  cafeMenu: {
+    menuButton: string;
+    qrButton: string;
+    pageTitlePrefix: string;
+    emptyVisitor: string;
+    addMenuButton: string;
+    editMenuButton: string;
+    loadError: string;
+    searchPlaceholder: string;
+    allSections: string;
+    soldOutBadge: string;
+    availableToggle: string;
+    soldOutToggle: string;
+    previewButton: string;
+    backToEditButton: string;
+    saveButton: string;
+    savingButton: string;
+    savedToast: string;
+    saveError: string;
+    conflictTitle: string;
+    conflictBody: string;
+    conflictReloadButton: string;
+    conflictOverwriteButton: string;
+    unsavedTitle: string;
+    unsavedStayButton: string;
+    unsavedLeaveButton: string;
+    sectionsTitle: string;
+    addSectionButton: string;
+    sectionNamePlaceholder: string;
+    itemsTitle: string;
+    addItemButton: string;
+    itemNamePlaceholder: string;
+    itemDescPlaceholder: string;
+    itemPricePlaceholder: string;
+    itemPhotoButton: string;
+    removePhotoButton: string;
+    qrModalTitle: string;
+    qrModalHint: string;
+    qrDownloadButton: string;
+    qrDownloadedToast: string;
+    noSearchMatches: string;
+    backToCafeButton: string;
+    currencySuffix: string;
   };
 }
 
@@ -886,6 +962,82 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       memberInviteSuffix: 'يدعوك للانضمام كـ',
       noMemberMatch: 'لم يتم العثور على عضو مطابق',
       alreadyInTeam: 'هذا العضو مضاف أو لديه دعوة حالية',
+      actionError: 'تعذّر تنفيذ العملية، حاول مرة ثانية',
+      addedMyselfToast: 'تمت إضافتك إلى الفريق',
+    },
+    cafeFeatures: {
+      sectionTitle: 'مميزات الكافيه وساعات الدوام',
+      editButton: 'تعديل المميزات والدوام',
+      saveButton: 'حفظ المميزات والدوام',
+      savedToast: 'تم حفظ مميزات الكافيه بنجاح',
+      saveError: 'تعذّر حفظ المميزات، حاول مرة ثانية',
+      emptyState: 'لم تُحدد مميزات هذا الكافيه بعد',
+      smokingTitle: 'سياسة التدخين',
+      smokingUnset: 'غير محدد',
+      hoursTitle: 'ساعات الدوام',
+      copyToAllDays: 'نسخ الوقت لكل الأيام',
+      openNow: 'مفتوح الآن',
+      closedNow: 'مغلق الآن',
+      open24h: 'مفتوح 24 ساعة',
+      closedDay: 'مغلق',
+      unsetDay: 'غير محدد',
+      customHours: 'أوقات محددة',
+      fromLabel: 'من',
+      toLabel: 'إلى',
+      claimUnclaimedPrompt: 'هل أنت صاحب الكافيه؟ استلم الصفحة وأضف المعلومات',
+      searchPlaceholder: 'ابحث باسم الكافيه أو المنطقة أو المحافظة...',
+      allFiltersButton: 'كل الفلاتر',
+      clearAllButton: 'مسح الكل',
+      clearFiltersButton: 'مسح الفلاتر',
+      showResultsPrefix: 'عرض',
+      showResultsSuffix: 'كافيه',
+      noFilterMatches: 'ماكو كافيه مطابق حالياً، بعض الكافيهات لم تحدد مميزاتها بعد',
+      quickOpenNow: 'مفتوح الآن',
+      quickNoSmoking: 'بدون تدخين',
+    },
+    cafeMenu: {
+      menuButton: 'المنيو',
+      qrButton: 'QR المنيو',
+      pageTitlePrefix: 'منيو',
+      emptyVisitor: 'لم يُضف المنيو بعد',
+      addMenuButton: 'أضف المنيو',
+      editMenuButton: 'تعديل المنيو',
+      loadError: 'تعذّر تحميل المنيو، حاول مرة ثانية',
+      searchPlaceholder: 'ابحث في المنيو...',
+      allSections: 'الكل',
+      soldOutBadge: 'نفد حالياً',
+      availableToggle: 'متوفر',
+      soldOutToggle: 'نفد',
+      previewButton: 'معاينة',
+      backToEditButton: 'العودة للتعديل',
+      saveButton: 'حفظ المنيو',
+      savingButton: 'جارٍ الحفظ...',
+      savedToast: 'تم حفظ المنيو بنجاح',
+      saveError: 'تعذّر حفظ المنيو، حاول مرة ثانية',
+      conflictTitle: 'تغيّر المنيو من جهاز آخر',
+      conflictBody: 'تم تعديل هذا المنيو من جهاز آخر بعد فتح المحرر. يمكنك إعادة تحميل النسخة الأحدث أو حفظ نسختك فوقها.',
+      conflictReloadButton: 'إعادة تحميل النسخة الأحدث',
+      conflictOverwriteButton: 'حفظ نسختي',
+      unsavedTitle: 'لديك تعديلات غير محفوظة في المنيو. هل تريد الخروج بدون حفظ؟',
+      unsavedStayButton: 'البقاء في المحرر',
+      unsavedLeaveButton: 'الخروج بدون حفظ',
+      sectionsTitle: 'الأقسام',
+      addSectionButton: 'إضافة قسم',
+      sectionNamePlaceholder: 'اسم القسم (مثال: قهوة مختصة)',
+      itemsTitle: 'المواد',
+      addItemButton: 'إضافة مادة',
+      itemNamePlaceholder: 'اسم المادة (2–80 حرفاً)',
+      itemDescPlaceholder: 'وصف مختصر (اختياري، حتى 200 حرف)',
+      itemPricePlaceholder: 'السعر بالدينار العراقي',
+      itemPhotoButton: 'إضافة صورة',
+      removePhotoButton: 'حذف الصورة',
+      qrModalTitle: 'QR المنيو للطباعة',
+      qrModalHint: 'اطبع هذا الرمز وضعه على الطاولات لفتح المنيو مباشرة بدون تسجيل دخول. هذا الرمز منفصل عن رمز ختم الزيارة.',
+      qrDownloadButton: 'تنزيل صورة للطباعة (PNG)',
+      qrDownloadedToast: 'تم تنزيل صورة QR المنيو للطباعة',
+      noSearchMatches: 'لا توجد مواد مطابقة لبحثك',
+      backToCafeButton: 'العودة لصفحة الكافيه',
+      currencySuffix: 'د.ع',
     },
   },
   ku: {
@@ -1331,6 +1483,82 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       memberInviteSuffix: 'بانگهێشتت دەکات وەک',
       noMemberMatch: 'هیچ ئەندامێکی گونجاو نەدۆزرایەوە',
       alreadyInTeam: 'ئەم ئەندامە پێشتر زیادکراوە یان بانگهێشتی هەیە',
+      actionError: 'نەتوانرا کردارەکە جێبەجێ بکرێت، دووبارە هەوڵبدەوە',
+      addedMyselfToast: 'بە سەرکەوتوویی زیادکرای بۆ تیمەکە',
+    },
+    cafeFeatures: {
+      sectionTitle: 'تایبەتمەندییەکانی کافێ و کاتی کارکردن',
+      editButton: 'دەستکاریکردنی تایبەتمەندی و کات',
+      saveButton: 'پاشەکەوتکردن',
+      savedToast: 'تایبەتمەندییەکانی کافێ پاشەکەوت کران',
+      saveError: 'نەتوانرا تایبەتمەندییەکان پاشەکەوت بکرێن',
+      emptyState: 'تا ئێستا تایبەتمەندییەکانی ئەم کافێیە دیاری نەکراون',
+      smokingTitle: 'سیاسەتی جگەرەکێشان',
+      smokingUnset: 'دیاری نەکراوە',
+      hoursTitle: 'کاتی کارکردن',
+      copyToAllDays: 'کۆپیکردنی کات بۆ هەموو ڕۆژەکان',
+      openNow: 'ئێستا کراوەیە',
+      closedNow: 'ئێستا داخراوە',
+      open24h: '٢٤ کاتژمێر کراوەیە',
+      closedDay: 'داخراوە',
+      unsetDay: 'دیاری نەکراوە',
+      customHours: 'کاتی دیاریکراو',
+      fromLabel: 'لە',
+      toLabel: 'تا',
+      claimUnclaimedPrompt: 'خاوەنی ئەم کافێیەیت؟ پەڕەکە وەربگرە و زانیارییەکان زیاد بکە',
+      searchPlaceholder: 'گەڕان بە ناوی کافێ یان گەڕەک یان پارێزگا...',
+      allFiltersButton: 'هەموو فلتەرەکان',
+      clearAllButton: 'سڕینەوەی هەمووی',
+      clearFiltersButton: 'سڕینەوەی فلتەرەکان',
+      showResultsPrefix: 'پیشاندانی',
+      showResultsSuffix: 'کافێ',
+      noFilterMatches: 'هیچ کافێیەکی گونجاو نییە ئێستا، هەندێک کافێ هێشتا تایبەتمەندییەکانیان دیاری نەکردووە',
+      quickOpenNow: 'ئێستا کراوەیە',
+      quickNoSmoking: 'بێ جگەرەکێشان',
+    },
+    cafeMenu: {
+      menuButton: 'مینیو',
+      qrButton: 'QR مینیو',
+      pageTitlePrefix: 'مینیوی',
+      emptyVisitor: 'مینیو هێشتا زیاد نەکراوە',
+      addMenuButton: 'زیادکردنی مینیو',
+      editMenuButton: 'دەستکاریکردنی مینیو',
+      loadError: 'نەتوانرا مینیو باربکرێت، دووبارە هەوڵبدەوە',
+      searchPlaceholder: 'گەڕان لە مینیو...',
+      allSections: 'هەمووی',
+      soldOutBadge: 'تەواوبووە',
+      availableToggle: 'بەردەستە',
+      soldOutToggle: 'تەواوبووە',
+      previewButton: 'پێشبینین',
+      backToEditButton: 'گەڕانەوە بۆ دەستکاری',
+      saveButton: 'پاشەکەوتکردنی مینیو',
+      savingButton: 'پاشەکەوت دەکرێت...',
+      savedToast: 'مینیو بە سەرکەوتوویی پاشەکەوت کرا',
+      saveError: 'نەتوانرا مینیو پاشەکەوت بکرێت، دووبارە هەوڵبدەوە',
+      conflictTitle: 'مینیو لە ئامێرێکی ترەوە گۆڕدراوە',
+      conflictBody: 'ئەم مینیوە دوای کردنەوەی دەستکاریکەر لە ئامێرێکی ترەوە دەستکاری کراوە. دەتوانیت نوێترین وەشان باربکەیتەوە یان وەشانی خۆت پاشەکەوت بکەیت.',
+      conflictReloadButton: 'بارکردنەوەی نوێترین وەشان',
+      conflictOverwriteButton: 'پاشەکەوتکردنی وەشانەکەم',
+      unsavedTitle: 'دەستکاری پاشەکەوتنەکراوت هەیە. دڵنیایت لە دەرچوون بێ پاشەکەوت؟',
+      unsavedStayButton: 'مانەوە',
+      unsavedLeaveButton: 'دەرچوون بێ پاشەکەوت',
+      sectionsTitle: 'بەشەکان',
+      addSectionButton: 'زیادکردنی بەش',
+      sectionNamePlaceholder: 'ناوی بەش (نموونە: قاوەی تایبەت)',
+      itemsTitle: 'بابەتەکان',
+      addItemButton: 'زیادکردنی بابەت',
+      itemNamePlaceholder: 'ناوی بابەت (٢–٨٠ پیت)',
+      itemDescPlaceholder: 'وەسفی کورت (ئارەزوومەندانە، تا ٢٠٠ پیت)',
+      itemPricePlaceholder: 'نرخ بە دیناری عێراقی',
+      itemPhotoButton: 'زیادکردنی وێنە',
+      removePhotoButton: 'سڕینەوەی وێنە',
+      qrModalTitle: 'QR مینیو بۆ چاپکردن',
+      qrModalHint: 'ئەم کۆدە چاپ بکە و لەسەر مێزەکان دایبنێ بۆ کردنەوەی مینیو بێ چوونەژوورەوە. ئەم کۆدە جیاوازە لە کۆدی مۆری سەردان.',
+      qrDownloadButton: 'داگرتنی وێنە بۆ چاپکردن (PNG)',
+      qrDownloadedToast: 'وێنەی QR مینیو داگیرا',
+      noSearchMatches: 'هیچ بابەتێکی گونجاو نەدۆزرایەوە',
+      backToCafeButton: 'گەڕانەوە بۆ پەڕەی کافێ',
+      currencySuffix: 'د.ع',
     },
   },
   en: {
@@ -1776,6 +2004,82 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       memberInviteSuffix: 'invites you to join as',
       noMemberMatch: 'No matching member found',
       alreadyInTeam: 'This member is already on the team or has an existing invite',
+      actionError: 'Could not complete the action, please try again',
+      addedMyselfToast: 'You have been added to the team',
+    },
+    cafeFeatures: {
+      sectionTitle: 'Cafe Features & Opening Hours',
+      editButton: 'Edit Features & Hours',
+      saveButton: 'Save Features & Hours',
+      savedToast: 'Cafe features saved successfully',
+      saveError: 'Could not save features, please try again',
+      emptyState: 'Features have not been added for this cafe yet',
+      smokingTitle: 'Smoking Policy',
+      smokingUnset: 'Not specified',
+      hoursTitle: 'Opening Hours',
+      copyToAllDays: 'Copy time to all days',
+      openNow: 'Open Now',
+      closedNow: 'Closed Now',
+      open24h: 'Open 24h',
+      closedDay: 'Closed',
+      unsetDay: 'Not set',
+      customHours: 'Custom hours',
+      fromLabel: 'From',
+      toLabel: 'To',
+      claimUnclaimedPrompt: 'Are you the cafe owner? Claim this page and add details',
+      searchPlaceholder: 'Search by cafe name, neighborhood, or governorate...',
+      allFiltersButton: 'All Filters',
+      clearAllButton: 'Clear All',
+      clearFiltersButton: 'Clear Filters',
+      showResultsPrefix: 'Show',
+      showResultsSuffix: 'cafes',
+      noFilterMatches: 'No matching cafes right now — some cafes have not set their features yet',
+      quickOpenNow: 'Open Now',
+      quickNoSmoking: 'No Smoking',
+    },
+    cafeMenu: {
+      menuButton: 'Menu',
+      qrButton: 'Menu QR',
+      pageTitlePrefix: 'Menu —',
+      emptyVisitor: 'No menu has been added yet',
+      addMenuButton: 'Add Menu',
+      editMenuButton: 'Edit Menu',
+      loadError: 'Could not load the menu, please try again',
+      searchPlaceholder: 'Search the menu...',
+      allSections: 'All',
+      soldOutBadge: 'Sold Out',
+      availableToggle: 'Available',
+      soldOutToggle: 'Sold Out',
+      previewButton: 'Preview',
+      backToEditButton: 'Back to Edit',
+      saveButton: 'Save Menu',
+      savingButton: 'Saving...',
+      savedToast: 'Menu saved successfully',
+      saveError: 'Could not save the menu, please try again',
+      conflictTitle: 'Menu changed on another device',
+      conflictBody: 'This menu was updated from another device after you opened the editor. Reload the latest version or overwrite it with yours.',
+      conflictReloadButton: 'Reload Latest Version',
+      conflictOverwriteButton: 'Save My Version',
+      unsavedTitle: 'You have unsaved menu changes. Leave without saving?',
+      unsavedStayButton: 'Stay in Editor',
+      unsavedLeaveButton: 'Leave Without Saving',
+      sectionsTitle: 'Sections',
+      addSectionButton: 'Add Section',
+      sectionNamePlaceholder: 'Section name (e.g. Specialty Coffee)',
+      itemsTitle: 'Items',
+      addItemButton: 'Add Item',
+      itemNamePlaceholder: 'Item name (2–80 chars)',
+      itemDescPlaceholder: 'Short description (optional, up to 200 chars)',
+      itemPricePlaceholder: 'Price in IQD',
+      itemPhotoButton: 'Add Photo',
+      removePhotoButton: 'Remove Photo',
+      qrModalTitle: 'Printable Menu QR',
+      qrModalHint: 'Print this QR code for tables so guests can open the menu directly without signing in. This QR is completely separate from the visit stamp QR.',
+      qrDownloadButton: 'Download Printable PNG',
+      qrDownloadedToast: 'Printable Menu QR image downloaded',
+      noSearchMatches: 'No matching menu items found',
+      backToCafeButton: 'Back to Cafe Page',
+      currencySuffix: 'IQD',
     },
   },
 };
