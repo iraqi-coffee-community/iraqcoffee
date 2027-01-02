@@ -451,6 +451,73 @@ export interface CafeMenu {
   updatedAtMs: number;
 }
 
+export type CafeOpsLogType =
+  | 'opening'
+  | 'closing'
+  | 'dialin'
+  | 'temps_water'
+  | 'cleaning_weekly'
+  | 'cleaning_monthly'
+  | 'waste';
+
+export interface CafeOpsConfig {
+  cafeId: string;
+  startedByUid: string;
+  startedAt: string;
+  startedAtMs: number;
+  trialEndsAt: string;
+  trialEndsAtMs: number;
+  subscriptionEndsAt?: string;
+  subscriptionEndsAtMs?: number;
+  updatedAt: string;
+  updatedAtMs: number;
+}
+
+export interface CafeOpsLog {
+  id: string;
+  type: CafeOpsLogType;
+  dayNumber: number;
+  byUid: string;
+  byName: string;
+  data: Record<string, unknown>;
+  note?: string;
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export interface CafeOpsShift {
+  id: string;
+  memberUid: string;
+  dayNumber: number;
+  start: string;
+  end: string;
+  note?: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CafeOpsAttendance {
+  id: string;
+  memberUid: string;
+  dayNumber: number;
+  inAt: string;
+  inAtMs: number;
+  outAt?: string;
+  outAtMs?: number;
+  correctedByUid?: string;
+  correctedAt?: string;
+}
+
+export interface CafeOpsStaffNote {
+  id: string;
+  memberUid: string;
+  text: string;
+  byUid: string;
+  createdAt: string;
+  createdAtMs: number;
+}
+
 export interface Cafe {
   id: string;
   name: string;
@@ -806,7 +873,7 @@ export type ScreenRoute =
   | { name: 'tools'; subTab?: 'ratio' | 'cost' | 'timer' | 'dialin' | 'water' | 'mybeans'; recipeId?: string }
   | { name: 'roasteries'; roasteryId?: string; cropId?: string }
   | { name: 'market' }
-  | { name: 'cafes'; cafeId?: string; subView?: 'menu' }
+  | { name: 'cafes'; cafeId?: string; subView?: 'menu' | 'ops' }
   | { name: 'favorites' }
   | { name: 'suppliers'; supplierId?: string }
   | { name: 'consultations' }

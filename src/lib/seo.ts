@@ -150,6 +150,16 @@ export function buildPageSeo(
   const canonicalPath = path === '/' ? '/' : path.split('?')[0];
   const canonical = `${CANONICAL_ORIGIN}${canonicalPath}`;
 
+  if (route.name === 'cafes' && route.subView === 'ops') {
+    const cafe = route.cafeId && options.cafes ? options.cafes.find((c) => c.id === route.cafeId) : undefined;
+    return {
+      title: cafe ? `الجودة والشفتات — ${cafe.name} | ${siteName}` : `الجودة والشفتات | ${siteName}`,
+      description: 'صفحة متابعة الجودة والشفتات والحضور الخاصة بفريق الكافيه.',
+      canonical,
+      robots: 'noindex, nofollow',
+    };
+  }
+
   if (route.name === 'cafes' && route.cafeId && options.cafes) {
     const cafe = options.cafes.find((c) => c.id === route.cafeId);
     if (cafe) {

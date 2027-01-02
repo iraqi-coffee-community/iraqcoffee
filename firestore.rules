@@ -469,6 +469,55 @@ service cloud.firestore {
       );
     }
 
+    // === Cafe quality & shifts (cafe_ops) ===
+    function isActiveCafeTeamMember(cafeId, uid) {
+      let p = /databases/$(database)/documents/cafe_team/$(cafeId + '_' + uid);
+      return exists(p) && get(p).data.status == 'active';
+    }
+
+    // Free 92 days from activation, then a subscription date set by the super admin only
+    function isCafeOpsWritable(cafeId) {
+      let p = /databases/$(database)/documents/cafe_ops/$(cafeId);
+      let o = get(p).data;
+      return o.trialEndsAt > request.time
+        || ('subscriptionEndsAt' in o && o.subscriptionEndsAt > request.time);
+    }
+
+    // Baghdad (UTC+3) day number, same as the client: floor((ms + 3h) / 24h)
+    function opsToday() {
+      return int((request.time.toMillis() + 10800000) / 86400000);
+    }
+
+    function isValidOpsClock(v) {
+      return v is string && v.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidOpsLog(data) {
+      return data.keys().hasOnly(['type', 'dayNumber', 'byUid', 'byName', 'data', 'note', 'createdAt'])
+        && data.keys().hasAll(['type', 'dayNumber', 'byUid', 'byName', 'data', 'createdAt'])
+        && data.type in ['opening', 'closing', 'dialin', 'temps_water', 'cleaning_weekly', 'cleaning_monthly', 'waste']
+        && data.dayNumber is int
+        && data.dayNumber <= opsToday() && data.dayNumber >= opsToday() - 1
+        && data.byUid == request.auth.uid
+        && isValidString(data.byName, 2, 100)
+        && data.data is map && data.data.keys().size() <= 40
+        && isValidOptionalString(data, 'note', 500)
+        && data.createdAt == request.time;
+    }
+
+    function isValidOpsShift(data) {
+      return data.keys().hasOnly(['memberUid', 'dayNumber', 'start', 'end', 'note', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['memberUid', 'dayNumber', 'start', 'end', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.memberUid)
+        && data.dayNumber is int
+        && data.dayNumber >= opsToday() - 31 && data.dayNumber <= opsToday() + 62
+        && isValidOpsClock(data.start)
+        && isValidOpsClock(data.end)
+        && data.start != data.end
+        && isValidOptionalString(data, 'note', 200)
+        && data.updatedAt == request.time;
+    }
+
     // Cafe team membership: document id == cafeId + '_' + memberUid
     function isValidCafeTeamDoc(data) {
       return data.keys().hasOnly([
@@ -2162,6 +2211,133 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(ratingId) && (hasAdminPerm('manage_cafes') || isOwner(existing().memberUid));
+    }
+
+    // 10e. Cafe quality logs, shifts, attendance & staff notes.
+    // Private: owner/managers see everything; a team member sees only own records. Admins have no access to staff records.
+    match /cafe_ops/{cafeId} {
+      allow get: if isValidId(cafeId) && isVerifiedUser() && (
+        isCafeTeamLeader(cafeId, request.auth.uid)
+        || isActiveCafeTeamMember(cafeId, request.auth.uid)
+        || isSuperAdmin()
+      );
+      allow list: if isSuperAdmin();
+      // Activation: once per cafe; cannot be deleted or re-created by the owner (no trial reset)
+      allow create: if isValidId(cafeId)
+        && isVerifiedUser()
+        && incoming().keys().hasOnly(['cafeId', 'startedByUid', 'startedAt', 'trialEndsAt', 'updatedAt'])
+        && incoming().keys().hasAll(['cafeId', 'startedByUid', 'startedAt', 'trialEndsAt', 'updatedAt'])
+        && incoming().cafeId == cafeId
+        && incoming().startedByUid == request.auth.uid
+        && incoming().startedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().trialEndsAt is timestamp
+        && incoming().trialEndsAt > request.time
+        && incoming().trialEndsAt <= request.time + duration.value(92, 'd')
+        && isCafeTeamLeader(cafeId, request.auth.uid);
+      allow update: if isValidId(cafeId)
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionEndsAt', 'trialEndsAt', 'updatedAt'])
+        && incoming().trialEndsAt is timestamp
+        && (!('subscriptionEndsAt' in incoming()) || incoming().subscriptionEndsAt is timestamp)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /logs/{logId} {
+        allow get, list: if isVerifiedUser() && (
+          resource.data.byUid == request.auth.uid
+          || isCafeTeamLeader(cafeId, request.auth.uid)
+        );
+        allow create: if isValidId(logId)
+          && isVerifiedUser()
+          && isValidOpsLog(incoming())
+          && (isActiveCafeTeamMember(cafeId, request.auth.uid) || isCafeTeamLeader(cafeId, request.auth.uid))
+          && incoming().byName == get(/databases/$(database)/documents/members_public/$(request.auth.uid)).data.fullName
+          && isCafeOpsWritable(cafeId);
+        // Logs are never edited; a correction is a new log
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isCafeTeamLeader(cafeId, request.auth.uid);
+      }
+
+      match /shifts/{shiftId} {
+        allow get, list: if isVerifiedUser() && (
+          resource.data.memberUid == request.auth.uid
+          || isCafeTeamLeader(cafeId, request.auth.uid)
+        );
+        allow create: if isValidId(shiftId)
+          && isVerifiedUser()
+          && isValidOpsShift(incoming())
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && isCafeTeamLeader(cafeId, request.auth.uid)
+          && isActiveCafeTeamMember(cafeId, incoming().memberUid)
+          && isCafeOpsWritable(cafeId);
+        allow update: if isVerifiedUser()
+          && isValidOpsShift(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['dayNumber', 'start', 'end', 'note', 'updatedAt'])
+          && isCafeTeamLeader(cafeId, request.auth.uid)
+          && isCafeOpsWritable(cafeId);
+        allow delete: if isVerifiedUser() && isCafeTeamLeader(cafeId, request.auth.uid);
+      }
+
+      // Document id == dayNumber + '_' + memberUid: one check-in per member per day, server time only
+      match /attendance/{attendanceId} {
+        allow get, list: if isVerifiedUser() && (
+          resource.data.memberUid == request.auth.uid
+          || isCafeTeamLeader(cafeId, request.auth.uid)
+        );
+        allow create: if isVerifiedUser()
+          && incoming().keys().hasOnly(['memberUid', 'dayNumber', 'inAt'])
+          && incoming().keys().hasAll(['memberUid', 'dayNumber', 'inAt'])
+          && incoming().memberUid == request.auth.uid
+          && incoming().dayNumber == opsToday()
+          && attendanceId == string(incoming().dayNumber) + '_' + request.auth.uid
+          && incoming().inAt == request.time
+          && isActiveCafeTeamMember(cafeId, request.auth.uid)
+          && isCafeOpsWritable(cafeId);
+        allow update: if isVerifiedUser() && (
+          // Member checks out once (allowed even if the period ended meanwhile)
+          (
+            existing().memberUid == request.auth.uid
+            && !('outAt' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['outAt'])
+            && incoming().outAt == request.time
+            && request.time <= existing().inAt + duration.value(24, 'h')
+          )
+          // Owner/manager fixes a forgotten check-out; the fix is always signed
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['outAt', 'correctedByUid', 'correctedAt'])
+            && incoming().outAt is timestamp
+            && incoming().outAt > existing().inAt
+            && incoming().outAt <= existing().inAt + duration.value(24, 'h')
+            && incoming().outAt <= request.time
+            && incoming().correctedByUid == request.auth.uid
+            && incoming().correctedAt == request.time
+            && isCafeTeamLeader(cafeId, request.auth.uid)
+          )
+        );
+        allow delete: if false;
+      }
+
+      // Notes from the owner/manager about a member; the member can read own notes
+      match /staff_notes/{noteId} {
+        allow get, list: if isVerifiedUser() && (
+          resource.data.memberUid == request.auth.uid
+          || isCafeTeamLeader(cafeId, request.auth.uid)
+        );
+        allow create: if isValidId(noteId)
+          && isVerifiedUser()
+          && incoming().keys().hasOnly(['memberUid', 'text', 'byUid', 'createdAt'])
+          && incoming().keys().hasAll(['memberUid', 'text', 'byUid', 'createdAt'])
+          && isValidString(incoming().text, 2, 500)
+          && incoming().byUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && isCafeTeamLeader(cafeId, request.auth.uid)
+          && isActiveCafeTeamMember(cafeId, incoming().memberUid)
+          && isCafeOpsWritable(cafeId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isCafeTeamLeader(cafeId, request.auth.uid);
+      }
     }
 
     // 10d. Cafe menu (public read by cafe id; owner/manager or cafes admin writes)

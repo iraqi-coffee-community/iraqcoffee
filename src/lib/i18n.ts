@@ -403,6 +403,8 @@ export interface Translations {
     s3Body: string;
     s4Title: string;
     s4Body: string;
+    s5Title: string;
+    s5Body: string;
   };
   cafeTeam: {
     barTeamTitle: string;
@@ -515,6 +517,65 @@ export interface Translations {
     noSearchMatches: string;
     backToCafeButton: string;
     currencySuffix: string;
+  };
+  cafeOps: {
+    pageTitle: string;
+    openOpsButton: string;
+    teamOnlyMessage: string;
+    loadError: string;
+    actionError: string;
+    activateTitle: string;
+    activateDescription: string;
+    activateButton: string;
+    activatedToast: string;
+    notActivatedForStaff: string;
+    trialStatusLabel: string;
+    subscribedStatusLabel: string;
+    reminder14Days: string;
+    reminder3Days: string;
+    expiredMessage: string;
+    todayTabLabel: string;
+    monitorTabLabel: string;
+    attendanceCardTitle: string;
+    checkInButton: string;
+    checkOutButton: string;
+    checkedInToast: string;
+    checkedOutToast: string;
+    checkoutCorrectedBadge: string;
+    attendancePrivacyNote: string;
+    lastApprovedDialInOwn: string;
+    lastApprovedDialInCafe: string;
+    myLogsTodayTitle: string;
+    todayLogsTitle: string;
+    notDoneYet: string;
+    recordButton: string;
+    incompleteChecklistWarning: string;
+    submitAnywayButton: string;
+    fridgeTempAlert: string;
+    saveLogButton: string;
+    logSavedToast: string;
+    myUpcomingShiftsTitle: string;
+    noUpcomingShifts: string;
+    myStaffNotesTitle: string;
+    todaySummaryTitle: string;
+    missingLabel: string;
+    deletedToast: string;
+    weeklyShiftsTitle: string;
+    copyPrevWeekButton: string;
+    noPrevWeekShifts: string;
+    copiedPrevWeekToast: string;
+    shiftSavedToast: string;
+    attendanceComparisonTitle: string;
+    noCheckoutBadge: string;
+    fixCheckoutButton: string;
+    checkoutCorrectedToast: string;
+    weeklySummaryTitle: string;
+    staffNotesTitle: string;
+    staffNoteVisibilityHint: string;
+    noteSavedToast: string;
+    exportPrintTitle: string;
+    exportCsvButton: string;
+    printButton: string;
   };
 }
 
@@ -926,6 +987,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       s3Body: 'يمكنك الإبلاغ عن أي محتوى مخالف أو حظر أي مستخدم فوراً لإخفاء كافة منشوراته وتعليقاته وإعلاناته من حسابك.',
       s4Title: '4. الموقع الجغرافي (الأقرب لي):',
       s4Body: 'عند الضغط على زر «الأقرب لي» يُستخدم موقعك محلياً داخل متصفحك فقط لحساب المسافات وعرض أقرب الكافيهات والمجهّزين، ولا يتم حفظه في قاعدة البيانات أو إرساله لأي جهة.',
+      s5Title: '5. سجلات الجودة والشفتات لفريق الكافيه:',
+      s5Body: 'إذا كنت ضمن فريق كافيه، فإن سجلات الجودة والشفتات والحضور الخاصة بك يراها صاحب الكافيه ومدراؤه وأنت فقط.',
     },
     cafeTeam: {
       barTeamTitle: 'فريق البار',
@@ -948,7 +1011,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       inviteNotificationTitle: 'دعوة للانضمام إلى فريق كافيه',
       acceptButton: 'موافق',
       declineButton: 'رفض',
-      acceptPublicNote: 'إذا وافقت، يظهر اسمك وصورتك ودورك للجميع في صفحة الكافيه',
+      acceptPublicNote: 'إذا وافقت، يظهر اسمك وصورتك ودورك للجميع في صفحة الكافيه. وإذا فعّل الكافيه المتابعة، يرى صاحبه ومدراؤه سجلاتك وحضورك فيه.',
       worksAtPrefix: 'يعمل في',
       leaveTeamButton: 'مغادرة الفريق',
       confirmLeaveTeam: 'هل أنت متأكد من مغادرة فريق هذا الكافيه؟',
@@ -1038,6 +1101,65 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noSearchMatches: 'لا توجد مواد مطابقة لبحثك',
       backToCafeButton: 'العودة لصفحة الكافيه',
       currencySuffix: 'د.ع',
+    },
+    cafeOps: {
+      pageTitle: 'الجودة والشفتات',
+      openOpsButton: 'الجودة والشفتات',
+      teamOnlyMessage: 'هذه الصفحة خاصة بفريق الكافيه',
+      loadError: 'تعذّر تحميل بيانات الجودة والشفتات، حاول مرة ثانية',
+      actionError: 'تعذّر تنفيذ العملية، حاول مرة ثانية',
+      activateTitle: 'تفعيل الجودة والشفتات للكافيه',
+      activateDescription: 'سجلات الافتتاح والإغلاق ومعايرة الإسبريسو وحرارة الثلاجات والشفتات والحضور لفريق البار. أول 3 أشهر مجاناً عند التفعيل.',
+      activateButton: 'تفعيل مجاناً لمدة 3 أشهر',
+      activatedToast: 'تم تفعيل الجودة والشفتات بنجاح',
+      notActivatedForStaff: 'لم يفعّل صاحب الكافيه صفحة الجودة والشفتات بعد',
+      trialStatusLabel: 'الفترة المجانية',
+      subscribedStatusLabel: 'اشتراك مفعّل',
+      reminder14Days: 'اقترب انتهاء الفترة المجانية (أقل من 14 يوماً)',
+      reminder3Days: 'تنبيه: متبقي أقل من 3 أيام على انتهاء الفترة المجانية',
+      expiredMessage: 'انتهت الفترة المجانية. تواصل مع إدارة المجتمع لتفعيل الاشتراك',
+      todayTabLabel: 'اليوم',
+      monitorTabLabel: 'المتابعة',
+      attendanceCardTitle: 'تسجيل الحضور والانصراف',
+      checkInButton: 'تسجيل دخول الشفت',
+      checkOutButton: 'تسجيل خروج الشفت',
+      checkedInToast: 'تم تسجيل دخول الشفت',
+      checkedOutToast: 'تم تسجيل خروج الشفت',
+      checkoutCorrectedBadge: 'معدّل من الإدارة',
+      attendancePrivacyNote: 'يُسجَّل الوقت فقط، ولا نستخدم موقعك',
+      lastApprovedDialInOwn: 'آخر معايرة مسجّلة لك',
+      lastApprovedDialInCafe: 'آخر معايرة معتمدة للكافيه',
+      myLogsTodayTitle: 'سجلاتي اليوم',
+      todayLogsTitle: 'سجلات اليوم',
+      notDoneYet: 'لم يُسجَّل بعد',
+      recordButton: 'تسجيل',
+      incompleteChecklistWarning: 'بعض بنود القائمة غير مكتملة — يمكنك إكمالها أو الحفظ كما هي.',
+      submitAnywayButton: 'حفظ رغم النقص',
+      fridgeTempAlert: 'تنبيه: درجة حرارة الثلاجة أعلى من 5°م',
+      saveLogButton: 'حفظ السجل',
+      logSavedToast: 'تم حفظ السجل بنجاح',
+      myUpcomingShiftsTitle: 'شفتاتي القادمة',
+      noUpcomingShifts: 'لا توجد شفتات مسجلة لك خلال الأيام القادمة',
+      myStaffNotesTitle: 'ملاحظات الإدارة لك',
+      todaySummaryTitle: 'ملخص اليوم',
+      missingLabel: 'لم يُسجَّل اليوم:',
+      deletedToast: 'تم الحذف بنجاح',
+      weeklyShiftsTitle: 'جدول الشفتات الأسبوعي (السبت – الجمعة)',
+      copyPrevWeekButton: 'نسخ جدول الأسبوع السابق',
+      noPrevWeekShifts: 'لا توجد شفتات في الأسبوع السابق للنسخ',
+      copiedPrevWeekToast: 'تم نسخ جدول الأسبوع السابق',
+      shiftSavedToast: 'تمت إضافة الشفت بنجاح',
+      attendanceComparisonTitle: 'المجدول مقابل الحضور الفعلي',
+      noCheckoutBadge: 'لم يُسجَّل خروج',
+      fixCheckoutButton: 'تصحيح وقت الخروج',
+      checkoutCorrectedToast: 'تم تصحيح وقت الخروج بنجاح',
+      weeklySummaryTitle: 'ملخص الأسبوع لكل عضو',
+      staffNotesTitle: 'ملاحظات للفريق',
+      staffNoteVisibilityHint: 'العضو يقدر يقرأ هذه الملاحظة',
+      noteSavedToast: 'تم حفظ الملاحظة بنجاح',
+      exportPrintTitle: 'طباعة وتصدير السجلات',
+      exportCsvButton: 'تصدير CSV',
+      printButton: 'طباعة',
     },
   },
   ku: {
@@ -1447,6 +1569,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       s3Body: 'دەتوانیت سکاڵا لەسەر هەر ناوەڕۆکێکی نەشیاو بکەیت یان هەر بەکارهێنەرێک بلۆک بکەیت.',
       s4Title: '٤. شوێنی جوگرافی (نزیکترین لە منەوە):',
       s4Body: 'کاتی داگرتنی «نزیکترین لە منەوە»، شوێنەکەت تەنها لە ناو وێبگەڕەکەت بەکاردێت بۆ هەژمارکردنی دووری و لە بنکەدراوە پاشەکەوت ناکرێت.',
+      s5Title: '٥. تۆمارەکانی کوالێتی و شەفتەکانی تیمی کافێ:',
+      s5Body: 'ئەگەر لە تیمی کافێیەک بیت، تۆمارەکانی کوالێتی و شەفت و ئامادەبوونت تەنها لەلایەن خاوەنی کافێکە و بەڕێوەبەرەکانی و خۆتەوە دەبینرێن.',
     },
     cafeTeam: {
       barTeamTitle: 'تیمی بار',
@@ -1469,7 +1593,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       inviteNotificationTitle: 'بانگهێشت بۆ پەیوەندیکردن بە تیمی کافێ',
       acceptButton: 'ڕازیم',
       declineButton: 'ڕەتکردنەوە',
-      acceptPublicNote: 'ئەگەر ڕازی بیت، ناو و وێنە و ڕۆڵەکەت بۆ هەمووان لە پەڕەی کافێکە دەردەکەوێت',
+      acceptPublicNote: 'ئەگەر ڕازی بیت، ناو و وێنە و ڕۆڵەکەت بۆ هەمووان لە پەڕەی کافێکە دەردەکەوێت. ئەگەر کافێکە چاودێری چالاک بکات، خاوەنەکەی و بەڕێوەبەرەکانی تۆمار و ئامادەبوونت تێدا دەبینن.',
       worksAtPrefix: 'کار دەکات لە',
       leaveTeamButton: 'جێهێشتنی تیم',
       confirmLeaveTeam: 'دڵنیایت لە جێهێشتنی تیمی ئەم کافێیە؟',
@@ -1559,6 +1683,65 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noSearchMatches: 'هیچ بابەتێکی گونجاو نەدۆزرایەوە',
       backToCafeButton: 'گەڕانەوە بۆ پەڕەی کافێ',
       currencySuffix: 'د.ع',
+    },
+    cafeOps: {
+      pageTitle: 'کوالێتی و شەفتەکان',
+      openOpsButton: 'کوالێتی و شەفتەکان',
+      teamOnlyMessage: 'ئەم پەڕەیە تەنها تایبەتە بە تیمی کافێکە',
+      loadError: 'نەتوانرا داتای کوالێتی و شەفتەکان باربکرێت، دووبارە هەوڵبدەوە',
+      actionError: 'نەتوانرا کردارەکە جێبەجێ بکرێت، دووبارە هەوڵبدەوە',
+      activateTitle: 'چالاککردنی کوالێتی و شەفتەکان بۆ کافێکە',
+      activateDescription: 'تۆمارەکانی کردنەوە و داخستن، ڕێکخستنی ئێسپرێسۆ، پلەی گەرمی ساردکەرەوە، شەفت و ئامادەبوون بۆ تیمی بار. ٣ مانگی یەکەم بەخۆڕاییە.',
+      activateButton: 'چالاککردنی بەخۆڕایی بۆ ٣ مانگ',
+      activatedToast: 'کوالێتی و شەفتەکان بە سەرکەوتوویی چالاک کرا',
+      notActivatedForStaff: 'خاوەنی کافێکە هێشتا پەڕەی کوالێتی و شەفتەکانی چالاک نەکردووە',
+      trialStatusLabel: 'ماوەی خۆڕایی',
+      subscribedStatusLabel: 'بەشداریکردن چالاکە',
+      reminder14Days: 'ماوەی خۆڕایی نزیکەی کۆتایی هاتنە (کەمتر لە ١٤ ڕۆژ)',
+      reminder3Days: 'ئاگاداری: کەمتر لە ٣ ڕۆژ ماوە لە ماوەی خۆڕایی',
+      expiredMessage: 'ماوەی خۆڕایی تەواو بوو. پەیوەندی بە بەڕێوەبەرایەتی کۆمەڵگا بکە بۆ چالاککردنی بەشداریکردن',
+      todayTabLabel: 'ئەمڕۆ',
+      monitorTabLabel: 'چاودێری',
+      attendanceCardTitle: 'تۆمارکردنی هاتن و چوون',
+      checkInButton: 'تۆمارکردنی چوونەژوورەوەی شەفت',
+      checkOutButton: 'تۆمارکردنی دەرچوونی شەفت',
+      checkedInToast: 'چوونەژوورەوەی شەفت تۆمار کرا',
+      checkedOutToast: 'دەرچوونی شەفت تۆمار کرا',
+      checkoutCorrectedBadge: 'لەلایەن بەڕێوەبەرەوە چاککراوە',
+      attendancePrivacyNote: 'تەنها کات تۆمار دەکرێت و شوێنت بەکارناهێنین',
+      lastApprovedDialInOwn: 'دوا ڕێکخستنی تۆمارکراوی تۆ',
+      lastApprovedDialInCafe: 'دوا ڕێکخستنی پەسەندکراوی کافێکە',
+      myLogsTodayTitle: 'تۆمارەکانم ئەمڕۆ',
+      todayLogsTitle: 'تۆمارەکانی ئەمڕۆ',
+      notDoneYet: 'هێشتا تۆمار نەکراوە',
+      recordButton: 'تۆمارکردن',
+      incompleteChecklistWarning: 'هەندێک بڕگەی لیستەکە تەواو نەکراون — دەتوانیت تەواویان بکەیت یان وەک خۆی پاشەکەوتی بکەیت.',
+      submitAnywayButton: 'پاشەکەوتکردن لەگەڵ کەموکوڕی',
+      fridgeTempAlert: 'ئاگاداری: پلەی گەرمی ساردکەرەوە لە 5°C بەرزترە',
+      saveLogButton: 'پاشەکەوتکردنی تۆمار',
+      logSavedToast: 'تۆمارەکە بە سەرکەوتوویی پاشەکەوت کرا',
+      myUpcomingShiftsTitle: 'شەفتە داهاتووەکانم',
+      noUpcomingShifts: 'هیچ شەفتێک بۆ تۆ لە ڕۆژانی داهاتوودا تۆمار نەکراوە',
+      myStaffNotesTitle: 'تێبینییەکانی بەڕێوەبەر بۆ تۆ',
+      todaySummaryTitle: 'کورتەی ئەمڕۆ',
+      missingLabel: 'ئەمڕۆ تۆمار نەکراوە:',
+      deletedToast: 'بە سەرکەوتوویی سڕایەوە',
+      weeklyShiftsTitle: 'خشتەی شەفتی هەفتانە (شەممە – هەینی)',
+      copyPrevWeekButton: 'کۆپیکردنی هەفتەی پێشوو',
+      noPrevWeekShifts: 'هیچ شەفتێک لە هەفتەی پێشوودا نییە بۆ کۆپیکردن',
+      copiedPrevWeekToast: 'خشتەی هەفتەی پێشوو کۆپی کرا',
+      shiftSavedToast: 'شەفتەکە بە سەرکەوتوویی زیاد کرا',
+      attendanceComparisonTitle: 'خشتەکراو بەرامبەر ئامادەبوونی ڕاستەقینە',
+      noCheckoutBadge: 'دەرچوون تۆمار نەکراوە',
+      fixCheckoutButton: 'چاککردنی کاتی دەرچوون',
+      checkoutCorrectedToast: 'کاتی دەرچوون بە سەرکەوتوویی چاک کرا',
+      weeklySummaryTitle: 'کورتەی هەفتە بۆ هەر ئەندامێک',
+      staffNotesTitle: 'تێبینییەکان بۆ تیم',
+      staffNoteVisibilityHint: 'ئەندامەکە دەتوانێت ئەم تێبینییە بخوێنێتەوە',
+      noteSavedToast: 'تێبینییەکە بە سەرکەوتوویی پاشەکەوت کرا',
+      exportPrintTitle: 'چاپکردن و دەرهێنانی تۆمارەکان',
+      exportCsvButton: 'دەرهێنانی CSV',
+      printButton: 'چاپکردن',
     },
   },
   en: {
@@ -1968,6 +2151,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       s3Body: 'You can report inappropriate content or block any user immediately to hide all of their posts, comments, and listings from your account.',
       s4Title: '4. Geolocation (Nearest to Me):',
       s4Body: 'When tapping "Nearest to me", your location is used locally in your browser only to calculate distances and is never saved to the database or shared with any third party.',
+      s5Title: '5. Cafe Team Quality & Shifts Records:',
+      s5Body: 'If you are part of a cafe team, your quality logs, shifts, and attendance records are visible only to the cafe owner, its managers, and you.',
     },
     cafeTeam: {
       barTeamTitle: 'Bar Team',
@@ -1990,7 +2175,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       inviteNotificationTitle: 'Invitation to join a cafe team',
       acceptButton: 'Accept',
       declineButton: 'Decline',
-      acceptPublicNote: 'If you accept, your name, photo, and role will be shown publicly on the cafe page',
+      acceptPublicNote: 'If you accept, your name, photo, and role will be shown publicly on the cafe page. If the cafe enables quality & shifts tracking, its owner and managers can see your logs and attendance there.',
       worksAtPrefix: 'Works at',
       leaveTeamButton: 'Leave Team',
       confirmLeaveTeam: 'Are you sure you want to leave this cafe team?',
@@ -2080,6 +2265,65 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noSearchMatches: 'No matching menu items found',
       backToCafeButton: 'Back to Cafe Page',
       currencySuffix: 'IQD',
+    },
+    cafeOps: {
+      pageTitle: 'Quality & Shifts',
+      openOpsButton: 'Quality & Shifts',
+      teamOnlyMessage: 'This page is reserved for the cafe team',
+      loadError: 'Could not load quality & shifts data, please try again',
+      actionError: 'Could not complete the action, please try again',
+      activateTitle: 'Activate Quality & Shifts for this Cafe',
+      activateDescription: 'Opening & closing checklists, espresso dial-in, fridge temperatures, shifts, and attendance for your bar team. First 3 months free upon activation.',
+      activateButton: 'Activate Free for 3 Months',
+      activatedToast: 'Quality & Shifts activated successfully',
+      notActivatedForStaff: 'The cafe owner has not activated Quality & Shifts yet',
+      trialStatusLabel: 'Free trial',
+      subscribedStatusLabel: 'Active subscription',
+      reminder14Days: 'Free trial ending soon (less than 14 days left)',
+      reminder3Days: 'Reminder: less than 3 days left in free trial',
+      expiredMessage: 'The free trial has ended. Contact community management to activate a subscription',
+      todayTabLabel: 'Today',
+      monitorTabLabel: 'Monitor',
+      attendanceCardTitle: 'Shift Attendance',
+      checkInButton: 'Check In',
+      checkOutButton: 'Check Out',
+      checkedInToast: 'Shift check-in recorded',
+      checkedOutToast: 'Shift check-out recorded',
+      checkoutCorrectedBadge: 'Adjusted by management',
+      attendancePrivacyNote: 'Only the timestamp is recorded; we never use your location',
+      lastApprovedDialInOwn: 'Your last recorded dial-in',
+      lastApprovedDialInCafe: 'Last approved cafe dial-in',
+      myLogsTodayTitle: 'My Logs Today',
+      todayLogsTitle: "Today's Logs",
+      notDoneYet: 'Not recorded yet',
+      recordButton: 'Record',
+      incompleteChecklistWarning: 'Some checklist items are unchecked — you can complete them or save as is.',
+      submitAnywayButton: 'Save anyway',
+      fridgeTempAlert: 'Alert: Fridge temperature is above 5°C',
+      saveLogButton: 'Save Log',
+      logSavedToast: 'Log saved successfully',
+      myUpcomingShiftsTitle: 'My Upcoming Shifts',
+      noUpcomingShifts: 'No upcoming shifts scheduled for you',
+      myStaffNotesTitle: 'Management Notes for You',
+      todaySummaryTitle: "Today's Summary",
+      missingLabel: 'Missing today:',
+      deletedToast: 'Deleted successfully',
+      weeklyShiftsTitle: 'Weekly Shifts Schedule (Sat – Fri)',
+      copyPrevWeekButton: 'Copy Previous Week',
+      noPrevWeekShifts: 'No shifts in the previous week to copy',
+      copiedPrevWeekToast: 'Previous week schedule copied',
+      shiftSavedToast: 'Shift added successfully',
+      attendanceComparisonTitle: 'Scheduled vs Actual Attendance',
+      noCheckoutBadge: 'No check-out',
+      fixCheckoutButton: 'Fix Check-Out Time',
+      checkoutCorrectedToast: 'Check-out time corrected successfully',
+      weeklySummaryTitle: 'Weekly Summary per Member',
+      staffNotesTitle: 'Staff Notes',
+      staffNoteVisibilityHint: 'The team member can read this note',
+      noteSavedToast: 'Note saved successfully',
+      exportPrintTitle: 'Print & Export Records',
+      exportCsvButton: 'Export CSV',
+      printButton: 'Print',
     },
   },
 };

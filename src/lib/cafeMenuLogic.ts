@@ -257,10 +257,47 @@ export function filterCafeMenuItems(
   });
 }
 
+export const CAFE_MENU_RESYNC_OWN_SENTINEL = -1;
+
+/**
+ * Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic (۰-۹) digits to Western digits (0-9).
+ */
+export function normalizeArabicDigits(raw: string): string {
+  return (raw || '')
+    .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/[٫،]/g, '.');
+}
+
+/**
+ * Parses a price input string (supporting Arabic-Indic digits).
+ * Empty string returns null (caller must require explicit entry before saving).
+ */
+export function parseMenuPriceInput(raw: string): number | null {
+  const cleaned = normalizeArabicDigits(raw).replace(/[\s,]/g, '').trim();
+  if (!cleaned) return null;
+  if (!/^\d+$/.test(cleaned)) return Number.NaN;
+  const num = Number(cleaned);
+  return Number.isSafeInteger(num) ? num : Number.NaN;
+}
+
 export function hasCafeMenuConflict(
   expectedUpdatedAtMs: number | null,
-  remoteUpdatedAtMs: number | null
+  remoteUpdatedAtMs: number | null,
+  options?: { remoteUpdatedByUid?: string; currentUid?: string }
 ): boolean {
+  // Previous save succeeded on this device, but post-save re-read failed:
+  // If the remote doc was still last written by this same user, avoid a false self-conflict.
+  if (expectedUpdatedAtMs === CAFE_MENU_RESYNC_OWN_SENTINEL) {
+    if (
+      options?.currentUid &&
+      options?.remoteUpdatedByUid &&
+      options.remoteUpdatedByUid === options.currentUid
+    ) {
+      return false;
+    }
+    return remoteUpdatedAtMs !== null && remoteUpdatedAtMs > 0;
+  }
   if (expectedUpdatedAtMs === null) {
     return remoteUpdatedAtMs !== null && remoteUpdatedAtMs > 0;
   }

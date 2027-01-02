@@ -351,10 +351,12 @@ export function matchesCafeSearch(
 ): boolean {
   const q = normalizeCafeSearchText(rawQuery);
   if (!q) return true;
+  const tokens = q.split(' ').filter(Boolean);
+  if (tokens.length === 0) return true;
   const haystack = normalizeCafeSearchText(
     `${cafe.name || ''} ${cafe.neighborhood || ''} ${cafe.governorate || ''}`
   );
-  return haystack.includes(q);
+  return tokens.every((tok) => haystack.includes(tok));
 }
 
 export interface CafeFilterCriteria {
@@ -400,12 +402,15 @@ export function filterCafesByCriteria<T extends Pick<Cafe, 'name' | 'neighborhoo
   now: Date = new Date()
 ): T[] {
   const normalizedQuery = normalizeCafeSearchText(criteria.query);
+  const queryTokens = normalizedQuery ? normalizedQuery.split(' ').filter(Boolean) : [];
   return cafes.filter((cafe) => {
-    if (normalizedQuery) {
+    if (queryTokens.length > 0) {
       const haystack = normalizeCafeSearchText(
         `${cafe.name || ''} ${cafe.neighborhood || ''} ${cafe.governorate || ''}`
       );
-      if (!haystack.includes(normalizedQuery)) return false;
+      for (const tok of queryTokens) {
+        if (!haystack.includes(tok)) return false;
+      }
     }
 
     if (criteria.openNowOnly && !getCafeOpenStatus(cafe.hours, now).isOpen) {

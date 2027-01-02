@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { Download, QrCode, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
+import { CANONICAL_ORIGIN } from '../../lib/seo';
 import type { Cafe } from '../../types';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
 
@@ -18,8 +19,7 @@ export const CafeMenuQrModal: React.FC<CafeMenuQrModalProps> = ({ cafe, open, on
 
   useModalBackHandler(open, onClose, `cafe-menu-qr-${cafe.id}`);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://iraqicoffee.iq';
-  const menuUrl = `${origin}/cafes/${encodeURIComponent(cafe.id)}/menu`;
+  const menuUrl = `${CANONICAL_ORIGIN}/cafes/${encodeURIComponent(cafe.id)}/menu`;
 
   useEffect(() => {
     if (!open) return;

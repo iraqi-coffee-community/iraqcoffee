@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Accessibility,
   Baby,
@@ -350,10 +350,16 @@ export const CafeFeaturesSection: React.FC<CafeFeaturesSectionProps> = ({ cafe }
     return isCafeTeamLeaderForCafe(cafe, firebaseUser.uid);
   }, [cafe, firebaseUser, hasAdminPerm]);
 
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setClockNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const cleanFeatures = useMemo(() => sanitizeCafeFeatures(cafe.features), [cafe.features]);
   const cleanSmoking = useMemo(() => sanitizeCafeSmoking(cafe.smoking), [cafe.smoking]);
   const cleanHours = useMemo(() => sanitizeCafeHours(cafe.hours), [cafe.hours]);
-  const openStatus = useMemo(() => getCafeOpenStatus(cleanHours), [cleanHours]);
+  const openStatus = useMemo(() => getCafeOpenStatus(cleanHours, clockNow), [cleanHours, clockNow]);
   const hasInfo = hasAnyCafeFeaturesInfo({
     features: cleanFeatures,
     smoking: cleanSmoking,

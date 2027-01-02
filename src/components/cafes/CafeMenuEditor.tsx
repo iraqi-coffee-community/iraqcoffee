@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -23,6 +23,7 @@ import {
   MENU_DESC_MAX,
   MENU_NAME_MAX,
   moveArrayItem,
+  parseMenuPriceInput,
   sanitizeMenuPhotoUrl,
   validateCafeMenuForSave,
 } from '../../lib/cafeMenuLogic';
@@ -37,6 +38,22 @@ interface CafeMenuEditorProps {
   onCancel: () => void;
 }
 
+interface MenuItemDraft extends Omit<CafeMenuItem, 'priceIQD'> {
+  priceInput: string;
+}
+
+function toDraftItems(items: readonly CafeMenuItem[]): MenuItemDraft[] {
+  return items.map((it) => ({
+    id: it.id,
+    sectionId: it.sectionId,
+    name: it.name,
+    description: it.description,
+    priceInput: Number.isFinite(it.priceIQD) ? String(it.priceIQD) : '',
+    photo: it.photo,
+    available: it.available,
+  }));
+}
+
 export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
   cafe,
   initialMenu,
@@ -44,13 +61,13 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
   onReloadLatest,
   onCancel,
 }) => {
-  const { firebaseUser, showToast, t } = useApp();
+  const { firebaseUser, showToast, registerNavigationGuard, t } = useApp();
 
   const [sections, setSections] = useState<CafeMenuSection[]>(() =>
     initialMenu ? initialMenu.sections.map((s) => ({ ...s })) : []
   );
-  const [items, setItems] = useState<CafeMenuItem[]>(() =>
-    initialMenu ? initialMenu.items.map((it) => ({ ...it })) : []
+  const [items, setItems] = useState<MenuItemDraft[]>(() =>
+    initialMenu ? toDraftItems(initialMenu.items) : []
   );
   const [expectedUpdatedAtMs, setExpectedUpdatedAtMs] = useState<number | null>(
     initialMenu ? initialMenu.updatedAtMs : null
@@ -62,6 +79,12 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  const [pendingDeleteSectionId, setPendingDeleteSectionId] = useState<string | null>(null);
+
+  const pendingExitActionRef = useRef<(() => void) | null>(null);
+  const dirtyHistoryPushedRef = useRef(false);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
 
   // Browser tab-close protection when dirty
   useEffect(() => {
@@ -73,6 +96,106 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
+
+  // App-wide navigation guard (Back to cafe, Top back button, Bottom nav bar)
+  useEffect(() => {
+    if (!dirty) {
+      registerNavigationGuard(null);
+      return;
+    }
+    registerNavigationGuard((proceed) => {
+      if (!dirtyRef.current) return false;
+      pendingExitActionRef.current = proceed;
+      setConfirmExitOpen(true);
+      return true;
+    });
+    return () => {
+      registerNavigationGuard(null);
+    };
+  }, [dirty, registerNavigationGuard]);
+
+  // Hardware / Browser Back button protection when dirty
+  useEffect(() => {
+    if (!dirty) {
+      if (dirtyHistoryPushedRef.current) {
+        dirtyHistoryPushedRef.current = false;
+        if (window.history.state?.iqcMenuDirtyGuard) {
+          try {
+            window.history.back();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return;
+    }
+
+    if (!dirtyHistoryPushedRef.current) {
+      dirtyHistoryPushedRef.current = true;
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), iqcMenuDirtyGuard: true },
+          '',
+          window.location.href
+        );
+      } catch {
+        // ignore
+      }
+    }
+
+    const onPopState = () => {
+      if (!dirtyRef.current) return;
+      dirtyHistoryPushedRef.current = false;
+      pendingExitActionRef.current = () => {
+        onCancel();
+      };
+      setConfirmExitOpen(true);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [dirty, onCancel]);
+
+  const stayInEditor = useCallback(() => {
+    setConfirmExitOpen(false);
+    pendingExitActionRef.current = null;
+    if (dirtyRef.current && !dirtyHistoryPushedRef.current) {
+      dirtyHistoryPushedRef.current = true;
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), iqcMenuDirtyGuard: true },
+          '',
+          window.location.href
+        );
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const confirmLeaveWithoutSaving = useCallback(() => {
+    dirtyRef.current = false;
+    setDirty(false);
+    setConfirmExitOpen(false);
+    registerNavigationGuard(null);
+    const action = pendingExitActionRef.current || onCancel;
+    pendingExitActionRef.current = null;
+    if (dirtyHistoryPushedRef.current && window.history.state?.iqcMenuDirtyGuard) {
+      dirtyHistoryPushedRef.current = false;
+      try {
+        window.history.replaceState(
+          { ...(window.history.state || {}), iqcMenuDirtyGuard: undefined },
+          '',
+          window.location.href
+        );
+      } catch {
+        // ignore
+      }
+    }
+    action();
+  }, [onCancel, registerNavigationGuard]);
 
   const markDirty = () => {
     setDirty(true);
@@ -94,9 +217,10 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
     markDirty();
   };
 
-  const deleteSection = (id: string) => {
+  const confirmDeleteSection = (id: string) => {
     setSections((prev) => prev.filter((s) => s.id !== id));
     setItems((prev) => prev.filter((it) => it.sectionId !== id));
+    setPendingDeleteSectionId(null);
     markDirty();
   };
 
@@ -115,7 +239,7 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
         sectionId,
         name: '',
         description: '',
-        priceIQD: 0,
+        priceInput: '',
         photo: '',
         available: true,
       },
@@ -123,7 +247,7 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
     markDirty();
   };
 
-  const updateItem = (id: string, patch: Partial<CafeMenuItem>) => {
+  const updateItem = (id: string, patch: Partial<MenuItemDraft>) => {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
     markDirty();
   };
@@ -175,7 +299,35 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
 
   const performSave = async (forceOverwrite = false) => {
     if (!firebaseUser) return;
-    const check = validateCafeMenuForSave(sections, items);
+
+    // Validate explicit price entry for every item before full validation
+    const materializedItems: CafeMenuItem[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const draft = items[i];
+      const parsedPrice = parseMenuPriceInput(draft.priceInput);
+      const label = draft.name.trim() || `#${i + 1}`;
+      if (parsedPrice === null) {
+        setValidationError(`يرجى إدخال سعر «${label}» قبل الحفظ.`);
+        setPreviewMode(false);
+        return;
+      }
+      if (!Number.isInteger(parsedPrice)) {
+        setValidationError(`سعر «${label}» يجب أن يكون رقماً صحيحاً بين 0 و 1,000,000 د.ع.`);
+        setPreviewMode(false);
+        return;
+      }
+      materializedItems.push({
+        id: draft.id,
+        sectionId: draft.sectionId,
+        name: draft.name,
+        description: draft.description,
+        priceIQD: parsedPrice,
+        photo: draft.photo,
+        available: draft.available,
+      });
+    }
+
+    const check = validateCafeMenuForSave(sections, materializedItems);
     if (!check.ok) {
       setValidationError(check.error);
       setPreviewMode(false);
@@ -194,7 +346,9 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
         expectedUpdatedAtMs,
         forceOverwrite,
       });
+      dirtyRef.current = false;
       setDirty(false);
+      registerNavigationGuard(null);
       setExpectedUpdatedAtMs(saved.updatedAtMs);
       showToast(t.cafeMenu.savedToast);
       onSaved(saved);
@@ -217,14 +371,16 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
     setConflictOpen(false);
     if (latest) {
       setSections(latest.sections.map((s) => ({ ...s })));
-      setItems(latest.items.map((it) => ({ ...it })));
+      setItems(toDraftItems(latest.items));
       setExpectedUpdatedAtMs(latest.updatedAtMs);
+      dirtyRef.current = false;
       setDirty(false);
     }
   };
 
   const requestExit = () => {
     if (dirty) {
+      pendingExitActionRef.current = onCancel;
       setConfirmExitOpen(true);
       return;
     }
@@ -232,7 +388,7 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
   };
 
   const itemsBySection = useMemo(() => {
-    const map = new Map<string, CafeMenuItem[]>();
+    const map = new Map<string, MenuItemDraft[]>();
     for (const sec of sections) {
       map.set(sec.id, []);
     }
@@ -287,14 +443,14 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setConfirmExitOpen(false)}
+              onClick={stayInEditor}
               className="min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-bold"
             >
               {t.cafeMenu.unsavedStayButton}
             </button>
             <button
               type="button"
-              onClick={onCancel}
+              onClick={confirmLeaveWithoutSaving}
               className="min-h-[44px] px-4 rounded-xl border border-[#8E1B1B]/40 bg-white text-[#8E1B1B] text-xs font-bold"
             >
               {t.cafeMenu.unsavedLeaveButton}
@@ -365,6 +521,7 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
                 <div className="space-y-2.5">
                   {secItems.map((item) => {
                     const safePhoto = sanitizeMenuPhotoUrl(item.photo);
+                    const parsedPrice = parseMenuPriceInput(item.priceInput);
                     return (
                       <div
                         key={item.id}
@@ -385,7 +542,9 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
                               <bdi dir="auto">{item.name || '—'}</bdi>
                             </span>
                             <span className="text-xs font-bold text-[#8E1B1B] tabular-nums shrink-0">
-                              {formatMenuPriceIQD(item.priceIQD, t.cafeMenu.currencySuffix)}
+                              {parsedPrice !== null && Number.isInteger(parsedPrice)
+                                ? formatMenuPriceIQD(parsedPrice, t.cafeMenu.currencySuffix)
+                                : '—'}
                             </span>
                           </div>
                           {item.description && (
@@ -426,6 +585,7 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
 
           {sections.map((sec, secIdx) => {
             const secItems = itemsBySection.get(sec.id) || [];
+            const isConfirmingDelete = pendingDeleteSectionId === sec.id;
             return (
               <section
                 key={sec.id}
@@ -463,13 +623,41 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
                     <button
                       type="button"
                       aria-label="حذف القسم"
-                      onClick={() => deleteSection(sec.id)}
+                      onClick={() => setPendingDeleteSectionId(sec.id)}
                       className="min-w-[44px] min-h-[44px] rounded-xl border border-[#8E1B1B]/35 bg-white flex items-center justify-center text-[#8E1B1B]"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Section Delete Confirmation with item count */}
+                {isConfirmingDelete && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl bg-[#8E1B1B]/8 border border-[#8E1B1B]/30 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-xs font-bold text-[#8E1B1B]">
+                      {`حذف القسم و${secItems.length} مادة؟`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => confirmDeleteSection(sec.id)}
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
+                      >
+                        تأكيد الحذف
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteSectionId(null)}
+                        className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-white text-[#2A1A14] text-xs font-semibold"
+                      >
+                        {t.common.cancel}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Section Items */}
                 <div className="space-y-2.5">
@@ -490,21 +678,13 @@ export const CafeMenuEditor: React.FC<CafeMenuEditorProps> = ({
                             className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold text-[#2A1A14]"
                           />
                           <input
-                            type="number"
+                            type="text"
                             inputMode="numeric"
-                            min={0}
-                            max={1000000}
-                            step={250}
-                            value={Number.isFinite(item.priceIQD) ? item.priceIQD : 0}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              const parsed = raw === '' ? 0 : Math.trunc(Number(raw));
-                              updateItem(item.id, {
-                                priceIQD: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
-                              });
-                            }}
+                            dir="ltr"
+                            value={item.priceInput}
+                            onChange={(e) => updateItem(item.id, { priceInput: e.target.value })}
                             placeholder={t.cafeMenu.itemPricePlaceholder}
-                            className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-bold text-[#2A1A14] tabular-nums"
+                            className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-bold text-[#2A1A14] tabular-nums text-left"
                           />
                         </div>
 

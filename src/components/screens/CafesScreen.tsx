@@ -4,6 +4,7 @@ import {
   BadgeCheck,
   BookOpen,
   Briefcase,
+  ClipboardCheck,
   Clock,
   CreditCard,
   Eye,
@@ -78,6 +79,7 @@ import { CafeCard, hasRealCafePhoto } from '../cafes/CafeCard';
 import { CafeFeaturesSection } from '../cafes/CafeFeaturesSection';
 import { CafeMenuQrModal } from '../cafes/CafeMenuQrModal';
 import { CafeMenuView } from '../cafes/CafeMenuView';
+import { CafeOpsView } from '../cafes/CafeOpsView';
 import { CafesFilterBar } from '../cafes/CafesFilterBar';
 import { CafeTeamSection } from '../cafes/CafeTeamSection';
 import { MemberOffersSection } from '../cafes/MemberOffersSection';
@@ -87,6 +89,8 @@ import { VisitCheckInModal } from '../visits/VisitCheckInModal';
 import { PlaceQrCodeManager } from '../visits/PlaceQrCodeManager';
 import { useModalBackHandler } from '../../hooks/useModalBackHandler';
 import { buildVisitVerificationDocId } from '../../lib/visitCheckInLogic';
+import { isCafeTeamLeaderForCafe } from '../../lib/cafeTeamLogic';
+import { fetchOwnCafeTeamEntryInCloud } from '../../data/firebaseSync';
 import {
   buildCafeFiltersSearch,
   EMPTY_CAFE_FILTER_CRITERIA,
@@ -96,7 +100,7 @@ import {
   type CafeFilterCriteria,
 } from '../../lib/cafeFeaturesLogic';
 
-export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'menu' }> = ({
+export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'menu' | 'ops' }> = ({
   initialCafeId,
   initialSubView,
 }) => {
@@ -162,6 +166,12 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
     return getScreenFilter<CafeFilterCriteria>('cafes', 'criteria', EMPTY_CAFE_FILTER_CRITERIA);
   });
   const [menuQrModalOpen, setMenuQrModalOpen] = useState(false);
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const syncFiltersToUrl = (next: CafeFilterCriteria) => {
     if (typeof window === 'undefined' || selectedCafeId) return;
@@ -205,6 +215,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
   };
   const openCafe = (id: string) => navigate({ name: 'cafes', cafeId: id });
   const openCafeMenu = (id: string) => navigate({ name: 'cafes', cafeId: id, subView: 'menu' });
+  const openCafeOps = (id: string) => navigate({ name: 'cafes', cafeId: id, subView: 'ops' });
 
   // Register Cafe form state (zero fake defaults — 9.ج & 9.د)
   const [showRegisterForm, setShowRegisterForm] = useState(false);
@@ -375,7 +386,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
   // Apply search + features + smoking + open-now filters client-side (zero Firestore reads),
   // then compute weighted score & proximity sorting/radius
   const proximityData = useMemo(() => {
-    const featureFiltered = filterCafesByCriteria(govFilteredCafes, filterCriteria);
+    const featureFiltered = filterCafesByCriteria(govFilteredCafes, filterCriteria, clockNow);
     const enriched = featureFiltered
       .map((c) => ({
         cafe: c,
@@ -387,7 +398,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
       .sort((a, b) => b.stats.weightedScore - a.stats.weightedScore);
 
     return filterAndSortByProximity(enriched, userCoords, radiusKm);
-  }, [govFilteredCafes, filterCriteria, passportStamps, journalEntries, userCoords, radiusKm]);
+  }, [govFilteredCafes, filterCriteria, clockNow, passportStamps, journalEntries, userCoords, radiusKm]);
 
   const mapPlaces: RegisteredMapPlace[] = useMemo(() => {
     return proximityData.items.map(({ item: { cafe, stats, tried }, distanceLabel }) => {
@@ -451,11 +462,48 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
     }
   };
 
+  const [isActiveTeamMemberForSelectedCafe, setIsActiveTeamMemberForSelectedCafe] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const uid = firebaseUser?.uid || null;
+    if (!selectedCafe || selectedCafe.status !== 'approved' || !uid) {
+      setIsActiveTeamMemberForSelectedCafe(false);
+      return;
+    }
+    if (isCafeTeamLeaderForCafe(selectedCafe, uid)) {
+      setIsActiveTeamMemberForSelectedCafe(false);
+      return;
+    }
+    void fetchOwnCafeTeamEntryInCloud(selectedCafe.id, uid)
+      .then((entry) => {
+        if (!active) return;
+        setIsActiveTeamMemberForSelectedCafe(Boolean(entry && entry.status === 'active'));
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsActiveTeamMemberForSelectedCafe(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedCafe?.id, selectedCafe?.status, selectedCafe?.ownerMemberId, selectedCafe?.managers, firebaseUser?.uid]);
+
   if (selectedCafeId && !selectedCafe && publicLoading.cafes) {
     return (
       <div className="space-y-4">
         <PublicListSkeleton variant="cafes" count={3} />
       </div>
+    );
+  }
+
+  // ================= CAFE OPS PAGE (/cafes/:id/ops) =================
+  if (selectedCafe && initialSubView === 'ops') {
+    return (
+      <CafeOpsView
+        cafe={selectedCafe}
+        onBackToCafe={() => openCafe(selectedCafe.id)}
+      />
     );
   }
 
@@ -741,6 +789,17 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
                   >
                     <QrCode className="w-4 h-4 text-[#8E1B1B]" />
                     <span>{t.cafeMenu.qrButton}</span>
+                  </button>
+                )}
+                {isApprovedCafe && (isCafeOwnerOrManager || isActiveTeamMemberForSelectedCafe) && (
+                  <button
+                    type="button"
+                    data-testid="cafe-detail-ops-btn"
+                    onClick={() => openCafeOps(selectedCafe.id)}
+                    className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold border border-[#8E1B1B]/40 bg-[#FFFDF9] text-[#8E1B1B] hover:bg-[#8E1B1B]/10 inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ClipboardCheck className="w-4 h-4 shrink-0" />
+                    <span>{t.cafeOps.openOpsButton}</span>
                   </button>
                 )}
                 <button
@@ -2566,6 +2625,7 @@ export const CafesScreen: React.FC<{ initialCafeId?: string; initialSubView?: 'm
         filteredCount={proximityData.items.length}
         criteria={filterCriteria}
         onChangeCriteria={handleFilterCriteriaChange}
+        clockNow={clockNow}
       />
 
       {/* VIEW TOGGLE (MAP / LIST) + NEAREST TO ME + RADIUS FILTER */}

@@ -32,8 +32,8 @@ export function routeToPath(route: ScreenRoute): string {
       return '/roasteries';
     }
     case 'cafes':
-      if (route.cafeId && route.subView === 'menu') {
-        return `/cafes/${encodeURIComponent(route.cafeId)}/menu`;
+      if (route.cafeId && (route.subView === 'menu' || route.subView === 'ops')) {
+        return `/cafes/${encodeURIComponent(route.cafeId)}/${route.subView}`;
       }
       return route.cafeId ? `/cafes/${encodeURIComponent(route.cafeId)}` : '/cafes';
     case 'favorites':
@@ -121,6 +121,9 @@ export function pathToRoute(pathname: string, search = '', hash = ''): ScreenRou
       if (segments[2] === 'menu') {
         return { name: 'cafes', cafeId, subView: 'menu' };
       }
+      if (segments[2] === 'ops') {
+        return { name: 'cafes', cafeId, subView: 'ops' };
+      }
       return { name: 'cafes', cafeId };
     }
     case 'favorites':
@@ -171,7 +174,7 @@ export function getParentRoute(route: ScreenRoute): ScreenRoute | null {
       }
       return { name: 'home' };
     case 'cafes':
-      if (route.cafeId && route.subView === 'menu') {
+      if (route.cafeId && (route.subView === 'menu' || route.subView === 'ops')) {
         return { name: 'cafes', cafeId: route.cafeId };
       }
       if (route.cafeId) return { name: 'cafes' };
@@ -191,3 +194,42 @@ export function getParentRoute(route: ScreenRoute): ScreenRoute | null {
       return { name: 'home' };
   }
 }
+
+/**
+ * Computes the initial URL and clean `iqcPath` for `history.replaceState` on boot:
+ * - Preserves `window.location.search` for `/cafes` directory filter links (`?q=...&f=...`)
+ * - Preserves `?checkin_qr=...` on `/cafes/{id}` and `/roasteries/{id}` so QR deep links
+ *   open the check-in modal before the screen strips `checkin_qr` from the URL.
+ * - Always keeps `iqcPath` clean (`routeToPath(route)`) so Back navigation works reliably.
+ */
+export function buildInitialHistoryUrl(
+  route: ScreenRoute,
+  currentSearch = ''
+): { url: string; iqcPath: string } {
+  const cleanPath = routeToPath(route);
+  const rawSearch = (currentSearch || '').trim();
+  const normalizedSearch = rawSearch ? (rawSearch.startsWith('?') ? rawSearch : `?${rawSearch}`) : '';
+
+  if (!normalizedSearch) {
+    return { url: cleanPath, iqcPath: cleanPath };
+  }
+
+  // Cafes directory preserves filter/search query params (?q=..., ?f=..., ?open=1, ?nosmoke=1)
+  if (route.name === 'cafes' && !route.cafeId) {
+    return { url: `${cleanPath}${normalizedSearch}`, iqcPath: cleanPath };
+  }
+
+  // Cafe & Roastery detail pages preserve checkin_qr deep-link parameter until screen consumes & strips it
+  const isPlaceDetail =
+    (route.name === 'cafes' && Boolean(route.cafeId) && !route.subView) ||
+    (route.name === 'roasteries' && Boolean(route.roasteryId) && !route.cropId);
+  if (isPlaceDetail) {
+    const params = new URLSearchParams(normalizedSearch.slice(1));
+    if (params.has('checkin_qr')) {
+      return { url: `${cleanPath}${normalizedSearch}`, iqcPath: cleanPath };
+    }
+  }
+
+  return { url: cleanPath, iqcPath: cleanPath };
+}
+

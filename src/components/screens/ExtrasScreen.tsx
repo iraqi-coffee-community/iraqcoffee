@@ -1582,6 +1582,10 @@ export const PrivacyPolicyScreen: React.FC = () => {
           <strong className="text-[#8E1B1B] block mb-1">{t.privacy.s4Title}</strong>
           {t.privacy.s4Body}
         </div>
+        <div className="p-3.5 rounded-xl bg-[#F6EDE0]">
+          <strong className="text-[#8E1B1B] block mb-1">{t.privacy.s5Title}</strong>
+          {t.privacy.s5Body}
+        </div>
       </div>
     </article>
   );

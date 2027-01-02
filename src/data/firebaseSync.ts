@@ -70,9 +70,17 @@ import {
 import {
   buildCafeMenuWritePayload,
   CAFE_MENU_CONFLICT_ERROR_CODE,
+  CAFE_MENU_RESYNC_OWN_SENTINEL,
   hasCafeMenuConflict,
   sanitizeCafeMenuForRead,
 } from '../lib/cafeMenuLogic';
+import {
+  buildOpsAttendanceDocId,
+  buildOpsLogDocId,
+  buildOpsShiftDocId,
+  MS_PER_DAY,
+  OPS_TRIAL_DAYS,
+} from '../lib/cafeOpsLogic';
 import {
   ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
   LEGACY_IMAGE_MIGRATION_LIST_FILTERS,
@@ -93,6 +101,12 @@ import {
   CafeMenuItem,
   CafeMenuSection,
   CafeOffer,
+  CafeOpsAttendance,
+  CafeOpsConfig,
+  CafeOpsLog,
+  CafeOpsLogType,
+  CafeOpsShift,
+  CafeOpsStaffNote,
   CafePlan,
   CafeRating,
   CafeSmokingPolicy,
@@ -4725,13 +4739,19 @@ export async function saveCafeMenuInCloud(params: {
   try {
     await runTransaction(db, async (tx) => {
       const remoteSnap = await tx.get(menuRef);
-      const remoteMs = remoteSnap.exists()
-        ? parseFirestoreTimestampMs((remoteSnap.data() as Record<string, unknown>).updatedAt)
-        : null;
+      const remoteData = remoteSnap.exists() ? (remoteSnap.data() as Record<string, unknown>) : null;
+      const remoteMs = remoteData ? parseFirestoreTimestampMs(remoteData.updatedAt) : null;
+      const remoteUpdatedByUid =
+        remoteData && typeof remoteData.updatedByUid === 'string'
+          ? remoteData.updatedByUid.trim()
+          : undefined;
 
       if (
         !params.forceOverwrite &&
-        hasCafeMenuConflict(params.expectedUpdatedAtMs, remoteMs)
+        hasCafeMenuConflict(params.expectedUpdatedAtMs, remoteMs, {
+          remoteUpdatedByUid,
+          currentUid: params.updatedByUid.trim(),
+        })
       ) {
         throw new Error(CAFE_MENU_CONFLICT_ERROR_CODE);
       }
@@ -4746,24 +4766,30 @@ export async function saveCafeMenuInCloud(params: {
 
       tx.set(menuRef, payload);
     });
-
-    const refreshed = await fetchCafeMenuInCloud(safeId);
-    if (refreshed) return refreshed;
-    const nowMs = Date.now();
-    return {
-      cafeId: safeId,
-      sections: params.sections,
-      items: params.items,
-      updatedByUid: params.updatedByUid,
-      updatedAt: new Date(nowMs).toISOString(),
-      updatedAtMs: nowMs,
-    };
   } catch (error) {
     if (error instanceof Error && error.message.includes(CAFE_MENU_CONFLICT_ERROR_CODE)) {
       throw error;
     }
     handleFirestoreError(error, OperationType.WRITE, `cafe_menus/${safeId}`);
   }
+
+  // Transaction succeeded! If post-save re-read fails, still treat save as successful
+  // and mark updatedAtMs = CAFE_MENU_RESYNC_OWN_SENTINEL so the next save reads server updatedAt cleanly.
+  try {
+    const refreshed = await fetchCafeMenuInCloud(safeId);
+    if (refreshed) return refreshed;
+  } catch (reReadErr) {
+    console.warn('Post-save cafe menu re-read failed (save already succeeded):', reReadErr);
+  }
+
+  return {
+    cafeId: safeId,
+    sections: params.sections,
+    items: params.items,
+    updatedByUid: params.updatedByUid,
+    updatedAt: new Date().toISOString(),
+    updatedAtMs: CAFE_MENU_RESYNC_OWN_SENTINEL,
+  };
 }
 
 // Events, Contests, Lessons
@@ -5831,4 +5857,567 @@ export async function updateLegacyImageFieldInCloud(
     handleFirestoreError(error, OperationType.UPDATE, `${collectionName}/${safeId}`);
   }
 }
+
+// ============================================================================
+// Cafe Quality & Shifts (`cafe_ops/{cafeId}`) — Rules v11, Zero Composite Indexes
+// ============================================================================
+
+function mapCafeOpsConfig(cafeId: string, d: Record<string, unknown>): CafeOpsConfig {
+  const startedAtMs = parseFirestoreTimestampMs(d.startedAt);
+  const trialEndsAtMs = parseFirestoreTimestampMs(d.trialEndsAt);
+  const subscriptionEndsAtMs = d.subscriptionEndsAt
+    ? parseFirestoreTimestampMs(d.subscriptionEndsAt)
+    : undefined;
+  const updatedAtMs = parseFirestoreTimestampMs(d.updatedAt);
+
+  return {
+    cafeId: typeof d.cafeId === 'string' && d.cafeId.trim() ? d.cafeId.trim() : cafeId,
+    startedByUid: typeof d.startedByUid === 'string' ? d.startedByUid : '',
+    startedAt: toBaghdadTimestampIso(d.startedAt),
+    startedAtMs,
+    trialEndsAt: toBaghdadTimestampIso(d.trialEndsAt),
+    trialEndsAtMs,
+    subscriptionEndsAt: d.subscriptionEndsAt ? toBaghdadTimestampIso(d.subscriptionEndsAt) : undefined,
+    subscriptionEndsAtMs:
+      subscriptionEndsAtMs && subscriptionEndsAtMs > 0 ? subscriptionEndsAtMs : undefined,
+    updatedAt: toBaghdadTimestampIso(d.updatedAt),
+    updatedAtMs,
+  };
+}
+
+function mapCafeOpsLog(id: string, d: Record<string, unknown>): CafeOpsLog {
+  const createdAtMs = parseFirestoreTimestampMs(d.createdAt);
+  return {
+    id,
+    type: String(d.type || 'opening') as CafeOpsLogType,
+    dayNumber: Number(d.dayNumber || 0),
+    byUid: String(d.byUid || ''),
+    byName: String(d.byName || ''),
+    data: d.data && typeof d.data === 'object' ? (d.data as Record<string, unknown>) : {},
+    note: typeof d.note === 'string' && d.note.trim() ? d.note : undefined,
+    createdAt: toBaghdadTimestampIso(d.createdAt),
+    createdAtMs,
+  };
+}
+
+function mapCafeOpsShift(id: string, d: Record<string, unknown>): CafeOpsShift {
+  return {
+    id,
+    memberUid: String(d.memberUid || ''),
+    dayNumber: Number(d.dayNumber || 0),
+    start: String(d.start || ''),
+    end: String(d.end || ''),
+    note: typeof d.note === 'string' && d.note.trim() ? d.note : undefined,
+    createdByUid: String(d.createdByUid || ''),
+    createdAt: toBaghdadTimestampIso(d.createdAt),
+    updatedAt: toBaghdadTimestampIso(d.updatedAt),
+  };
+}
+
+function mapCafeOpsAttendance(id: string, d: Record<string, unknown>): CafeOpsAttendance {
+  const inAtMs = parseFirestoreTimestampMs(d.inAt);
+  const outAtMs = d.outAt ? parseFirestoreTimestampMs(d.outAt) : undefined;
+  return {
+    id,
+    memberUid: String(d.memberUid || ''),
+    dayNumber: Number(d.dayNumber || 0),
+    inAt: toBaghdadTimestampIso(d.inAt),
+    inAtMs,
+    outAt: d.outAt ? toBaghdadTimestampIso(d.outAt) : undefined,
+    outAtMs: outAtMs && outAtMs > 0 ? outAtMs : undefined,
+    correctedByUid: typeof d.correctedByUid === 'string' ? d.correctedByUid : undefined,
+    correctedAt: d.correctedAt ? toBaghdadTimestampIso(d.correctedAt) : undefined,
+  };
+}
+
+function mapCafeOpsStaffNote(id: string, d: Record<string, unknown>): CafeOpsStaffNote {
+  return {
+    id,
+    memberUid: String(d.memberUid || ''),
+    text: String(d.text || ''),
+    byUid: String(d.byUid || ''),
+    createdAt: toBaghdadTimestampIso(d.createdAt),
+    createdAtMs: parseFirestoreTimestampMs(d.createdAt),
+  };
+}
+
+/**
+ * Single getDoc check of the user's own `cafe_team/{cafeId}_{uid}` membership doc.
+ */
+export async function fetchOwnCafeTeamEntryInCloud(
+  cafeId: string,
+  uid: string
+): Promise<CafeTeamMember | null> {
+  const docId = buildCafeTeamDocId(cafeId, uid);
+  try {
+    const snap = await getDoc(doc(db, 'cafe_team', docId));
+    if (!snap.exists()) return null;
+    const d = snap.data() as Record<string, unknown>;
+    return {
+      id: snap.id,
+      cafeId: String(d.cafeId || cafeId),
+      cafeName: String(d.cafeName || ''),
+      memberUid: String(d.memberUid || uid),
+      memberName: String(d.memberName || ''),
+      memberPhoto: typeof d.memberPhoto === 'string' ? d.memberPhoto : '',
+      role: normalizeCafeTeamRole(d.role),
+      status: normalizeCafeTeamStatus(d.status),
+      invitedByUid: String(d.invitedByUid || ''),
+      createdAt: toBaghdadTimestampIso(d.createdAt),
+      updatedAt: toBaghdadTimestampIso(d.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `cafe_team/${docId}`);
+  }
+}
+
+export async function fetchCafeOpsConfigInCloud(cafeId: string): Promise<CafeOpsConfig | null> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDoc(doc(db, 'cafe_ops', safeId));
+    if (!snap.exists()) return null;
+    return mapCafeOpsConfig(safeId, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `cafe_ops/${safeId}`);
+  }
+}
+
+/**
+ * Activates `cafe_ops/{cafeId}` once per cafe (free 91 days trial).
+ */
+export async function activateCafeOpsInCloud(
+  cafeId: string,
+  startedByUid: string
+): Promise<CafeOpsConfig> {
+  const safeId = sanitizeId(cafeId);
+  const trialEndMs = Date.now() + OPS_TRIAL_DAYS * MS_PER_DAY;
+  try {
+    await setDoc(doc(db, 'cafe_ops', safeId), {
+      cafeId: safeId,
+      startedByUid: startedByUid.trim(),
+      startedAt: serverTimestamp(),
+      trialEndsAt: Timestamp.fromMillis(trialEndMs),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_ops/${safeId}`);
+  }
+  const fresh = await fetchCafeOpsConfigInCloud(safeId);
+  if (fresh) return fresh;
+  const nowMs = Date.now();
+  return {
+    cafeId: safeId,
+    startedByUid: startedByUid.trim(),
+    startedAt: new Date(nowMs).toISOString(),
+    startedAtMs: nowMs,
+    trialEndsAt: new Date(trialEndMs).toISOString(),
+    trialEndsAtMs: trialEndMs,
+    updatedAt: new Date(nowMs).toISOString(),
+    updatedAtMs: nowMs,
+  };
+}
+
+/**
+ * Super Admin ONLY: lists activated `cafe_ops` configs (NEVER queries staff subcollections).
+ */
+export async function fetchAllCafeOpsConfigsInCloud(): Promise<CafeOpsConfig[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'cafe_ops'), orderBy(documentId()), limit(200))
+    );
+    return snap.docs.map((d) => mapCafeOpsConfig(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'cafe_ops');
+  }
+}
+
+/**
+ * Super Admin ONLY: updates `subscriptionEndsAt` (and keeps `trialEndsAt` timestamp valid).
+ */
+export async function adminUpdateCafeOpsSubscriptionInCloud(
+  cafeId: string,
+  params: { trialEndsAtMs: number; subscriptionEndsAtMs: number | null }
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const patch: Record<string, unknown> = {
+      trialEndsAt: Timestamp.fromMillis(params.trialEndsAtMs),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.subscriptionEndsAtMs !== null && Number.isFinite(params.subscriptionEndsAtMs)) {
+      patch.subscriptionEndsAt = Timestamp.fromMillis(params.subscriptionEndsAtMs);
+    } else {
+      patch.subscriptionEndsAt = deleteField();
+    }
+    await updateDoc(doc(db, 'cafe_ops', safeId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_ops/${safeId}`);
+  }
+}
+
+// --- Leader Queries (owner/manager: single-field inequality dayNumber >= X, limit 500) ---
+
+export async function fetchCafeOpsLogsForLeaderInCloud(
+  cafeId: string,
+  fromDayNumber: number
+): Promise<CafeOpsLog[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'logs'),
+        where('dayNumber', '>=', fromDayNumber),
+        limit(500)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsLog(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/logs`);
+  }
+}
+
+export async function fetchCafeOpsShiftsForLeaderInCloud(
+  cafeId: string,
+  fromDayNumber: number
+): Promise<CafeOpsShift[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'shifts'),
+        where('dayNumber', '>=', fromDayNumber),
+        limit(500)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsShift(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.dayNumber - b.dayNumber || a.start.localeCompare(b.start));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/shifts`);
+  }
+}
+
+export async function fetchCafeOpsAttendanceForLeaderInCloud(
+  cafeId: string,
+  fromDayNumber: number
+): Promise<CafeOpsAttendance[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'attendance'),
+        where('dayNumber', '>=', fromDayNumber),
+        limit(500)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsAttendance(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.dayNumber - a.dayNumber || b.inAtMs - a.inAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/attendance`);
+  }
+}
+
+export async function fetchCafeOpsStaffNotesForLeaderInCloud(
+  cafeId: string
+): Promise<CafeOpsStaffNote[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'staff_notes'),
+        orderBy(documentId(), 'desc'),
+        limit(200)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsStaffNote(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/staff_notes`);
+  }
+}
+
+// --- Team Member Queries (single equality filter on own uid, limit 100 — zero composite index) ---
+
+export async function fetchCafeOpsLogsForMemberInCloud(
+  cafeId: string,
+  memberUid: string
+): Promise<CafeOpsLog[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'logs'),
+        where('byUid', '==', memberUid),
+        limit(100)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsLog(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/logs`);
+  }
+}
+
+export async function fetchCafeOpsShiftsForMemberInCloud(
+  cafeId: string,
+  memberUid: string
+): Promise<CafeOpsShift[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'shifts'),
+        where('memberUid', '==', memberUid),
+        limit(100)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsShift(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.dayNumber - b.dayNumber || a.start.localeCompare(b.start));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/shifts`);
+  }
+}
+
+export async function fetchCafeOpsAttendanceForMemberInCloud(
+  cafeId: string,
+  memberUid: string
+): Promise<CafeOpsAttendance[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'attendance'),
+        where('memberUid', '==', memberUid),
+        limit(100)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsAttendance(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.dayNumber - a.dayNumber || b.inAtMs - a.inAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/attendance`);
+  }
+}
+
+export async function fetchCafeOpsStaffNotesForMemberInCloud(
+  cafeId: string,
+  memberUid: string
+): Promise<CafeOpsStaffNote[]> {
+  const safeId = sanitizeId(cafeId);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'cafe_ops', safeId, 'staff_notes'),
+        where('memberUid', '==', memberUid),
+        limit(100)
+      )
+    );
+    return snap.docs
+      .map((d) => mapCafeOpsStaffNote(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/staff_notes`);
+  }
+}
+
+// --- Writes (strictly matching firestore.rules v11) ---
+
+export async function createCafeOpsLogInCloud(
+  cafeId: string,
+  params: {
+    type: CafeOpsLogType;
+    dayNumber: number;
+    byUid: string;
+    byName: string;
+    data: Record<string, unknown>;
+    note?: string;
+  }
+): Promise<string> {
+  const safeId = sanitizeId(cafeId);
+  const logId = buildOpsLogDocId(params.dayNumber, params.type);
+  const cleanNote = (params.note || '').trim().slice(0, 500);
+  const payload: Record<string, unknown> = {
+    type: params.type,
+    dayNumber: Math.trunc(params.dayNumber),
+    byUid: params.byUid.trim(),
+    byName: params.byName.trim().slice(0, 100),
+    data: params.data,
+    createdAt: serverTimestamp(),
+  };
+  if (cleanNote) {
+    payload.note = cleanNote;
+  }
+  try {
+    await setDoc(doc(db, 'cafe_ops', safeId, 'logs', logId), payload);
+    return logId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_ops/${safeId}/logs/${logId}`);
+  }
+}
+
+export async function deleteCafeOpsLogInCloud(cafeId: string, logId: string): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const safeLogId = sanitizeId(logId);
+  try {
+    await deleteDoc(doc(db, 'cafe_ops', safeId, 'logs', safeLogId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafe_ops/${safeId}/logs/${safeLogId}`);
+  }
+}
+
+export async function createCafeOpsShiftInCloud(
+  cafeId: string,
+  params: {
+    memberUid: string;
+    dayNumber: number;
+    start: string;
+    end: string;
+    note?: string;
+    createdByUid: string;
+  }
+): Promise<string> {
+  const safeId = sanitizeId(cafeId);
+  const shiftId = buildOpsShiftDocId(params.dayNumber);
+  const cleanNote = (params.note || '').trim().slice(0, 200);
+  const payload: Record<string, unknown> = {
+    memberUid: params.memberUid.trim(),
+    dayNumber: Math.trunc(params.dayNumber),
+    start: params.start.trim(),
+    end: params.end.trim(),
+    createdByUid: params.createdByUid.trim(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanNote) {
+    payload.note = cleanNote;
+  }
+  try {
+    await setDoc(doc(db, 'cafe_ops', safeId, 'shifts', shiftId), payload);
+    return shiftId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_ops/${safeId}/shifts/${shiftId}`);
+  }
+}
+
+export async function updateCafeOpsShiftInCloud(
+  cafeId: string,
+  shiftId: string,
+  params: { dayNumber: number; start: string; end: string; note?: string }
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const safeShiftId = sanitizeId(shiftId);
+  const cleanNote = (params.note || '').trim().slice(0, 200);
+  try {
+    await updateDoc(doc(db, 'cafe_ops', safeId, 'shifts', safeShiftId), {
+      dayNumber: Math.trunc(params.dayNumber),
+      start: params.start.trim(),
+      end: params.end.trim(),
+      note: cleanNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_ops/${safeId}/shifts/${safeShiftId}`);
+  }
+}
+
+export async function deleteCafeOpsShiftInCloud(cafeId: string, shiftId: string): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const safeShiftId = sanitizeId(shiftId);
+  try {
+    await deleteDoc(doc(db, 'cafe_ops', safeId, 'shifts', safeShiftId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafe_ops/${safeId}/shifts/${safeShiftId}`);
+  }
+}
+
+export async function checkInCafeOpsAttendanceInCloud(
+  cafeId: string,
+  memberUid: string,
+  dayNumber: number
+): Promise<string> {
+  const safeId = sanitizeId(cafeId);
+  const attId = buildOpsAttendanceDocId(dayNumber, memberUid);
+  try {
+    await setDoc(doc(db, 'cafe_ops', safeId, 'attendance', attId), {
+      memberUid: memberUid.trim(),
+      dayNumber: Math.trunc(dayNumber),
+      inAt: serverTimestamp(),
+    });
+    return attId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_ops/${safeId}/attendance/${attId}`);
+  }
+}
+
+export async function checkOutCafeOpsAttendanceInCloud(
+  cafeId: string,
+  attendanceId: string
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const safeAttId = sanitizeId(attendanceId);
+  try {
+    await updateDoc(doc(db, 'cafe_ops', safeId, 'attendance', safeAttId), {
+      outAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_ops/${safeId}/attendance/${safeAttId}`);
+  }
+}
+
+export async function correctCafeOpsAttendanceOutInCloud(
+  cafeId: string,
+  attendanceId: string,
+  params: { outAtMs: number; correctedByUid: string }
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const safeAttId = sanitizeId(attendanceId);
+  try {
+    await updateDoc(doc(db, 'cafe_ops', safeId, 'attendance', safeAttId), {
+      outAt: Timestamp.fromMillis(params.outAtMs),
+      correctedByUid: params.correctedByUid.trim(),
+      correctedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_ops/${safeId}/attendance/${safeAttId}`);
+  }
+}
+
+export async function createCafeOpsStaffNoteInCloud(
+  cafeId: string,
+  params: { memberUid: string; text: string; byUid: string }
+): Promise<string> {
+  const safeId = sanitizeId(cafeId);
+  const noteId = `note_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  try {
+    await setDoc(doc(db, 'cafe_ops', safeId, 'staff_notes', noteId), {
+      memberUid: params.memberUid.trim(),
+      text: params.text.trim().slice(0, 500),
+      byUid: params.byUid.trim(),
+      createdAt: serverTimestamp(),
+    });
+    return noteId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_ops/${safeId}/staff_notes/${noteId}`);
+  }
+}
+
+export async function deleteCafeOpsStaffNoteInCloud(
+  cafeId: string,
+  noteId: string
+): Promise<void> {
+  const safeId = sanitizeId(cafeId);
+  const safeNoteId = sanitizeId(noteId);
+  try {
+    await deleteDoc(doc(db, 'cafe_ops', safeId, 'staff_notes', safeNoteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafe_ops/${safeId}/staff_notes/${safeNoteId}`);
+  }
+}
+
 

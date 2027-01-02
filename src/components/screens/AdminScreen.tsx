@@ -58,6 +58,7 @@ import {
 import { isValidIraqCoords } from '../../config/mapConfig';
 import { EmptyState } from '../ui/StateViews';
 import { MapLocationPreview } from '../ui/IraqiCafesMap';
+import { AdminCafeOpsSection } from '../admin/AdminCafeOpsSection';
 import { AdminContentManager } from '../admin/AdminContentManager';
 import { AdminCsvImportModal } from '../admin/AdminCsvImportModal';
 import { AdminOwnershipClaimsTab } from '../admin/AdminOwnershipClaimsTab';
@@ -1810,6 +1811,9 @@ export const AdminScreen: React.FC = () => {
             )}
           </div>
           )}
+
+          {/* Super Admin Cafe Quality & Shifts Subscriptions (No staff data, no prices) */}
+          {adminProfile.isSuperAdmin && <AdminCafeOpsSection />}
 
           {/* Used Market Pending */}
           {canMarket && (

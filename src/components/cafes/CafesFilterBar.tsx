@@ -22,6 +22,7 @@ interface CafesFilterBarProps {
   filteredCount: number;
   criteria: CafeFilterCriteria;
   onChangeCriteria: (next: CafeFilterCriteria, mode: 'search' | 'filter') => void;
+  clockNow?: Date;
 }
 
 export const CafesFilterBar: React.FC<CafesFilterBarProps> = ({
@@ -29,6 +30,7 @@ export const CafesFilterBar: React.FC<CafesFilterBarProps> = ({
   filteredCount,
   criteria,
   onChangeCriteria,
+  clockNow,
 }) => {
   const { lang, t } = useApp();
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -37,8 +39,8 @@ export const CafesFilterBar: React.FC<CafesFilterBarProps> = ({
 
   const activeChipCount = countActiveCafeFilterChips(criteria);
   const optionCounts = useMemo(
-    () => (sheetOpen ? computeCafeFilterOptionCounts(cafesPool, criteria) : null),
-    [sheetOpen, cafesPool, criteria]
+    () => (sheetOpen ? computeCafeFilterOptionCounts(cafesPool, criteria, clockNow) : null),
+    [sheetOpen, cafesPool, criteria, clockNow]
   );
 
   const toggleFeature = (code: CafeFeatureCode) => {
@@ -94,7 +96,7 @@ export const CafesFilterBar: React.FC<CafesFilterBarProps> = ({
       </div>
 
       {/* Scrollable Quick Filters + All Filters button */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
         <button
           type="button"
           data-testid="cafes-all-filters-btn"

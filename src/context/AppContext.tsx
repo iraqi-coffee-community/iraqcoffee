@@ -245,7 +245,7 @@ import { checkBlobStorageStatus } from '../lib/imageUpload';
 import { getBaghdadDateIso } from '../lib/dateUtils';
 import { isRtlLanguage, TRANSLATIONS, Translations } from '../lib/i18n';
 import { isValidIraqCoords } from '../config/mapConfig';
-import { getParentRoute, pathToRoute, routeToPath } from '../lib/urlRouting';
+import { buildInitialHistoryUrl, getParentRoute, pathToRoute, routeToPath } from '../lib/urlRouting';
 
 export interface ToastState {
   message: string;
@@ -288,6 +288,7 @@ interface AppContextValue {
   navigate: (next: ScreenRoute) => void;
   goBack: () => void;
   selectMainTab: (tab: MainTab) => void;
+  registerNavigationGuard: (guard: ((proceed: () => void) => boolean) | null) => void;
   getScreenFilter: <T>(screen: string, key: string, fallback: T) => T;
   setScreenFilter: (screen: string, key: string, value: unknown) => void;
   toast: ToastState | null;
@@ -674,7 +675,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [route, setRoute] = useState<ScreenRoute>(() => {
     const initial = pathToRoute(window.location.pathname, window.location.search, window.location.hash);
-    const cleanPath = routeToPath(initial);
+    const { url: initialUrl, iqcPath: cleanPath } = buildInitialHistoryUrl(
+      initial,
+      window.location.search
+    );
     const existingState =
       window.history.state && typeof window.history.state === 'object' ? window.history.state : {};
     const initialDepth = typeof existingState.iqcDepth === 'number' ? existingState.iqcDepth : 0;
@@ -682,13 +686,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.history.replaceState(
         { ...existingState, iqcDepth: initialDepth, iqcPath: cleanPath },
         '',
-        cleanPath
+        initialUrl
       );
     } catch {
       // ignore restricted history environments
     }
     return initial;
   });
+
+  const navigationGuardRef = useRef<((proceed: () => void) => boolean) | null>(null);
+  const registerNavigationGuard = useCallback(
+    (guard: ((proceed: () => void) => boolean) | null) => {
+      navigationGuardRef.current = guard;
+    },
+    []
+  );
 
   const navDepthRef = useRef<number>(
     typeof window.history.state?.iqcDepth === 'number' ? window.history.state.iqcDepth : 0
@@ -1663,7 +1675,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'home';
   }, [route]);
 
-  const navigate = useCallback((next: ScreenRoute) => {
+  const performNavigate = useCallback((next: ScreenRoute) => {
     const prevPath = currentPathRef.current;
     scrollPositionsRef.current.set(prevPath, window.scrollY);
 
@@ -1685,7 +1697,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
-  const goBack = useCallback(() => {
+  const navigate = useCallback(
+    (next: ScreenRoute) => {
+      const nextPath = routeToPath(next);
+      if (nextPath !== currentPathRef.current && navigationGuardRef.current) {
+        const blocked = navigationGuardRef.current(() => {
+          navigationGuardRef.current = null;
+          performNavigate(next);
+        });
+        if (blocked) return;
+      }
+      performNavigate(next);
+    },
+    [performNavigate]
+  );
+
+  const performGoBack = useCallback(() => {
     if (navDepthRef.current > 0) {
       window.history.back();
       return;
@@ -1705,6 +1732,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.scrollTo({ top: savedY, behavior: 'instant' as ScrollBehavior });
     });
   }, [route]);
+
+  const goBack = useCallback(() => {
+    if (navigationGuardRef.current) {
+      const blocked = navigationGuardRef.current(() => {
+        navigationGuardRef.current = null;
+        performGoBack();
+      });
+      if (blocked) return;
+    }
+    performGoBack();
+  }, [performGoBack]);
 
   const selectMainTab = useCallback(
     (tab: MainTab) => {
@@ -6008,6 +6046,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     navigate,
     goBack,
     selectMainTab,
+    registerNavigationGuard,
     getScreenFilter,
     setScreenFilter,
     toast,
