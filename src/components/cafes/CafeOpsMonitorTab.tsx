@@ -25,6 +25,7 @@ import {
   deleteCafeOpsLogInCloud,
   deleteCafeOpsShiftInCloud,
   deleteCafeOpsStaffNoteInCloud,
+  fetchCafeOpsRangeForLeaderExportInCloud,
   updateCafeOpsShiftInCloud,
 } from '../../data/firebaseSync';
 import { CAFE_WEEKDAY_LABELS } from '../../lib/cafeFeaturesLogic';
@@ -35,6 +36,7 @@ import {
   computeAttendanceLateness,
   dayNumberToBaghdadIso,
   extractFridgesFromLog,
+  findLatestRelevantOpsLog,
   formatBaghdadClockHHMM,
   generateCafeOpsCsv,
   getBaghdadDayNumber,
@@ -44,6 +46,7 @@ import {
   isValidOpsShiftRange,
   OPS_LOG_TYPES,
   validateAttendanceCheckoutCorrection,
+  validateOpsExportRange,
 } from '../../lib/cafeOpsLogic';
 import type {
   Cafe,
@@ -66,16 +69,6 @@ interface CafeOpsMonitorTabProps {
   onRefresh: () => Promise<void>;
 }
 
-const LOG_LABELS_AR: Record<CafeOpsLogType, string> = {
-  opening: 'الافتتاح',
-  closing: 'الإغلاق',
-  dialin: 'معايرة الإسبريسو',
-  temps_water: 'الحرارة والماء',
-  waste: 'الهدر',
-  cleaning_weekly: 'التنظيف الأسبوعي',
-  cleaning_monthly: 'التنظيف الشهري',
-};
-
 export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
   cafe,
   isWritable,
@@ -90,6 +83,19 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
   const uid = firebaseUser?.uid || '';
   const todayDay = getBaghdadDayNumber();
 
+  const logLabels: Record<CafeOpsLogType, string> = useMemo(
+    () => ({
+      opening: t.cafeOps.logOpening,
+      closing: t.cafeOps.logClosing,
+      dialin: t.cafeOps.logDialin,
+      temps_water: t.cafeOps.logTempsWater,
+      waste: t.cafeOps.logWaste,
+      cleaning_weekly: t.cafeOps.logCleaningWeekly,
+      cleaning_monthly: t.cafeOps.logCleaningMonthly,
+    }),
+    [t.cafeOps]
+  );
+
   const [weekStartDay, setWeekStartDay] = useState<number>(() => getWeekStartSaturday(todayDay));
   const [attDay, setAttDay] = useState<number>(todayDay);
   const [exportFromIso, setExportFromIso] = useState<string>(() =>
@@ -98,6 +104,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
   const [exportToIso, setExportToIso] = useState<string>(() =>
     dayNumberToBaghdadIso(getWeekStartSaturday(todayDay) + 6)
   );
+  const [exportBusy, setExportBusy] = useState(false);
 
   // Shift form state
   const [shiftFormOpen, setShiftFormOpen] = useState(false);
@@ -131,11 +138,22 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     return map;
   }, [activeTeam, members]);
 
-  // 1. Today's summary: done, missing, temp alerts
+  // 1. Today's summary: done (including weekly/monthly cleaning & after-midnight closing), missing, temp alerts
   const todayLogs = useMemo(
     () => logs.filter((l) => l.dayNumber === todayDay),
     [logs, todayDay]
   );
+
+  const latestSummaryByType = useMemo(() => {
+    const map = new Map<CafeOpsLogType, CafeOpsLog>();
+    for (const type of OPS_LOG_TYPES) {
+      const latest = findLatestRelevantOpsLog(type, logs);
+      if (latest) {
+        map.set(type, latest);
+      }
+    }
+    return map;
+  }, [logs]);
 
   const todayTempAlerts = useMemo(() => {
     const alerts: Array<{ log: CafeOpsLog; hotFridges: string[] }> = [];
@@ -182,11 +200,11 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     e.preventDefault();
     if (!uid || !isWritable) return;
     if (!shiftMemberUid) {
-      showToast('اختر عضواً من الفريق الفعّال أولاً.', 'error');
+      showToast(t.cafeOps.errSelectActiveMember, 'error');
       return;
     }
     if (!isValidOpsShiftRange(shiftStart, shiftEnd)) {
-      showToast('يرجى إدخال وقت بداية ونهاية مختلفين بصيغة HH:MM.', 'error');
+      showToast(t.cafeOps.errInvalidShiftRange, 'error');
       return;
     }
     setShiftBusy(true);
@@ -285,7 +303,8 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     return Array.from(uidSet).map((memberUid) => {
       const shift = dayShifts.find((s) => s.memberUid === memberUid) || null;
       const att = dayAtts.find((a) => a.memberUid === memberUid) || null;
-      const lateness = shift && att ? computeAttendanceLateness(shift, att) : { lateMinutes: 0, isLate: false };
+      const lateness =
+        shift && att ? computeAttendanceLateness(shift, att) : { lateMinutes: 0, isLate: false };
       return {
         memberUid,
         memberName: memberNameMap[memberUid] || memberUid,
@@ -300,7 +319,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     if (!uid) return;
     const outAtMs = baghdadDayClockToUtcMs(att.dayNumber, correctClock, correctNextDay);
     if (outAtMs === null) {
-      showToast('صيغة الوقت غير صالحة (HH:MM).', 'error');
+      showToast(t.cafeOps.errInvalidTimeFormat, 'error');
       return;
     }
     const check = validateAttendanceCheckoutCorrection({
@@ -310,10 +329,10 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     if (!check.ok) {
       const msg =
         check.reason === 'before_in'
-          ? 'وقت الانصراف يجب أن يكون بعد وقت الحضور.'
+          ? t.cafeOps.errCheckoutBeforeIn
           : check.reason === 'after_24h'
-          ? 'وقت الانصراف لا يمكن أن يتجاوز 24 ساعة من الحضور.'
-          : 'لا يمكن تسجيل وقت انصراف في المستقبل.';
+          ? t.cafeOps.errCheckoutAfter24h
+          : t.cafeOps.errCheckoutInFuture;
       showToast(msg, 'error');
       return;
     }
@@ -356,7 +375,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     e.preventDefault();
     if (!uid || !isWritable) return;
     if (!noteMemberUid || noteText.trim().length < 2) {
-      showToast('اختر العضو واكتب ملاحظة لا تقل عن حرفين.', 'error');
+      showToast(t.cafeOps.errStaffNoteInvalid, 'error');
       return;
     }
     setNoteBusy(true);
@@ -377,26 +396,49 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
     }
   };
 
-  // 6. Export CSV
-  const handleExportCsv = () => {
-    const fromDay = baghdadIsoToDayNumber(exportFromIso) ?? weekStartDay;
-    const toDay = baghdadIsoToDayNumber(exportToIso) ?? weekStartDay + 6;
-    const csv = generateCafeOpsCsv({
-      cafeName: cafe.name,
-      fromDay: Math.min(fromDay, toDay),
-      toDay: Math.max(fromDay, toDay),
-      logs,
-      shifts,
-      attendance,
-      memberNames: memberNameMap,
-    });
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `cafe-ops-${cafe.id}-${exportFromIso}-${exportToIso}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  // 6. Export CSV (fetches exact selected range in paginated batches, max 92 days)
+  const handleExportCsv = async () => {
+    const check = validateOpsExportRange(exportFromIso, exportToIso);
+    if (!check.ok) {
+      const msg =
+        check.reason === 'invalid_dates'
+          ? t.cafeOps.errExportInvalidDates
+          : check.reason === 'inverted_range'
+          ? t.cafeOps.errExportInvertedRange
+          : t.cafeOps.errExportExceeds92Days;
+      showToast(msg, 'error');
+      return;
+    }
+
+    setExportBusy(true);
+    try {
+      const rangeData = await fetchCafeOpsRangeForLeaderExportInCloud(
+        cafe.id,
+        check.fromDay,
+        check.toDay
+      );
+      const csv = generateCafeOpsCsv({
+        cafeName: cafe.name,
+        fromDay: check.fromDay,
+        toDay: check.toDay,
+        logs: rangeData.logs,
+        shifts: rangeData.shifts,
+        attendance: rangeData.attendance,
+        memberNames: memberNameMap,
+      });
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cafe-ops-${cafe.id}-${exportFromIso}-${exportToIso}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to export cafe_ops range CSV:', err);
+      showToast(t.cafeOps.actionError, 'error');
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   return (
@@ -431,29 +473,36 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {OPS_LOG_TYPES.map((type) => {
-            const matched = todayLogs.filter((l) => l.type === type);
-            const latest = matched[0];
+            const latest = latestSummaryByType.get(type);
             const missingItems = Array.isArray(latest?.data?.missingItems)
               ? (latest.data.missingItems as string[])
               : [];
+            const showDate =
+              latest &&
+              (type === 'cleaning_weekly' ||
+                type === 'cleaning_monthly' ||
+                latest.dayNumber !== todayDay);
             return (
               <div
                 key={type}
                 className="p-3 rounded-xl bg-[#F6EDE0]/55 border border-[#E6D8C6] flex items-start justify-between gap-2 text-xs"
               >
                 <div className="space-y-0.5 min-w-0">
-                  <div className="font-bold text-[#2A1A14]">{LOG_LABELS_AR[type]}</div>
+                  <div className="font-bold text-[#2A1A14]">{logLabels[type]}</div>
                   {latest ? (
                     <>
-                      <div className="text-emerald-700 font-semibold flex items-center gap-1">
+                      <div className="text-emerald-700 font-semibold flex items-center gap-1 flex-wrap tabular-nums">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         <span>
-                          تم – {latest.byName} – {formatBaghdadClockHHMM(latest.createdAtMs)}
+                          {t.cafeOps.doneLabel} – {latest.byName} –{' '}
+                          {showDate
+                            ? dayNumberToBaghdadIso(latest.dayNumber)
+                            : formatBaghdadClockHHMM(latest.createdAtMs)}
                         </span>
                       </div>
                       {missingItems.length > 0 && (
                         <div className="text-[11px] text-[#8E5B00]">
-                          بنود ناقصة: {missingItems.length}
+                          {t.cafeOps.missingItemsCountLabel} {missingItems.length}
                         </div>
                       )}
                       {latest.note && (
@@ -467,7 +516,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                 {latest && (
                   <button
                     type="button"
-                    aria-label="حذف السجل"
+                    aria-label={t.cafeOps.deleteLogAria}
                     onClick={async () => {
                       try {
                         await deleteCafeOpsLogInCloud(cafe.id, latest.id);
@@ -498,7 +547,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
           <div className="flex flex-wrap items-center gap-1.5 no-print">
             <button
               type="button"
-              aria-label="الأسبوع السابق"
+              aria-label={t.cafeOps.prevWeekAria}
               onClick={() => setWeekStartDay((d) => d - 7)}
               className="min-w-[44px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white flex items-center justify-center"
             >
@@ -509,7 +558,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
             </span>
             <button
               type="button"
-              aria-label="الأسبوع التالي"
+              aria-label={t.cafeOps.nextWeekAria}
               onClick={() => setWeekStartDay((d) => d + 7)}
               className="min-w-[44px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white flex items-center justify-center"
             >
@@ -542,7 +591,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                 onChange={(e) => setShiftMemberUid(e.target.value)}
                 className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold"
               >
-                <option value="">اختر عضو الفريق</option>
+                <option value="">{t.cafeOps.selectTeamMemberOption}</option>
                 {activeTeam.map((tm) => (
                   <option key={tm.memberUid} value={tm.memberUid}>
                     {tm.memberName}
@@ -563,7 +612,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
               </select>
 
               <div className="flex items-center gap-2">
-                <label className="text-xs font-bold text-[#7A675C]">من</label>
+                <label className="text-xs font-bold text-[#7A675C]">{t.cafeOps.fromLabel}</label>
                 <input
                   type="time"
                   dir="ltr"
@@ -574,7 +623,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                <label className="text-xs font-bold text-[#7A675C]">إلى</label>
+                <label className="text-xs font-bold text-[#7A675C]">{t.cafeOps.toLabel}</label>
                 <input
                   type="time"
                   dir="ltr"
@@ -587,7 +636,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
 
             {isOvernightOpsShift(shiftStart, shiftEnd) && (
               <div className="text-[11px] font-bold text-[#8E5B00]">
-                شفت ممتد بعد منتصف الليل (اليوم التالي)
+                {t.cafeOps.overnightShiftHint}
               </div>
             )}
 
@@ -596,7 +645,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
               maxLength={200}
               value={shiftNote}
               onChange={(e) => setShiftNote(e.target.value)}
-              placeholder="ملاحظة الشفت (اختياري)"
+              placeholder={t.cafeOps.shiftNotePlaceholder}
               className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
             />
 
@@ -607,7 +656,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                 className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {shiftBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                <span>{editingShiftId ? 'تحديث الشفت' : 'حفظ الشفت'}</span>
+                <span>{editingShiftId ? t.cafeOps.updateShiftButton : t.cafeOps.saveShiftButton}</span>
               </button>
               <button
                 type="button"
@@ -643,13 +692,13 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                       className="min-h-[44px] px-3 rounded-xl border border-[#C49A3F] bg-white text-xs font-bold text-[#2A1A14] inline-flex items-center gap-1 no-print"
                     >
                       <Plus className="w-3.5 h-3.5 text-[#8E1B1B]" />
-                      <span>إضافة شفت</span>
+                      <span>{t.cafeOps.addShiftButton}</span>
                     </button>
                   )}
                 </div>
 
                 {dayShifts.length === 0 ? (
-                  <p className="text-[11px] text-[#7A675C]">لا توجد شفتات مجدولة</p>
+                  <p className="text-[11px] text-[#7A675C]">{t.cafeOps.noScheduledShifts}</p>
                 ) : (
                   <div className="space-y-1.5">
                     {dayShifts.map((sh) => (
@@ -665,7 +714,9 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                             <span dir="ltr">
                               {sh.start} – {sh.end}
                             </span>
-                            {isOvernightOpsShift(sh.start, sh.end) ? ' (اليوم التالي)' : ''}
+                            {isOvernightOpsShift(sh.start, sh.end)
+                              ? ` (${t.cafeOps.nextDayLabel})`
+                              : ''}
                           </div>
                           {sh.note && <div className="text-[11px] text-[#7A675C]">{sh.note}</div>}
                         </div>
@@ -674,7 +725,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                           <div className="flex items-center gap-1.5 no-print">
                             <button
                               type="button"
-                              aria-label="تعديل الشفت"
+                              aria-label={t.cafeOps.editShiftAria}
                               onClick={() => handleOpenEditShift(sh)}
                               className="min-w-[44px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] flex items-center justify-center text-[#2A1A14]"
                             >
@@ -682,7 +733,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                             </button>
                             <button
                               type="button"
-                              aria-label="حذف الشفت"
+                              aria-label={t.cafeOps.deleteShiftAria}
                               onClick={() => void handleDeleteShift(sh.id)}
                               className="min-w-[44px] min-h-[44px] rounded-xl border border-[#8E1B1B]/30 bg-[#FFFDF9] flex items-center justify-center text-[#8E1B1B]"
                             >
@@ -720,7 +771,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
         </div>
 
         {dayAttendanceRows.length === 0 ? (
-          <p className="text-xs text-[#7A675C]">لا توجد شفتات أو تسجيلات حضور لهذا اليوم.</p>
+          <p className="text-xs text-[#7A675C]">{t.cafeOps.noAttendanceOrShiftsDay}</p>
         ) : (
           <div className="space-y-2">
             {dayAttendanceRows.map((row) => (
@@ -733,7 +784,8 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {row.lateness.isLate && (
                       <span className="px-2 py-0.5 rounded-md bg-[#8E1B1B]/15 text-[#8E1B1B] text-[11px] font-bold tabular-nums">
-                        تأخر {row.lateness.lateMinutes} دقيقة
+                        {t.cafeOps.lateMinutesPrefix} {row.lateness.lateMinutes}{' '}
+                        {t.cafeOps.minuteUnit}
                       </span>
                     )}
                     {row.att && !row.att.outAtMs && (
@@ -746,31 +798,32 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
 
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#7A675C] tabular-nums">
                   <span>
-                    المجدول:{' '}
+                    {t.cafeOps.scheduledLabel}{' '}
                     {row.shift ? (
                       <strong dir="ltr" className="text-[#2A1A14]">
                         {row.shift.start} – {row.shift.end}
                       </strong>
                     ) : (
-                      'غير مجدول'
+                      t.cafeOps.unscheduledLabel
                     )}
                   </span>
                   <span>
-                    الفعلي:{' '}
+                    {t.cafeOps.actualLabel}{' '}
                     {row.att ? (
                       <strong dir="ltr" className="text-[#2A1A14]">
                         {formatBaghdadClockHHMM(row.att.inAtMs)} →{' '}
                         {row.att.outAtMs ? formatBaghdadClockHHMM(row.att.outAtMs) : '—'}
                       </strong>
                     ) : (
-                      'لم يسجل حضور'
+                      t.cafeOps.noCheckInLabel
                     )}
                   </span>
                 </div>
 
                 {row.att?.correctedByUid && (
                   <div className="text-[11px] text-[#8E5B00]">
-                    مصحح بواسطة: {memberNameMap[row.att.correctedByUid] || 'المسؤول'}
+                    {t.cafeOps.correctedByLabel}{' '}
+                    {memberNameMap[row.att.correctedByUid] || t.cafeOps.managerFallbackLabel}
                   </div>
                 )}
 
@@ -792,7 +845,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                             onChange={(e) => setCorrectNextDay(e.target.checked)}
                             className="w-4 h-4 accent-[#8E1B1B]"
                           />
-                          <span>اليوم التالي</span>
+                          <span>{t.cafeOps.nextDayLabel}</span>
                         </label>
                         <button
                           type="button"
@@ -800,7 +853,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                           onClick={() => void handleCorrectCheckout(row.att!)}
                           className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
                         >
-                          حفظ التصحيح
+                          {t.cafeOps.saveCorrectionButton}
                         </button>
                         <button
                           type="button"
@@ -840,7 +893,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
           <span>{t.cafeOps.weeklySummaryTitle}</span>
         </h3>
         {weeklySummaries.length === 0 ? (
-          <p className="text-xs text-[#7A675C]">لا يوجد أعضاء فعّالون في فريق الكافيه حالياً.</p>
+          <p className="text-xs text-[#7A675C]">{t.cafeOps.noActiveTeamMembers}</p>
         ) : (
           <div className="space-y-2">
             {weeklySummaries.map((row) => (
@@ -851,13 +904,15 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                 <span className="font-bold text-[#2A1A14]">{row.memberName}</span>
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#7A675C] tabular-nums">
                   <span>
-                    السجلات: <strong className="text-[#2A1A14]">{row.logsCount}</strong>
+                    {t.cafeOps.logsCountLabel}{' '}
+                    <strong className="text-[#2A1A14]">{row.logsCount}</strong>
                   </span>
                   <span>
-                    الحضور: <strong className="text-[#2A1A14]">{row.attendanceCount}</strong>
+                    {t.cafeOps.attendanceCountLabel}{' '}
+                    <strong className="text-[#2A1A14]">{row.attendanceCount}</strong>
                   </span>
                   <span>
-                    التأخير:{' '}
+                    {t.cafeOps.lateCountLabel}{' '}
                     <strong className={row.lateCount > 0 ? 'text-[#8E1B1B]' : 'text-[#2A1A14]'}>
                       {row.lateCount}
                     </strong>
@@ -883,7 +938,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
               onChange={(e) => setNoteMemberUid(e.target.value)}
               className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs font-semibold"
             >
-              <option value="">اختر العضو</option>
+              <option value="">{t.cafeOps.selectMemberOption}</option>
               {activeTeam.map((tm) => (
                 <option key={tm.memberUid} value={tm.memberUid}>
                   {tm.memberName}
@@ -895,7 +950,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
               maxLength={500}
               value={noteText}
               onChange={(e) => setNoteText(e.target.value.slice(0, 500))}
-              placeholder="اكتب ملاحظة للعضو..."
+              placeholder={t.cafeOps.staffNotePlaceholder}
               className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs"
             />
             <p className="text-[11px] font-bold text-[#8E5B00]">{t.cafeOps.staffNoteVisibilityHint}</p>
@@ -905,13 +960,13 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
               className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               {noteBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              <span>إضافة الملاحظة</span>
+              <span>{t.cafeOps.addNoteButton}</span>
             </button>
           </form>
         )}
 
         {staffNotes.length === 0 ? (
-          <p className="text-xs text-[#7A675C]">لا توجد ملاحظات مسجلة بعد.</p>
+          <p className="text-xs text-[#7A675C]">{t.cafeOps.noStaffNotes}</p>
         ) : (
           <div className="space-y-2">
             {staffNotes.map((note) => (
@@ -927,7 +982,7 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
                 </div>
                 <button
                   type="button"
-                  aria-label="حذف الملاحظة"
+                  aria-label={t.cafeOps.deleteNoteAria}
                   onClick={async () => {
                     try {
                       await deleteCafeOpsStaffNoteInCloud(cafe.id, note.id);
@@ -971,11 +1026,16 @@ export const CafeOpsMonitorTab: React.FC<CafeOpsMonitorTabProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={handleExportCsv}
-            className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            disabled={exportBusy}
+            onClick={() => void handleExportCsv()}
+            className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#2A1A14] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
-            <Download className="w-4 h-4" />
-            <span>{t.cafeOps.exportCsvButton}</span>
+            {exportBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>{exportBusy ? t.cafeOps.exportingButton : t.cafeOps.exportCsvButton}</span>
           </button>
           <button
             type="button"

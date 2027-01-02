@@ -25,8 +25,10 @@ import { CAFE_WEEKDAY_LABELS } from '../../lib/cafeFeaturesLogic';
 import {
   computeEspressoRatio,
   dayNumberToBaghdadIso,
+  findLatestRelevantOpsLog,
   formatBaghdadClockHHMM,
   getBaghdadDayNumber,
+  getDefaultClosingLogDayOffset,
   getOpsChecklistTemplate,
   getWeekdayIndexSat0,
   hasFridgeTempAlert,
@@ -34,6 +36,7 @@ import {
   OPS_FRIDGE_TEMP_MAX_C,
   OPS_LOG_TYPES,
   parseOpsNumberInput,
+  resolveActiveMemberAttendance,
   type OpsFridgeReading,
   type OpsTasteChoice,
   type OpsWasteCategory,
@@ -59,29 +62,6 @@ interface CafeOpsTodayTabProps {
   onRefresh: () => Promise<void>;
 }
 
-const LOG_LABELS_AR: Record<CafeOpsLogType, string> = {
-  opening: 'الافتتاح',
-  closing: 'الإغلاق',
-  dialin: 'معايرة الإسبريسو',
-  temps_water: 'الحرارة والماء',
-  waste: 'الهدر',
-  cleaning_weekly: 'التنظيف الأسبوعي',
-  cleaning_monthly: 'التنظيف الشهري',
-};
-
-const TASTE_OPTIONS: { value: OpsTasteChoice; label: string }[] = [
-  { value: 'sour', label: 'حامض' },
-  { value: 'balanced', label: 'متوازن' },
-  { value: 'bitter', label: 'مر' },
-];
-
-const WASTE_CATEGORIES: { value: OpsWasteCategory; label: string; unit: string }[] = [
-  { value: 'milk_ml', label: 'حليب (مل)', unit: 'مل' },
-  { value: 'shots_count', label: 'شوتات (عدد)', unit: 'شوت' },
-  { value: 'beans_g', label: 'بن (غرام)', unit: 'غ' },
-  { value: 'other', label: 'أخرى', unit: '' },
-];
-
 export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
   cafe,
   role,
@@ -97,15 +77,47 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
   const uid = firebaseUser?.uid || '';
   const todayDay = getBaghdadDayNumber();
 
-  // Attendance actions
+  const logLabels: Record<CafeOpsLogType, string> = useMemo(
+    () => ({
+      opening: t.cafeOps.logOpening,
+      closing: t.cafeOps.logClosing,
+      dialin: t.cafeOps.logDialin,
+      temps_water: t.cafeOps.logTempsWater,
+      waste: t.cafeOps.logWaste,
+      cleaning_weekly: t.cafeOps.logCleaningWeekly,
+      cleaning_monthly: t.cafeOps.logCleaningMonthly,
+    }),
+    [t.cafeOps]
+  );
+
+  const tasteOptions: { value: OpsTasteChoice; label: string }[] = useMemo(
+    () => [
+      { value: 'sour', label: t.cafeOps.tasteSour },
+      { value: 'balanced', label: t.cafeOps.tasteBalanced },
+      { value: 'bitter', label: t.cafeOps.tasteBitter },
+    ],
+    [t.cafeOps]
+  );
+
+  const wasteCategories: { value: OpsWasteCategory; label: string }[] = useMemo(
+    () => [
+      { value: 'milk_ml', label: t.cafeOps.wasteMilkMl },
+      { value: 'shots_count', label: t.cafeOps.wasteShotsCount },
+      { value: 'beans_g', label: t.cafeOps.wasteBeansG },
+      { value: 'other', label: t.cafeOps.wasteOther },
+    ],
+    [t.cafeOps]
+  );
+
+  // Attendance actions (supports overnight open check-in from yesterday within 24h)
   const [attBusy, setAttBusy] = useState(false);
-  const myTodayAttendance = useMemo(
-    () => attendance.find((a) => a.memberUid === uid && a.dayNumber === todayDay) || null,
-    [attendance, uid, todayDay]
+  const attState = useMemo(
+    () => resolveActiveMemberAttendance(attendance, uid),
+    [attendance, uid]
   );
 
   const handleCheckIn = async () => {
-    if (!uid || !isWritable || !isActiveTeamMember) return;
+    if (!uid || !isWritable || !isActiveTeamMember || !attState.canCheckInToday) return;
     setAttBusy(true);
     try {
       await checkInCafeOpsAttendanceInCloud(cafe.id, uid, todayDay);
@@ -120,10 +132,10 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
   };
 
   const handleCheckOut = async () => {
-    if (!uid || !myTodayAttendance || myTodayAttendance.outAt) return;
+    if (!uid || !attState.openAttendance) return;
     setAttBusy(true);
     try {
-      await checkOutCafeOpsAttendanceInCloud(cafe.id, myTodayAttendance.id);
+      await checkOutCafeOpsAttendanceInCloud(cafe.id, attState.openAttendance.id);
       showToast(t.cafeOps.checkedOutToast);
       await onRefresh();
     } catch (err) {
@@ -158,9 +170,9 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
   const [dialApproved, setDialApproved] = useState(true);
 
   // Temps & Water form state
-  const [fridgeRows, setFridgeRows] = useState<Array<{ name: string; tempInput: string }>>([
-    { name: 'ثلاجة الحليب 1', tempInput: '' },
-    { name: 'ثلاجة الحليب 2', tempInput: '' },
+  const [fridgeRows, setFridgeRows] = useState<Array<{ name: string; tempInput: string }>>(() => [
+    { name: `${t.cafeOps.milkFridgeDefault} 1`, tempInput: '' },
+    { name: `${t.cafeOps.milkFridgeDefault} 2`, tempInput: '' },
   ]);
   const [tdsInput, setTdsInput] = useState('');
 
@@ -171,25 +183,25 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
 
   const openLogForm = (type: CafeOpsLogType) => {
     setOpenLogType(type);
-    setLogDayOffset(0);
+    setLogDayOffset(type === 'closing' ? getDefaultClosingLogDayOffset() : 0);
     setLogNote('');
     setFormError(null);
     setConfirmIncomplete(false);
     setCheckedMap({});
   };
 
-  // Latest log per type for today (member sees own logs; leader sees all cafe logs)
-  const latestTodayByType = useMemo(() => {
+  // Latest relevant log per type (supports after-midnight closing, weekly Sat-Fri, monthly Baghdad)
+  const latestRelevantByType = useMemo(() => {
+    const pool = role === 'member' ? logs.filter((l) => l.byUid === uid) : logs;
     const map = new Map<CafeOpsLogType, CafeOpsLog>();
-    for (const log of logs) {
-      if (log.dayNumber !== todayDay) continue;
-      if (role === 'member' && log.byUid !== uid) continue;
-      if (!map.has(log.type)) {
-        map.set(log.type, log);
+    for (const logType of OPS_LOG_TYPES) {
+      const latest = findLatestRelevantOpsLog(logType, pool);
+      if (latest) {
+        map.set(logType, latest);
       }
     }
     return map;
-  }, [logs, todayDay, role, uid]);
+  }, [logs, role, uid]);
 
   // Last approved dial-in (for barista: own last approved; for leader: cafe's last approved)
   const lastApprovedDialIn = useMemo(() => {
@@ -238,7 +250,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
     if (!openLogType || !uid || !isWritable) return;
     const byName = (currentMember?.fullName || '').trim();
     if (byName.length < 2) {
-      setFormError('يرجى إكمال اسمك في ملف العضوية أولاً.');
+      setFormError(t.cafeOps.errCompleteName);
       return;
     }
 
@@ -274,15 +286,15 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
       const timeSec = parseOpsNumberInput(dialTimeSec);
       const tempC = dialTempC.trim() ? parseOpsNumberInput(dialTempC) : null;
       if (!dialCrop.trim()) {
-        setFormError('يرجى إدخال اسم المحصول.');
+        setFormError(t.cafeOps.errCropRequired);
         return;
       }
       if (dose === null || dose <= 0 || yld === null || yld <= 0) {
-        setFormError('يرجى إدخال الجرعة والناتج بأرقام صحيحة.');
+        setFormError(t.cafeOps.errDoseYieldRequired);
         return;
       }
       if (timeSec === null || timeSec <= 0) {
-        setFormError('يرجى إدخال وقت الاستخلاص بالثواني.');
+        setFormError(t.cafeOps.errTimeRequired);
         return;
       }
       data = {
@@ -304,14 +316,14 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
         if (!row.name.trim() && !row.tempInput.trim()) continue;
         const num = parseOpsNumberInput(row.tempInput);
         if (!row.name.trim() || num === null) {
-          setFormError('يرجى إدخال اسم وحرارة كل ثلاجة بشكل صحيح.');
+          setFormError(t.cafeOps.errFridgeInvalid);
           return;
         }
         fridges.push({ name: row.name.trim().slice(0, 60), tempC: num });
       }
       const tds = tdsInput.trim() ? parseOpsNumberInput(tdsInput) : null;
       if (fridges.length === 0 && tds === null) {
-        setFormError('يرجى إدخال قراءة ثلاجة واحدة على الأقل أو قيمة TDS.');
+        setFormError(t.cafeOps.errTempOrTdsRequired);
         return;
       }
       data = {
@@ -322,7 +334,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
     } else if (openLogType === 'waste') {
       const qty = parseOpsNumberInput(wasteAmount);
       if (qty === null || qty <= 0) {
-        setFormError('يرجى إدخال الكمية بشكل صحيح.');
+        setFormError(t.cafeOps.errWasteQtyRequired);
         return;
       }
       data = {
@@ -377,45 +389,66 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
             </span>
           </div>
 
+          {attState.isOpenFromPreviousDay && attState.openAttendance && (
+            <div className="text-xs font-bold text-[#8E5B00] bg-[#FDF6E7] border border-[#C49A3F] rounded-xl px-3 py-2 tabular-nums">
+              {t.cafeOps.yesterdayCheckInPrefix}{' '}
+              <span dir="ltr">{formatBaghdadClockHHMM(attState.openAttendance.inAtMs)}</span>
+            </div>
+          )}
+
+          {attState.expiredOpenAttendance && (
+            <div
+              role="alert"
+              className="text-xs font-bold text-[#8E1B1B] bg-[#8E1B1B]/10 border border-[#8E1B1B]/40 rounded-xl px-3 py-2 flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{t.cafeOps.checkoutExpiredNotice}</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={attBusy || Boolean(myTodayAttendance) || !isWritable}
+              disabled={attBusy || !attState.canCheckInToday || !isWritable}
               onClick={() => void handleCheckIn()}
               className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:bg-[#6F1414] disabled:opacity-50"
             >
-              {attBusy && !myTodayAttendance ? (
+              {attBusy && attState.canCheckInToday ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <LogIn className="w-4 h-4" />
               )}
               <span>
-                {myTodayAttendance
-                  ? `${t.cafeOps.checkInButton} (${formatBaghdadClockHHMM(myTodayAttendance.inAtMs)})`
+                {attState.isOpenFromPreviousDay && attState.openAttendance
+                  ? `${t.cafeOps.yesterdayCheckInPrefix} ${formatBaghdadClockHHMM(attState.openAttendance.inAtMs)}`
+                  : attState.todayAttendance
+                  ? `${t.cafeOps.checkInButton} (${formatBaghdadClockHHMM(attState.todayAttendance.inAtMs)})`
                   : t.cafeOps.checkInButton}
               </span>
             </button>
 
             <button
               type="button"
-              disabled={attBusy || !myTodayAttendance || Boolean(myTodayAttendance.outAt)}
+              disabled={attBusy || !attState.canCheckOut}
               onClick={() => void handleCheckOut()}
               className="min-h-[44px] px-4 rounded-xl border border-[#C49A3F] bg-[#FDF6E7] text-[#2A1A14] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
-              {attBusy && Boolean(myTodayAttendance) ? (
+              {attBusy && attState.canCheckOut ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <LogOut className="w-4 h-4 text-[#8E1B1B]" />
               )}
               <span>
-                {myTodayAttendance?.outAtMs
-                  ? `${t.cafeOps.checkOutButton} (${formatBaghdadClockHHMM(myTodayAttendance.outAtMs)})`
+                {attState.isOpenFromPreviousDay && attState.openAttendance
+                  ? `${t.cafeOps.checkOutButton} (${t.cafeOps.yesterdayLabel})`
+                  : !attState.openAttendance && attState.todayAttendance?.outAtMs
+                  ? `${t.cafeOps.checkOutButton} (${formatBaghdadClockHHMM(attState.todayAttendance.outAtMs)})`
                   : t.cafeOps.checkOutButton}
               </span>
             </button>
           </div>
 
-          {myTodayAttendance?.correctedByUid && (
+          {attState.todayAttendance?.correctedByUid && (
             <div className="text-[11px] font-semibold text-[#8E5B00] bg-[#FDF6E7] border border-[#C49A3F]/50 rounded-lg px-2.5 py-1.5">
               {t.cafeOps.checkoutCorrectedBadge}
             </div>
@@ -451,17 +484,18 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
             </span>
             {Boolean(lastApprovedDialIn.data.grinder) && (
               <span>
-                الطاحونة: {String(lastApprovedDialIn.data.grinder)}
+                {t.cafeOps.grinderLabel}: {String(lastApprovedDialIn.data.grinder)}
                 {lastApprovedDialIn.data.grindSetting
                   ? ` #${String(lastApprovedDialIn.data.grindSetting)}`
                   : ''}
               </span>
             )}
             <span className="tabular-nums">
-              {String(lastApprovedDialIn.data.doseGrams || '—')}غ →{' '}
-              {String(lastApprovedDialIn.data.yieldGrams || '—')}غ (
-              {String(lastApprovedDialIn.data.ratio || '—')}) ·{' '}
-              {String(lastApprovedDialIn.data.timeSeconds || '—')}ث
+              {String(lastApprovedDialIn.data.doseGrams || '—')}
+              {t.cafeOps.gramUnit} → {String(lastApprovedDialIn.data.yieldGrams || '—')}
+              {t.cafeOps.gramUnit} ({String(lastApprovedDialIn.data.ratio || '—')}) ·{' '}
+              {String(lastApprovedDialIn.data.timeSeconds || '—')}
+              {t.cafeOps.secUnit}
             </span>
           </div>
         </section>
@@ -476,8 +510,13 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {OPS_LOG_TYPES.map((logType) => {
-            const latest = latestTodayByType.get(logType);
+            const latest = latestRelevantByType.get(logType);
             const active = openLogType === logType;
+            const showDate =
+              latest &&
+              (logType === 'cleaning_weekly' ||
+                logType === 'cleaning_monthly' ||
+                latest.dayNumber !== todayDay);
             return (
               <div
                 key={logType}
@@ -487,13 +526,16 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="font-heading text-xs sm:text-sm font-bold text-[#2A1A14]">
-                    {LOG_LABELS_AR[logType]}
+                    {logLabels[logType]}
                   </div>
                   {latest ? (
-                    <div className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1 flex-wrap">
+                    <div className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1 flex-wrap tabular-nums">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        تم – {latest.byName} – {formatBaghdadClockHHMM(latest.createdAtMs)}
+                        {t.cafeOps.doneLabel} – {latest.byName} –{' '}
+                        {showDate
+                          ? dayNumberToBaghdadIso(latest.dayNumber)
+                          : formatBaghdadClockHHMM(latest.createdAtMs)}
                       </span>
                     </div>
                   ) : (
@@ -520,7 +562,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
         <section className="bg-[#FFFDF9] border-2 border-[#C49A3F] rounded-2xl p-4 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-heading text-sm sm:text-base font-bold text-[#8E1B1B]">
-              {LOG_LABELS_AR[openLogType]}
+              {logLabels[openLogType]}
             </h4>
             <div className="flex items-center gap-1.5">
               <button
@@ -533,7 +575,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                     : 'bg-white text-[#2A1A14] border-[#E6D8C6]'
                 }`}
               >
-                اليوم
+                {t.cafeOps.todayLabel}
               </button>
               <button
                 type="button"
@@ -545,7 +587,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                     : 'bg-white text-[#2A1A14] border-[#E6D8C6]'
                 }`}
               >
-                أمس
+                {t.cafeOps.yesterdayLabel}
               </button>
             </div>
           </div>
@@ -554,74 +596,77 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
           {(openLogType === 'opening' ||
             openLogType === 'closing' ||
             openLogType === 'cleaning_weekly' ||
-            openLogType === 'cleaning_monthly') && (() => {
-            const tpl = getOpsChecklistTemplate(openLogType);
-            let runningIdx = 0;
-            return (
-              <div className="space-y-3">
-                {tpl.sections.map((sec) => (
-                  <div key={sec.heading} className="space-y-1.5">
-                    <div className="text-xs font-bold text-[#7A675C]">{sec.heading}</div>
-                    <div className="space-y-1.5">
-                      {sec.items.map((itemText) => {
-                        const idx = runningIdx++;
-                        const checked = Boolean(checkedMap[idx]);
-                        return (
-                          <label
-                            key={idx}
-                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border min-h-[44px] cursor-pointer ${
-                              checked
-                                ? 'bg-emerald-50/70 border-emerald-300'
-                                : 'bg-white border-[#E6D8C6]'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) => {
-                                setCheckedMap((prev) => ({ ...prev, [idx]: e.target.checked }));
-                                setConfirmIncomplete(false);
-                              }}
-                              className="w-5 h-5 mt-0.5 accent-[#8E1B1B] shrink-0"
-                            />
-                            <span className="text-xs text-[#2A1A14] leading-relaxed">{itemText}</span>
-                          </label>
-                        );
-                      })}
+            openLogType === 'cleaning_monthly') &&
+            (() => {
+              const tpl = getOpsChecklistTemplate(openLogType);
+              let runningIdx = 0;
+              return (
+                <div className="space-y-3">
+                  {tpl.sections.map((sec) => (
+                    <div key={sec.heading} className="space-y-1.5">
+                      <div className="text-xs font-bold text-[#7A675C]">{sec.heading}</div>
+                      <div className="space-y-1.5">
+                        {sec.items.map((itemText) => {
+                          const idx = runningIdx++;
+                          const checked = Boolean(checkedMap[idx]);
+                          return (
+                            <label
+                              key={idx}
+                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border min-h-[44px] cursor-pointer ${
+                                checked
+                                  ? 'bg-emerald-50/70 border-emerald-300'
+                                  : 'bg-white border-[#E6D8C6]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setCheckedMap((prev) => ({ ...prev, [idx]: e.target.checked }));
+                                  setConfirmIncomplete(false);
+                                }}
+                                className="w-5 h-5 mt-0.5 accent-[#8E1B1B] shrink-0"
+                              />
+                              <span className="text-xs text-[#2A1A14] leading-relaxed">
+                                {itemText}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
 
-                {confirmIncomplete && (
-                  <div
-                    role="alert"
-                    className="p-3.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F] space-y-2"
-                  >
-                    <p className="text-xs font-bold text-[#8E5B00]">
-                      {t.cafeOps.incompleteChecklistWarning}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => void submitLog(true)}
-                        className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
-                      >
-                        {t.cafeOps.submitAnywayButton}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmIncomplete(false)}
-                        className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#2A1A14]"
-                      >
-                        {t.common.cancel}
-                      </button>
+                  {confirmIncomplete && (
+                    <div
+                      role="alert"
+                      className="p-3.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F] space-y-2"
+                    >
+                      <p className="text-xs font-bold text-[#8E5B00]">
+                        {t.cafeOps.incompleteChecklistWarning}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void submitLog(true)}
+                          className="min-h-[44px] px-4 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold"
+                        >
+                          {t.cafeOps.submitAnywayButton}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmIncomplete(false)}
+                          className="min-h-[44px] px-4 rounded-xl border border-[#E6D8C6] bg-white text-xs font-semibold text-[#2A1A14]"
+                        >
+                          {t.common.cancel}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Espresso Dial-In Form */}
           {openLogType === 'dialin' && (
@@ -631,21 +676,21 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   type="text"
                   value={dialCrop}
                   onChange={(e) => setDialCrop(e.target.value)}
-                  placeholder="المحصول *"
+                  placeholder={t.cafeOps.cropPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                 />
                 <input
                   type="text"
                   value={dialRoastery}
                   onChange={(e) => setDialRoastery(e.target.value)}
-                  placeholder="المحمصة"
+                  placeholder={t.cafeOps.roasteryPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                 />
                 <input
                   type="text"
                   value={dialGrinder}
                   onChange={(e) => setDialGrinder(e.target.value)}
-                  placeholder="الطاحونة"
+                  placeholder={t.cafeOps.grinderPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                 />
                 <input
@@ -653,7 +698,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   inputMode="decimal"
                   value={dialSetting}
                   onChange={(e) => setDialSetting(e.target.value)}
-                  placeholder="رقم الطحنة"
+                  placeholder={t.cafeOps.grindSettingPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                 />
                 <input
@@ -662,7 +707,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   dir="ltr"
                   value={dialDose}
                   onChange={(e) => setDialDose(e.target.value)}
-                  placeholder="الجرعة (غرام) *"
+                  placeholder={t.cafeOps.dosePlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left tabular-nums"
                 />
                 <input
@@ -671,7 +716,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   dir="ltr"
                   value={dialYield}
                   onChange={(e) => setDialYield(e.target.value)}
-                  placeholder="الناتج (غرام) *"
+                  placeholder={t.cafeOps.yieldPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left tabular-nums"
                 />
                 <input
@@ -680,7 +725,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   dir="ltr"
                   value={dialTimeSec}
                   onChange={(e) => setDialTimeSec(e.target.value)}
-                  placeholder="الوقت (ثانية) *"
+                  placeholder={t.cafeOps.timeSecPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left tabular-nums"
                 />
                 <input
@@ -689,21 +734,21 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   dir="ltr"
                   value={dialTempC}
                   onChange={(e) => setDialTempC(e.target.value)}
-                  placeholder="الحرارة (°م)"
+                  placeholder={t.cafeOps.tempCPlaceholder}
                   className="min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left tabular-nums"
                 />
               </div>
 
               {liveDialRatio && (
                 <div className="p-2.5 rounded-xl bg-[#FDF6E7] border border-[#C49A3F] text-xs font-bold text-[#2A1A14] tabular-nums">
-                  نسبة الاستخلاص المحسوبة تلقائياً: <span dir="ltr">{liveDialRatio}</span>
+                  {t.cafeOps.autoRatioLabel} <span dir="ltr">{liveDialRatio}</span>
                 </div>
               )}
 
               <div className="space-y-1.5">
-                <div className="text-xs font-bold text-[#7A675C]">الطعم:</div>
+                <div className="text-xs font-bold text-[#7A675C]">{t.cafeOps.tasteLabel}</div>
                 <div className="flex flex-wrap gap-2">
-                  {TASTE_OPTIONS.map((opt) => (
+                  {tasteOptions.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
@@ -729,7 +774,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   className="w-5 h-5 accent-[#8E1B1B]"
                 />
                 <span className="text-xs font-bold text-[#2A1A14]">
-                  هذا هو الإعداد المعتمد حالياً
+                  {t.cafeOps.approvedDialInCheckbox}
                 </span>
               </label>
             </div>
@@ -752,7 +797,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                             prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r))
                           )
                         }
-                        placeholder="اسم الثلاجة"
+                        placeholder={t.cafeOps.fridgeNamePlaceholder}
                         className="flex-1 min-w-[140px] min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
                       />
                       <input
@@ -777,7 +822,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                       {fridgeRows.length > 1 && (
                         <button
                           type="button"
-                          aria-label="حذف الثلاجة"
+                          aria-label={t.cafeOps.deleteFridgeAria}
                           onClick={() =>
                             setFridgeRows((prev) => prev.filter((_, i) => i !== idx))
                           }
@@ -794,13 +839,13 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   onClick={() =>
                     setFridgeRows((prev) => [
                       ...prev,
-                      { name: `ثلاجة ${prev.length + 1}`, tempInput: '' },
+                      { name: `${t.cafeOps.fridgeDefaultPrefix} ${prev.length + 1}`, tempInput: '' },
                     ])
                   }
                   className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#F6EDE0] text-xs font-bold text-[#2A1A14] inline-flex items-center gap-1.5"
                 >
                   <Plus className="w-4 h-4 text-[#8E1B1B]" />
-                  <span>إضافة ثلاجة</span>
+                  <span>{t.cafeOps.addFridgeButton}</span>
                 </button>
               </div>
 
@@ -817,7 +862,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#2A1A14] flex items-center gap-1.5">
                   <Thermometer className="w-4 h-4 text-[#8E1B1B]" />
-                  <span>قراءة TDS للماء (ppm) — للتسجيل فقط</span>
+                  <span>{t.cafeOps.tdsLabel}</span>
                 </label>
                 <input
                   type="text"
@@ -825,7 +870,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                   dir="ltr"
                   value={tdsInput}
                   onChange={(e) => setTdsInput(e.target.value)}
-                  placeholder="مثال: 95"
+                  placeholder={t.cafeOps.tdsPlaceholder}
                   className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left tabular-nums"
                 />
               </div>
@@ -836,7 +881,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
           {openLogType === 'waste' && (
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2">
-                {WASTE_CATEGORIES.map((cat) => (
+                {wasteCategories.map((cat) => (
                   <button
                     key={cat.value}
                     type="button"
@@ -858,14 +903,14 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                 dir="ltr"
                 value={wasteAmount}
                 onChange={(e) => setWasteAmount(e.target.value)}
-                placeholder="الكمية *"
+                placeholder={t.cafeOps.wasteAmountPlaceholder}
                 className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs text-left tabular-nums"
               />
               <input
                 type="text"
                 value={wasteReason}
                 onChange={(e) => setWasteReason(e.target.value)}
-                placeholder="السبب (اختياري)"
+                placeholder={t.cafeOps.wasteReasonPlaceholder}
                 className="w-full min-h-[44px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-xs"
               />
             </div>
@@ -877,7 +922,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
             maxLength={500}
             value={logNote}
             onChange={(e) => setLogNote(e.target.value.slice(0, 500))}
-            placeholder="ملاحظة إضافية (اختياري)..."
+            placeholder={t.cafeOps.optionalNotePlaceholder}
             className="w-full rounded-xl border border-[#E6D8C6] bg-white px-3 py-2 text-xs text-[#2A1A14]"
           />
 
@@ -939,7 +984,7 @@ export const CafeOpsTodayTab: React.FC<CafeOpsTodayTabProps> = ({
                     </span>
                     {overnight && (
                       <span className="px-1.5 py-0.5 rounded-md bg-[#FDF6E7] border border-[#C49A3F] text-[10px] text-[#8E5B00]">
-                        اليوم التالي
+                        {t.cafeOps.nextDayLabel}
                       </span>
                     )}
                   </div>

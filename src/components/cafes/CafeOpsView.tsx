@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   ClipboardCheck,
+  Info,
   Loader2,
   Lock,
   RefreshCw,
@@ -28,6 +29,7 @@ import {
 import {
   evaluateCafeOpsSubscription,
   getBaghdadDayNumber,
+  OPS_LEADER_QUERY_LIMIT,
   resolveCafeOpsRole,
 } from '../../lib/cafeOpsLogic';
 import { isCafeTeamLeaderForCafe } from '../../lib/cafeTeamLogic';
@@ -52,14 +54,28 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
   const { firebaseUser, showToast, t } = useApp();
   const uid = firebaseUser?.uid || '';
 
-  const [checkingAccess, setCheckingAccess] = useState(true);
-  const [accessError, setAccessError] = useState<string | null>(null);
+  // Depend only on stable identity/authorization fields (not the entire `cafe` object reference)
+  const cafeId = cafe.id;
+  const cafeOwnerId = cafe.ownerMemberId || '';
+  const cafeManagersKey = (cafe.managers || []).join(',');
+  const cafeIdentity = useMemo(
+    () => ({
+      id: cafeId,
+      ownerMemberId: cafeOwnerId || undefined,
+      managers: cafeManagersKey ? cafeManagersKey.split(',') : [],
+    }),
+    [cafeId, cafeOwnerId, cafeManagersKey]
+  );
+
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [initialError, setInitialError] = useState<string | null>(null);
+  const [backgroundError, setBackgroundError] = useState<string | null>(null);
+  const [hitLeaderLimit500, setHitLeaderLimit500] = useState(false);
+
   const [ownTeamEntry, setOwnTeamEntry] = useState<CafeTeamMember | null>(null);
   const [activeTeam, setActiveTeam] = useState<CafeTeamMember[]>([]);
-
   const [config, setConfig] = useState<CafeOpsConfig | null>(null);
-  const [loadingOps, setLoadingOps] = useState(false);
-  const [opsError, setOpsError] = useState<string | null>(null);
   const [activating, setActivating] = useState(false);
 
   const [logs, setLogs] = useState<CafeOpsLog[]>([]);
@@ -70,54 +86,78 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
   const [activeTab, setActiveTab] = useState<'today' | 'monitor'>('today');
 
   const loadSeqRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
+  const contextKeyRef = useRef('');
 
   const isLeader = useMemo(
-    () => Boolean(uid && isCafeTeamLeaderForCafe(cafe, uid)),
-    [cafe, uid]
+    () => Boolean(uid && isCafeTeamLeaderForCafe(cafeIdentity, uid)),
+    [cafeIdentity, uid]
   );
 
   const role = useMemo(() => {
     const teamList = ownTeamEntry ? [ownTeamEntry] : [];
-    return resolveCafeOpsRole(cafe, uid, teamList);
-  }, [cafe, uid, ownTeamEntry]);
+    return resolveCafeOpsRole(cafeIdentity, uid, teamList);
+  }, [cafeIdentity, uid, ownTeamEntry]);
 
   const isActiveTeamMember = Boolean(ownTeamEntry && ownTeamEntry.status === 'active');
 
   const loadAll = useCallback(async () => {
     const seq = ++loadSeqRef.current;
+    const contextKey = `${cafeId}::${uid}`;
+    if (contextKeyRef.current !== contextKey) {
+      contextKeyRef.current = contextKey;
+      hasLoadedOnceRef.current = false;
+    }
+    const isFirstLoad = !hasLoadedOnceRef.current;
+
     if (!uid) {
-      setCheckingAccess(false);
+      hasLoadedOnceRef.current = true;
       setOwnTeamEntry(null);
       setConfig(null);
+      setInitialError(null);
+      setBackgroundError(null);
+      setInitialLoading(false);
+      setRefreshing(false);
       return;
     }
 
-    setCheckingAccess(true);
-    setAccessError(null);
-    setOpsError(null);
+    if (isFirstLoad) {
+      setInitialLoading(true);
+      setInitialError(null);
+    } else {
+      setRefreshing(true);
+      setBackgroundError(null);
+    }
 
     try {
-      const ownEntry = await fetchOwnCafeTeamEntryInCloud(cafe.id, uid);
+      const ownEntry = await fetchOwnCafeTeamEntryInCloud(cafeId, uid);
       if (seq !== loadSeqRef.current) return;
-      setOwnTeamEntry(ownEntry);
 
-      const currentRole = resolveCafeOpsRole(cafe, uid, ownEntry ? [ownEntry] : []);
-      setCheckingAccess(false);
-
+      const currentRole = resolveCafeOpsRole(cafeIdentity, uid, ownEntry ? [ownEntry] : []);
       if (currentRole === 'none') {
+        setOwnTeamEntry(ownEntry);
+        setConfig(null);
+        setHitLeaderLimit500(false);
+        hasLoadedOnceRef.current = true;
+        setInitialLoading(false);
+        setRefreshing(false);
         return;
       }
 
-      setLoadingOps(true);
-      const cfg = await fetchCafeOpsConfigInCloud(cafe.id);
+      const cfg = await fetchCafeOpsConfigInCloud(cafeId);
       if (seq !== loadSeqRef.current) return;
-      setConfig(cfg);
 
       if (!cfg) {
+        setOwnTeamEntry(ownEntry);
+        setConfig(null);
         setLogs([]);
         setShifts([]);
         setAttendance([]);
         setStaffNotes([]);
+        setHitLeaderLimit500(false);
+        hasLoadedOnceRef.current = true;
+        setInitialLoading(false);
+        setRefreshing(false);
         return;
       }
 
@@ -126,42 +166,61 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
 
       if (currentRole === 'leader') {
         const [teamRows, logRows, shiftRows, attRows, noteRows] = await Promise.all([
-          fetchActiveCafeTeamInCloud(cafe.id),
-          fetchCafeOpsLogsForLeaderInCloud(cafe.id, fromDay),
-          fetchCafeOpsShiftsForLeaderInCloud(cafe.id, fromDay),
-          fetchCafeOpsAttendanceForLeaderInCloud(cafe.id, fromDay),
-          fetchCafeOpsStaffNotesForLeaderInCloud(cafe.id),
+          fetchActiveCafeTeamInCloud(cafeId),
+          fetchCafeOpsLogsForLeaderInCloud(cafeId, fromDay),
+          fetchCafeOpsShiftsForLeaderInCloud(cafeId, fromDay),
+          fetchCafeOpsAttendanceForLeaderInCloud(cafeId, fromDay),
+          fetchCafeOpsStaffNotesForLeaderInCloud(cafeId),
         ]);
         if (seq !== loadSeqRef.current) return;
+        setOwnTeamEntry(ownEntry);
+        setConfig(cfg);
         setActiveTeam(teamRows);
         setLogs(logRows);
         setShifts(shiftRows);
         setAttendance(attRows);
         setStaffNotes(noteRows);
+        setHitLeaderLimit500(
+          logRows.length >= OPS_LEADER_QUERY_LIMIT ||
+            shiftRows.length >= OPS_LEADER_QUERY_LIMIT ||
+            attRows.length >= OPS_LEADER_QUERY_LIMIT
+        );
       } else {
         const [logRows, shiftRows, attRows, noteRows] = await Promise.all([
-          fetchCafeOpsLogsForMemberInCloud(cafe.id, uid),
-          fetchCafeOpsShiftsForMemberInCloud(cafe.id, uid),
-          fetchCafeOpsAttendanceForMemberInCloud(cafe.id, uid),
-          fetchCafeOpsStaffNotesForMemberInCloud(cafe.id, uid),
+          fetchCafeOpsLogsForMemberInCloud(cafeId, uid),
+          fetchCafeOpsShiftsForMemberInCloud(cafeId, uid),
+          fetchCafeOpsAttendanceForMemberInCloud(cafeId, uid),
+          fetchCafeOpsStaffNotesForMemberInCloud(cafeId, uid),
         ]);
         if (seq !== loadSeqRef.current) return;
+        setOwnTeamEntry(ownEntry);
+        setConfig(cfg);
         setLogs(logRows);
         setShifts(shiftRows);
         setAttendance(attRows);
         setStaffNotes(noteRows);
+        setHitLeaderLimit500(false);
       }
+
+      hasLoadedOnceRef.current = true;
+      setInitialError(null);
+      setBackgroundError(null);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       console.error('Failed to load cafe_ops data:', err);
-      setCheckingAccess(false);
-      setOpsError(t.cafeOps.loadError);
+      if (isFirstLoad) {
+        setInitialError(t.cafeOps.loadError);
+      } else {
+        // Keep current displayed data & open forms intact; show non-destructive alert
+        setBackgroundError(t.cafeOps.refreshError);
+      }
     } finally {
       if (seq === loadSeqRef.current) {
-        setLoadingOps(false);
+        setInitialLoading(false);
+        setRefreshing(false);
       }
     }
-  }, [cafe, uid, t.cafeOps.loadError]);
+  }, [cafeId, cafeIdentity, uid, t.cafeOps.loadError, t.cafeOps.refreshError]);
 
   useEffect(() => {
     void loadAll();
@@ -171,7 +230,7 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
     if (!uid || !isLeader) return;
     setActivating(true);
     try {
-      const created = await activateCafeOpsInCloud(cafe.id, uid);
+      const created = await activateCafeOpsInCloud(cafeId, uid);
       setConfig(created);
       showToast(t.cafeOps.activatedToast);
       await loadAll();
@@ -198,15 +257,15 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
           <span>{t.cafeMenu.backToCafeButton}</span>
         </button>
 
-        {role !== 'none' && config && (
+        {!initialLoading && role !== 'none' && config && (
           <button
             type="button"
-            disabled={loadingOps}
+            disabled={refreshing}
             onClick={() => void loadAll()}
-            className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-bold text-[#2A1A14] inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 rounded-xl border border-[#E6D8C6] bg-[#FFFDF9] text-xs font-bold text-[#2A1A14] inline-flex items-center gap-1.5 disabled:opacity-60"
           >
-            <RefreshCw className={`w-4 h-4 text-[#8E1B1B] ${loadingOps ? 'animate-spin' : ''}`} />
-            <span>تحديث</span>
+            <RefreshCw className={`w-4 h-4 text-[#8E1B1B] ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{t.cafeOps.refreshButton}</span>
           </button>
         )}
       </div>
@@ -225,21 +284,21 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
         </p>
       </section>
 
-      {/* Checking access */}
-      {checkingAccess ? (
+      {/* First-time full loader ONLY (never unmounts open forms on background refresh, never shows "not done" before logs finish) */}
+      {initialLoading ? (
         <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-8 flex items-center justify-center gap-2 text-xs text-[#7A675C]">
           <Loader2 className="w-5 h-5 animate-spin text-[#8E1B1B]" />
           <span>...</span>
         </div>
-      ) : accessError || opsError ? (
-        /* Load Error — NEVER treat as empty or unactivated */
+      ) : initialError ? (
+        /* First-load Error — NEVER treat as empty or unactivated */
         <section
           role="alert"
           className="bg-[#FFFDF9] border border-[#8E1B1B]/35 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3"
         >
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#8E1B1B]">
             <AlertCircle className="w-5 h-5 shrink-0" />
-            <span>{accessError || opsError}</span>
+            <span>{initialError}</span>
           </div>
           <button
             type="button"
@@ -256,11 +315,6 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
           <Lock className="w-7 h-7 text-[#8E1B1B] mx-auto" />
           <p className="text-sm font-bold text-[#2A1A14]">{t.cafeOps.teamOnlyMessage}</p>
         </section>
-      ) : loadingOps && !config ? (
-        <div className="bg-[#FFFDF9] border border-[#E6D8C6] rounded-2xl p-8 flex items-center justify-center gap-2 text-xs text-[#7A675C]">
-          <Loader2 className="w-5 h-5 animate-spin text-[#8E1B1B]" />
-          <span>...</span>
-        </div>
       ) : !config ? (
         /* Not Activated Yet */
         <section className="bg-[#FFFDF9] border border-[#C49A3F] rounded-2xl p-5 space-y-3.5 text-center">
@@ -294,6 +348,28 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
       ) : (
         /* Activated Workspace */
         <div className="space-y-4">
+          {/* Non-destructive Background Refresh Failure Banner */}
+          {backgroundError && (
+            <div
+              role="alert"
+              className="rounded-2xl p-3.5 bg-[#8E1B1B]/10 border border-[#8E1B1B]/40 text-xs font-bold text-[#8E1B1B] flex flex-wrap items-center justify-between gap-2 no-print"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{backgroundError}</span>
+              </div>
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={() => void loadAll()}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>{t.common.retry}</span>
+              </button>
+            </div>
+          )}
+
           {/* Subscription / Trial Status Banner for Leader */}
           {isLeader && subState.isWritable && (
             <div
@@ -313,7 +389,8 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
                   {subState.phase === 'subscribed'
                     ? t.cafeOps.subscribedStatusLabel
                     : t.cafeOps.trialStatusLabel}
-                  : متبقّي {subState.remainingDays} يوم (حتى {subState.effectiveEndsAtIso})
+                  : {t.cafeOps.remainingLabel} {subState.remainingDays} {t.cafeOps.dayUnit} (
+                  {t.cafeOps.untilLabel} {subState.effectiveEndsAtIso})
                 </span>
               </div>
               {subState.reminderLevel !== 'none' && (
@@ -323,6 +400,14 @@ export const CafeOpsView: React.FC<CafeOpsViewProps> = ({ cafe, onBackToCafe }) 
                     : t.cafeOps.reminder14Days}
                 </span>
               )}
+            </div>
+          )}
+
+          {/* Leader 500-record cap notice */}
+          {isLeader && hitLeaderLimit500 && (
+            <div className="rounded-2xl p-3 bg-[#FDF6E7] border border-[#C49A3F] text-xs font-bold text-[#8E5B00] flex items-center gap-2 no-print">
+              <Info className="w-4 h-4 shrink-0" />
+              <span>{t.cafeOps.showingLatest500Notice}</span>
             </div>
           )}
 

@@ -6055,7 +6055,7 @@ export async function adminUpdateCafeOpsSubscriptionInCloud(
   }
 }
 
-// --- Leader Queries (owner/manager: single-field inequality dayNumber >= X, limit 500) ---
+// --- Leader Queries (owner/manager: single-field inequality dayNumber >= X, newest first, limit 500) ---
 
 export async function fetchCafeOpsLogsForLeaderInCloud(
   cafeId: string,
@@ -6067,6 +6067,7 @@ export async function fetchCafeOpsLogsForLeaderInCloud(
       query(
         collection(db, 'cafe_ops', safeId, 'logs'),
         where('dayNumber', '>=', fromDayNumber),
+        orderBy('dayNumber', 'desc'),
         limit(500)
       )
     );
@@ -6088,6 +6089,7 @@ export async function fetchCafeOpsShiftsForLeaderInCloud(
       query(
         collection(db, 'cafe_ops', safeId, 'shifts'),
         where('dayNumber', '>=', fromDayNumber),
+        orderBy('dayNumber', 'desc'),
         limit(500)
       )
     );
@@ -6109,6 +6111,7 @@ export async function fetchCafeOpsAttendanceForLeaderInCloud(
       query(
         collection(db, 'cafe_ops', safeId, 'attendance'),
         where('dayNumber', '>=', fromDayNumber),
+        orderBy('dayNumber', 'desc'),
         limit(500)
       )
     );
@@ -6118,6 +6121,77 @@ export async function fetchCafeOpsAttendanceForLeaderInCloud(
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/attendance`);
   }
+}
+
+async function fetchCafeOpsCollectionRangePaginated<T>(
+  cafeId: string,
+  subcollection: 'logs' | 'shifts' | 'attendance',
+  fromDayNumber: number,
+  toDayNumber: number,
+  mapper: (id: string, data: Record<string, unknown>) => T
+): Promise<T[]> {
+  const safeId = sanitizeId(cafeId);
+  const colRef = collection(db, 'cafe_ops', safeId, subcollection);
+  const results: T[] = [];
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  const BATCH_SIZE = 500;
+  const MAX_PAGES = 20;
+
+  try {
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const constraints: QueryConstraint[] = [
+        where('dayNumber', '>=', fromDayNumber),
+        where('dayNumber', '<=', toDayNumber),
+        orderBy('dayNumber', 'desc'),
+        ...(lastDoc ? [startAfter(lastDoc)] : []),
+        limit(BATCH_SIZE),
+      ];
+      const snap = await getDocs(query(colRef, ...constraints));
+      for (const d of snap.docs) {
+        results.push(mapper(d.id, d.data() as Record<string, unknown>));
+      }
+      if (snap.docs.length < BATCH_SIZE) {
+        break;
+      }
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+    return results;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_ops/${safeId}/${subcollection}`);
+  }
+}
+
+/**
+ * Fetches full logs, shifts, and attendance for a bounded date range [fromDayNumber, toDayNumber]
+ * using paginated `startAfter` batches (zero composite index).
+ */
+export async function fetchCafeOpsRangeForLeaderExportInCloud(
+  cafeId: string,
+  fromDayNumber: number,
+  toDayNumber: number
+): Promise<{
+  logs: CafeOpsLog[];
+  shifts: CafeOpsShift[];
+  attendance: CafeOpsAttendance[];
+}> {
+  const [logs, shifts, attendance] = await Promise.all([
+    fetchCafeOpsCollectionRangePaginated(cafeId, 'logs', fromDayNumber, toDayNumber, mapCafeOpsLog),
+    fetchCafeOpsCollectionRangePaginated(
+      cafeId,
+      'shifts',
+      fromDayNumber,
+      toDayNumber,
+      mapCafeOpsShift
+    ),
+    fetchCafeOpsCollectionRangePaginated(
+      cafeId,
+      'attendance',
+      fromDayNumber,
+      toDayNumber,
+      mapCafeOpsAttendance
+    ),
+  ]);
+  return { logs, shifts, attendance };
 }
 
 export async function fetchCafeOpsStaffNotesForLeaderInCloud(
@@ -6140,7 +6214,7 @@ export async function fetchCafeOpsStaffNotesForLeaderInCloud(
   }
 }
 
-// --- Team Member Queries (single equality filter on own uid, limit 100 — zero composite index) ---
+// --- Team Member Queries (equality filter on own uid + documentId desc, limit 100 — zero composite index) ---
 
 export async function fetchCafeOpsLogsForMemberInCloud(
   cafeId: string,
@@ -6152,6 +6226,7 @@ export async function fetchCafeOpsLogsForMemberInCloud(
       query(
         collection(db, 'cafe_ops', safeId, 'logs'),
         where('byUid', '==', memberUid),
+        orderBy(documentId(), 'desc'),
         limit(100)
       )
     );
@@ -6173,6 +6248,7 @@ export async function fetchCafeOpsShiftsForMemberInCloud(
       query(
         collection(db, 'cafe_ops', safeId, 'shifts'),
         where('memberUid', '==', memberUid),
+        orderBy(documentId(), 'desc'),
         limit(100)
       )
     );
@@ -6194,6 +6270,7 @@ export async function fetchCafeOpsAttendanceForMemberInCloud(
       query(
         collection(db, 'cafe_ops', safeId, 'attendance'),
         where('memberUid', '==', memberUid),
+        orderBy(documentId(), 'desc'),
         limit(100)
       )
     );

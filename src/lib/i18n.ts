@@ -575,7 +575,109 @@ export interface Translations {
     noteSavedToast: string;
     exportPrintTitle: string;
     exportCsvButton: string;
+    exportingButton: string;
     printButton: string;
+    refreshButton: string;
+    refreshError: string;
+    remainingLabel: string;
+    dayUnit: string;
+    untilLabel: string;
+    showingLatest500Notice: string;
+    yesterdayCheckInPrefix: string;
+    checkoutExpiredNotice: string;
+    doneLabel: string;
+    todayLabel: string;
+    yesterdayLabel: string;
+    nextDayLabel: string;
+    logOpening: string;
+    logClosing: string;
+    logDialin: string;
+    logTempsWater: string;
+    logWaste: string;
+    logCleaningWeekly: string;
+    logCleaningMonthly: string;
+    tasteSour: string;
+    tasteBalanced: string;
+    tasteBitter: string;
+    wasteMilkMl: string;
+    wasteShotsCount: string;
+    wasteBeansG: string;
+    wasteOther: string;
+    grinderLabel: string;
+    gramUnit: string;
+    secUnit: string;
+    cropPlaceholder: string;
+    roasteryPlaceholder: string;
+    grinderPlaceholder: string;
+    grindSettingPlaceholder: string;
+    dosePlaceholder: string;
+    yieldPlaceholder: string;
+    timeSecPlaceholder: string;
+    tempCPlaceholder: string;
+    autoRatioLabel: string;
+    tasteLabel: string;
+    approvedDialInCheckbox: string;
+    fridgeNamePlaceholder: string;
+    fridgeDefaultPrefix: string;
+    milkFridgeDefault: string;
+    deleteFridgeAria: string;
+    addFridgeButton: string;
+    tdsLabel: string;
+    tdsPlaceholder: string;
+    wasteAmountPlaceholder: string;
+    wasteReasonPlaceholder: string;
+    optionalNotePlaceholder: string;
+    errCompleteName: string;
+    errCropRequired: string;
+    errDoseYieldRequired: string;
+    errTimeRequired: string;
+    errFridgeInvalid: string;
+    errTempOrTdsRequired: string;
+    errWasteQtyRequired: string;
+    missingItemsCountLabel: string;
+    deleteLogAria: string;
+    prevWeekAria: string;
+    nextWeekAria: string;
+    selectTeamMemberOption: string;
+    selectMemberOption: string;
+    fromLabel: string;
+    toLabel: string;
+    overnightShiftHint: string;
+    shiftNotePlaceholder: string;
+    updateShiftButton: string;
+    saveShiftButton: string;
+    addShiftButton: string;
+    noScheduledShifts: string;
+    editShiftAria: string;
+    deleteShiftAria: string;
+    noAttendanceOrShiftsDay: string;
+    lateMinutesPrefix: string;
+    minuteUnit: string;
+    scheduledLabel: string;
+    unscheduledLabel: string;
+    actualLabel: string;
+    noCheckInLabel: string;
+    correctedByLabel: string;
+    managerFallbackLabel: string;
+    saveCorrectionButton: string;
+    noActiveTeamMembers: string;
+    logsCountLabel: string;
+    attendanceCountLabel: string;
+    lateCountLabel: string;
+    staffNotePlaceholder: string;
+    addNoteButton: string;
+    noStaffNotes: string;
+    deleteNoteAria: string;
+    errSelectActiveMember: string;
+    errInvalidShiftRange: string;
+    errInvalidTimeFormat: string;
+    errCheckoutBeforeIn: string;
+    errCheckoutAfter24h: string;
+    errCheckoutInFuture: string;
+    errStaffNoteInvalid: string;
+    errExportInvalidDates: string;
+    errExportInvertedRange: string;
+    errExportExceeds92Days: string;
   };
 }
 
@@ -1159,7 +1261,109 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noteSavedToast: 'تم حفظ الملاحظة بنجاح',
       exportPrintTitle: 'طباعة وتصدير السجلات',
       exportCsvButton: 'تصدير CSV',
+      exportingButton: 'جارٍ التصدير...',
       printButton: 'طباعة',
+      refreshButton: 'تحديث',
+      refreshError: 'تعذّر تحديث البيانات في الخلفية؛ تُعرض البيانات الحالية.',
+      remainingLabel: 'متبقّي',
+      dayUnit: 'يوم',
+      untilLabel: 'حتى',
+      showingLatest500Notice: 'تُعرض أحدث 500 سجل فقط',
+      yesterdayCheckInPrefix: 'حضور أمس',
+      checkoutExpiredNotice: 'انتهت مدة الانصراف، اطلب من المسؤول تصحيحه',
+      doneLabel: 'تم',
+      todayLabel: 'اليوم',
+      yesterdayLabel: 'أمس',
+      nextDayLabel: 'اليوم التالي',
+      logOpening: 'الافتتاح',
+      logClosing: 'الإغلاق',
+      logDialin: 'معايرة الإسبريسو',
+      logTempsWater: 'الحرارة والماء',
+      logWaste: 'الهدر',
+      logCleaningWeekly: 'التنظيف الأسبوعي',
+      logCleaningMonthly: 'التنظيف الشهري',
+      tasteSour: 'حامض',
+      tasteBalanced: 'متوازن',
+      tasteBitter: 'مر',
+      wasteMilkMl: 'حليب (مل)',
+      wasteShotsCount: 'شوتات (عدد)',
+      wasteBeansG: 'بن (غرام)',
+      wasteOther: 'أخرى',
+      grinderLabel: 'الطاحونة',
+      gramUnit: 'غ',
+      secUnit: 'ث',
+      cropPlaceholder: 'المحصول *',
+      roasteryPlaceholder: 'المحمصة',
+      grinderPlaceholder: 'الطاحونة',
+      grindSettingPlaceholder: 'رقم الطحنة',
+      dosePlaceholder: 'الجرعة (غرام) *',
+      yieldPlaceholder: 'الناتج (غرام) *',
+      timeSecPlaceholder: 'الوقت (ثانية) *',
+      tempCPlaceholder: 'الحرارة (°م)',
+      autoRatioLabel: 'نسبة الاستخلاص المحسوبة تلقائياً:',
+      tasteLabel: 'الطعم:',
+      approvedDialInCheckbox: 'هذا هو الإعداد المعتمد حالياً',
+      fridgeNamePlaceholder: 'اسم الثلاجة',
+      fridgeDefaultPrefix: 'ثلاجة',
+      milkFridgeDefault: 'ثلاجة الحليب',
+      deleteFridgeAria: 'حذف الثلاجة',
+      addFridgeButton: 'إضافة ثلاجة',
+      tdsLabel: 'قراءة TDS للماء (ppm) — للتسجيل فقط',
+      tdsPlaceholder: 'مثال: 95',
+      wasteAmountPlaceholder: 'الكمية *',
+      wasteReasonPlaceholder: 'السبب (اختياري)',
+      optionalNotePlaceholder: 'ملاحظة إضافية (اختياري)...',
+      errCompleteName: 'يرجى إكمال اسمك في ملف العضوية أولاً.',
+      errCropRequired: 'يرجى إدخال اسم المحصول.',
+      errDoseYieldRequired: 'يرجى إدخال الجرعة والناتج بأرقام صحيحة.',
+      errTimeRequired: 'يرجى إدخال وقت الاستخلاص بالثواني.',
+      errFridgeInvalid: 'يرجى إدخال اسم وحرارة كل ثلاجة بشكل صحيح.',
+      errTempOrTdsRequired: 'يرجى إدخال قراءة ثلاجة واحدة على الأقل أو قيمة TDS.',
+      errWasteQtyRequired: 'يرجى إدخال الكمية بشكل صحيح.',
+      missingItemsCountLabel: 'بنود ناقصة:',
+      deleteLogAria: 'حذف السجل',
+      prevWeekAria: 'الأسبوع السابق',
+      nextWeekAria: 'الأسبوع التالي',
+      selectTeamMemberOption: 'اختر عضو الفريق',
+      selectMemberOption: 'اختر العضو',
+      fromLabel: 'من',
+      toLabel: 'إلى',
+      overnightShiftHint: 'شفت ممتد بعد منتصف الليل (اليوم التالي)',
+      shiftNotePlaceholder: 'ملاحظة الشفت (اختياري)',
+      updateShiftButton: 'تحديث الشفت',
+      saveShiftButton: 'حفظ الشفت',
+      addShiftButton: 'إضافة شفت',
+      noScheduledShifts: 'لا توجد شفتات مجدولة',
+      editShiftAria: 'تعديل الشفت',
+      deleteShiftAria: 'حذف الشفت',
+      noAttendanceOrShiftsDay: 'لا توجد شفتات أو تسجيلات حضور لهذا اليوم.',
+      lateMinutesPrefix: 'تأخر',
+      minuteUnit: 'دقيقة',
+      scheduledLabel: 'المجدول:',
+      unscheduledLabel: 'غير مجدول',
+      actualLabel: 'الفعلي:',
+      noCheckInLabel: 'لم يسجل حضور',
+      correctedByLabel: 'مصحح بواسطة:',
+      managerFallbackLabel: 'المسؤول',
+      saveCorrectionButton: 'حفظ التصحيح',
+      noActiveTeamMembers: 'لا يوجد أعضاء فعّالون في فريق الكافيه حالياً.',
+      logsCountLabel: 'السجلات:',
+      attendanceCountLabel: 'الحضور:',
+      lateCountLabel: 'التأخير:',
+      staffNotePlaceholder: 'اكتب ملاحظة للعضو...',
+      addNoteButton: 'إضافة الملاحظة',
+      noStaffNotes: 'لا توجد ملاحظات مسجلة بعد.',
+      deleteNoteAria: 'حذف الملاحظة',
+      errSelectActiveMember: 'اختر عضواً من الفريق الفعّال أولاً.',
+      errInvalidShiftRange: 'يرجى إدخال وقت بداية ونهاية مختلفين بصيغة HH:MM.',
+      errInvalidTimeFormat: 'صيغة الوقت غير صالحة (HH:MM).',
+      errCheckoutBeforeIn: 'وقت الانصراف يجب أن يكون بعد وقت الحضور.',
+      errCheckoutAfter24h: 'وقت الانصراف لا يمكن أن يتجاوز 24 ساعة من الحضور.',
+      errCheckoutInFuture: 'لا يمكن تسجيل وقت انصراف في المستقبل.',
+      errStaffNoteInvalid: 'اختر العضو واكتب ملاحظة لا تقل عن حرفين.',
+      errExportInvalidDates: 'يرجى اختيار تاريخي البداية والنهاية بشكل صحيح.',
+      errExportInvertedRange: 'تاريخ البداية يجب أن يكون قبل أو مساوياً لتاريخ النهاية.',
+      errExportExceeds92Days: 'الحد الأقصى للتصدير هو 92 يوماً لكل ملف.',
     },
   },
   ku: {
@@ -1741,7 +1945,109 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noteSavedToast: 'تێبینییەکە بە سەرکەوتوویی پاشەکەوت کرا',
       exportPrintTitle: 'چاپکردن و دەرهێنانی تۆمارەکان',
       exportCsvButton: 'دەرهێنانی CSV',
+      exportingButton: 'دەرهێنان...',
       printButton: 'چاپکردن',
+      refreshButton: 'نوێکردنەوە',
+      refreshError: 'نەتوانرا داتاکان لە پاشبنەمادا نوێ بکرێنەوە؛ داتای ئێستا پیشان دەدرێت.',
+      remainingLabel: 'ماوە',
+      dayUnit: 'ڕۆژ',
+      untilLabel: 'هەتا',
+      showingLatest500Notice: 'تەنها ٥٠٠ نوێترین تۆمار پیشان دەدرێت',
+      yesterdayCheckInPrefix: 'هاتنی دوێنێ',
+      checkoutExpiredNotice: 'ماوەی دەرچوون تەواو بوو، داوا لە بەڕێوەبەر بکە چاکی بکات',
+      doneLabel: 'تەواو بوو',
+      todayLabel: 'ئەمڕۆ',
+      yesterdayLabel: 'دوێنێ',
+      nextDayLabel: 'ڕۆژی دواتر',
+      logOpening: 'کردنەوە',
+      logClosing: 'داخستن',
+      logDialin: 'ڕێکخستنی ئێسپرێسۆ',
+      logTempsWater: 'پلەی گەرمی و ئاو',
+      logWaste: 'بەفیڕۆچوون',
+      logCleaningWeekly: 'پاککردنەوەی هەفتانە',
+      logCleaningMonthly: 'پاککردنەوەی مانگانە',
+      tasteSour: 'ترش',
+      tasteBalanced: 'هاوسەنگ',
+      tasteBitter: 'تاڵ',
+      wasteMilkMl: 'شیر (مل)',
+      wasteShotsCount: 'شۆت (ژمارە)',
+      wasteBeansG: 'قاوە (گرام)',
+      wasteOther: 'هی تر',
+      grinderLabel: 'ئاش',
+      gramUnit: 'گ',
+      secUnit: 'چ',
+      cropPlaceholder: 'بەرهەم *',
+      roasteryPlaceholder: 'برژاندنگە',
+      grinderPlaceholder: 'ئاش',
+      grindSettingPlaceholder: 'ژمارەی هاڕین',
+      dosePlaceholder: 'بڕی قاوە (گرام) *',
+      yieldPlaceholder: 'دەرهێنان (گرام) *',
+      timeSecPlaceholder: 'کات (چرکە) *',
+      tempCPlaceholder: 'پلەی گەرمی (°C)',
+      autoRatioLabel: 'ڕێژەی دەرهێنانی خۆکار:',
+      tasteLabel: 'تام:',
+      approvedDialInCheckbox: 'ئەمە ڕێکخستنی پەسەندکراوی ئێستایە',
+      fridgeNamePlaceholder: 'ناوی ساردکەرەوە',
+      fridgeDefaultPrefix: 'ساردکەرەوە',
+      milkFridgeDefault: 'ساردکەرەوەی شیر',
+      deleteFridgeAria: 'سڕینەوەی ساردکەرەوە',
+      addFridgeButton: 'زیادکردنی ساردکەرەوە',
+      tdsLabel: 'خوێندنەوەی TDS ی ئاو (ppm) — تەنها بۆ تۆمارکردن',
+      tdsPlaceholder: 'نموونە: 95',
+      wasteAmountPlaceholder: 'بڕ *',
+      wasteReasonPlaceholder: 'هۆکار (ئارەزوومەندانە)',
+      optionalNotePlaceholder: 'تێبینی زیادە (ئارەزوومەندانە)...',
+      errCompleteName: 'تکایە سەرەتا ناوت لە پڕۆفایلی ئەندامێتی تەواو بکە.',
+      errCropRequired: 'تکایە ناوی بەرهەم بنووسە.',
+      errDoseYieldRequired: 'تکایە بڕی قاوە و دەرهێنان بە ژمارەی دروست بنووسە.',
+      errTimeRequired: 'تکایە کاتی دەرهێنان بە چرکە بنووسە.',
+      errFridgeInvalid: 'تکایە ناو و پلەی گەرمی هەر ساردکەرەوەیەک بە دروستی بنووسە.',
+      errTempOrTdsRequired: 'تکایە لانیکەم پلەی ساردکەرەوەیەک یان بەهای TDS بنووسە.',
+      errWasteQtyRequired: 'تکایە بڕەکە بە دروستی بنووسە.',
+      missingItemsCountLabel: 'بڕگە ناتەواوەکان:',
+      deleteLogAria: 'سڕینەوەی تۆمار',
+      prevWeekAria: 'هەفتەی پێشوو',
+      nextWeekAria: 'هەفتەی داهاتوو',
+      selectTeamMemberOption: 'ئەندامی تیم هەڵبژێرە',
+      selectMemberOption: 'ئەندام هەڵبژێرە',
+      fromLabel: 'لە',
+      toLabel: 'بۆ',
+      overnightShiftHint: 'شەفتێکە دوای نیوەشەو درێژ دەبێتەوە (ڕۆژی دواتر)',
+      shiftNotePlaceholder: 'تێبینی شەفت (ئارەزوومەندانە)',
+      updateShiftButton: 'نوێکردنەوەی شەفت',
+      saveShiftButton: 'پاشەکەوتکردنی شەفت',
+      addShiftButton: 'زیادکردنی شەفت',
+      noScheduledShifts: 'هیچ شەفتێکی خشتەکراو نییە',
+      editShiftAria: 'دەستکاریکردنی شەفت',
+      deleteShiftAria: 'سڕینەوەی شەفت',
+      noAttendanceOrShiftsDay: 'هیچ شەفت یان تۆماری هاتن بۆ ئەمڕۆ نییە.',
+      lateMinutesPrefix: 'دواکەوتن',
+      minuteUnit: 'خولەک',
+      scheduledLabel: 'خشتەکراو:',
+      unscheduledLabel: 'خشتەنەکراو',
+      actualLabel: 'ڕاستەقینە:',
+      noCheckInLabel: 'هاتن تۆمار نەکراوە',
+      correctedByLabel: 'چاککراوە لەلایەن:',
+      managerFallbackLabel: 'بەڕێوەبەر',
+      saveCorrectionButton: 'پاشەکەوتکردنی چاککردن',
+      noActiveTeamMembers: 'لە ئێستادا هیچ ئەندامێکی چالاک لە تیمی کافێکەدا نییە.',
+      logsCountLabel: 'تۆمارەکان:',
+      attendanceCountLabel: 'ئامادەبوون:',
+      lateCountLabel: 'دواکەوتن:',
+      staffNotePlaceholder: 'تێبینییەک بۆ ئەندام بنووسە...',
+      addNoteButton: 'زیادکردنی تێبینی',
+      noStaffNotes: 'هێشتا هیچ تێبینییەک تۆمار نەکراوە.',
+      deleteNoteAria: 'سڕینەوەی تێبینی',
+      errSelectActiveMember: 'سەرەتا ئەندامێک لە تیمی چالاک هەڵبژێرە.',
+      errInvalidShiftRange: 'تکایە کاتی دەستپێک و کۆتایی جیاواز بە شێوەی HH:MM بنووسە.',
+      errInvalidTimeFormat: 'شێوەی کات نادروستە (HH:MM).',
+      errCheckoutBeforeIn: 'کاتی دەرچوون دەبێت دوای کاتی هاتن بێت.',
+      errCheckoutAfter24h: 'کاتی دەرچوون نابێت لە ٢٤ کاتژمێر دوای هاتن تێپەڕێت.',
+      errCheckoutInFuture: 'ناتوانرێت کاتی دەرچوون لە داهاتوودا تۆمار بکرێت.',
+      errStaffNoteInvalid: 'ئەندامەکە هەڵبژێرە و تێبینییەک بنووسە کە لە ٢ پیت کەمتر نەبێت.',
+      errExportInvalidDates: 'تکایە بەرواری دەستپێک و کۆتایی بە دروستی هەڵبژێرە.',
+      errExportInvertedRange: 'بەرواری دەستپێک دەبێت پێش یان یەکسان بێت بە بەرواری کۆتایی.',
+      errExportExceeds92Days: 'زۆرترین ماوەی دەرهێنان ٩٢ ڕۆژە بۆ هەر فایلێک.',
     },
   },
   en: {
@@ -2323,7 +2629,109 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       noteSavedToast: 'Note saved successfully',
       exportPrintTitle: 'Print & Export Records',
       exportCsvButton: 'Export CSV',
+      exportingButton: 'Exporting...',
       printButton: 'Print',
+      refreshButton: 'Refresh',
+      refreshError: 'Could not refresh in the background; showing current data.',
+      remainingLabel: 'Remaining',
+      dayUnit: 'days',
+      untilLabel: 'until',
+      showingLatest500Notice: 'Showing the latest 500 records only',
+      yesterdayCheckInPrefix: 'Yesterday check-in',
+      checkoutExpiredNotice: 'Check-out window expired; ask management to correct it',
+      doneLabel: 'Done',
+      todayLabel: 'Today',
+      yesterdayLabel: 'Yesterday',
+      nextDayLabel: 'Next day',
+      logOpening: 'Opening',
+      logClosing: 'Closing',
+      logDialin: 'Espresso Dial-In',
+      logTempsWater: 'Temps & Water',
+      logWaste: 'Waste',
+      logCleaningWeekly: 'Weekly Cleaning',
+      logCleaningMonthly: 'Monthly Cleaning',
+      tasteSour: 'Sour',
+      tasteBalanced: 'Balanced',
+      tasteBitter: 'Bitter',
+      wasteMilkMl: 'Milk (ml)',
+      wasteShotsCount: 'Shots (count)',
+      wasteBeansG: 'Beans (g)',
+      wasteOther: 'Other',
+      grinderLabel: 'Grinder',
+      gramUnit: 'g',
+      secUnit: 's',
+      cropPlaceholder: 'Coffee crop *',
+      roasteryPlaceholder: 'Roastery',
+      grinderPlaceholder: 'Grinder',
+      grindSettingPlaceholder: 'Grind setting',
+      dosePlaceholder: 'Dose (g) *',
+      yieldPlaceholder: 'Yield (g) *',
+      timeSecPlaceholder: 'Time (sec) *',
+      tempCPlaceholder: 'Temp (°C)',
+      autoRatioLabel: 'Auto brew ratio:',
+      tasteLabel: 'Taste:',
+      approvedDialInCheckbox: 'Set as current approved dial-in',
+      fridgeNamePlaceholder: 'Fridge name',
+      fridgeDefaultPrefix: 'Fridge',
+      milkFridgeDefault: 'Milk Fridge',
+      deleteFridgeAria: 'Remove fridge',
+      addFridgeButton: 'Add Fridge',
+      tdsLabel: 'Water TDS (ppm) — logging only',
+      tdsPlaceholder: 'e.g. 95',
+      wasteAmountPlaceholder: 'Amount *',
+      wasteReasonPlaceholder: 'Reason (optional)',
+      optionalNotePlaceholder: 'Additional note (optional)...',
+      errCompleteName: 'Please complete your name in your profile first.',
+      errCropRequired: 'Please enter the coffee crop name.',
+      errDoseYieldRequired: 'Please enter valid dose and yield numbers.',
+      errTimeRequired: 'Please enter extraction time in seconds.',
+      errFridgeInvalid: 'Please enter a valid name and temperature for each fridge.',
+      errTempOrTdsRequired: 'Please enter at least one fridge reading or TDS value.',
+      errWasteQtyRequired: 'Please enter a valid amount.',
+      missingItemsCountLabel: 'Missing items:',
+      deleteLogAria: 'Delete log',
+      prevWeekAria: 'Previous week',
+      nextWeekAria: 'Next week',
+      selectTeamMemberOption: 'Select team member',
+      selectMemberOption: 'Select member',
+      fromLabel: 'From',
+      toLabel: 'To',
+      overnightShiftHint: 'Overnight shift past midnight (next day)',
+      shiftNotePlaceholder: 'Shift note (optional)',
+      updateShiftButton: 'Update Shift',
+      saveShiftButton: 'Save Shift',
+      addShiftButton: 'Add Shift',
+      noScheduledShifts: 'No scheduled shifts',
+      editShiftAria: 'Edit shift',
+      deleteShiftAria: 'Delete shift',
+      noAttendanceOrShiftsDay: 'No shifts or attendance records for this day.',
+      lateMinutesPrefix: 'Late',
+      minuteUnit: 'min',
+      scheduledLabel: 'Scheduled:',
+      unscheduledLabel: 'Unscheduled',
+      actualLabel: 'Actual:',
+      noCheckInLabel: 'No check-in',
+      correctedByLabel: 'Corrected by:',
+      managerFallbackLabel: 'Manager',
+      saveCorrectionButton: 'Save Correction',
+      noActiveTeamMembers: 'No active cafe team members yet.',
+      logsCountLabel: 'Logs:',
+      attendanceCountLabel: 'Attendance:',
+      lateCountLabel: 'Late:',
+      staffNotePlaceholder: 'Write a note for the member...',
+      addNoteButton: 'Add Note',
+      noStaffNotes: 'No staff notes recorded yet.',
+      deleteNoteAria: 'Delete note',
+      errSelectActiveMember: 'Please select an active team member first.',
+      errInvalidShiftRange: 'Please enter different start and end times in HH:MM format.',
+      errInvalidTimeFormat: 'Invalid time format (HH:MM).',
+      errCheckoutBeforeIn: 'Check-out time must be after check-in time.',
+      errCheckoutAfter24h: 'Check-out cannot exceed 24 hours from check-in.',
+      errCheckoutInFuture: 'Cannot record a check-out time in the future.',
+      errStaffNoteInvalid: 'Select a member and write a note of at least 2 characters.',
+      errExportInvalidDates: 'Please select valid start and end dates.',
+      errExportInvertedRange: 'Start date must be on or before end date.',
+      errExportExceeds92Days: 'Maximum export range is 92 days per file.',
     },
   },
 };

@@ -17,8 +17,20 @@ export const OPS_TRIAL_DAYS = 91; // Rules allow <= 92d; 91d gives full 3 months
 export const OPS_LATE_THRESHOLD_MINUTES = 10;
 export const OPS_FRIDGE_TEMP_MAX_C = 5;
 export const OPS_CHECKOUT_MAX_HOURS = 24;
+export const OPS_EXPORT_MAX_DAYS = 92;
+export const OPS_LEADER_QUERY_LIMIT = 500;
 
 export const OPS_CLOCK_REGEX = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+export const OPS_LOG_LABELS_AR: Record<CafeOpsLogType, string> = {
+  opening: 'الافتتاح',
+  closing: 'الإغلاق',
+  dialin: 'معايرة الإسبريسو',
+  temps_water: 'الحرارة والماء',
+  waste: 'الهدر',
+  cleaning_weekly: 'التنظيف الأسبوعي',
+  cleaning_monthly: 'التنظيف الشهري',
+};
 
 export const OPS_LOG_TYPES: readonly CafeOpsLogType[] = [
   'opening',
@@ -105,6 +117,156 @@ export function formatBaghdadClockHHMM(ms: number): string {
 export function formatBaghdadIsoFromMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '';
   return dayNumberToBaghdadIso(getBaghdadDayNumber(ms));
+}
+
+/**
+ * Returns the hour of day (0..23) in Baghdad time (UTC+3).
+ */
+export function getBaghdadHour(ms: number = Date.now()): number {
+  const d = new Date(ms + BAGHDAD_OFFSET_MS);
+  return d.getUTCHours();
+}
+
+/**
+ * Returns true between 00:00 and 04:59:59 Baghdad time (after-midnight closing window).
+ */
+export function isAfterMidnightClosingWindow(ms: number = Date.now()): boolean {
+  const h = getBaghdadHour(ms);
+  return h >= 0 && h < 5;
+}
+
+/**
+ * Default day offset when opening the "closing" log form:
+ * -1 (yesterday) between 00:00 and 05:00 Baghdad time, 0 (today) otherwise.
+ */
+export function getDefaultClosingLogDayOffset(ms: number = Date.now()): 0 | -1 {
+  return isAfterMidnightClosingWindow(ms) ? -1 : 0;
+}
+
+export interface ActiveAttendanceResolution {
+  /** Most recent open attendance (no outAt) still within the 24h checkout window (today or yesterday). */
+  openAttendance: CafeOpsAttendance | null;
+  /** True when openAttendance belongs to a previous Baghdad day (e.g. yesterday). */
+  isOpenFromPreviousDay: boolean;
+  /** Most recent open attendance whose 24h checkout window has already expired (only when no valid open attendance). */
+  expiredOpenAttendance: CafeOpsAttendance | null;
+  /** Attendance record for today's Baghdad dayNumber, if any. */
+  todayAttendance: CafeOpsAttendance | null;
+  /** True when member can check in for today (not blocked by expired >24h open attendance). */
+  canCheckInToday: boolean;
+  /** True when member can check out right now on openAttendance. */
+  canCheckOut: boolean;
+}
+
+/**
+ * Resolves a team member's active check-in/check-out state, supporting overnight shifts after midnight.
+ * - Prefers the latest open attendance (no outAt) within 24 hours of inAt (even if yesterday).
+ * - If an open attendance is older than 24 hours, surfaces it as expired without blocking a new check-in today.
+ */
+export function resolveActiveMemberAttendance(
+  attendance: readonly CafeOpsAttendance[],
+  memberUid: string,
+  nowMs: number = Date.now()
+): ActiveAttendanceResolution {
+  const todayDay = getBaghdadDayNumber(nowMs);
+  const maxWindowMs = OPS_CHECKOUT_MAX_HOURS * 60 * 60 * 1000;
+
+  const mine = attendance
+    .filter((a) => a.memberUid === memberUid)
+    .sort((a, b) => b.inAtMs - a.inAtMs || b.dayNumber - a.dayNumber);
+
+  const todayAttendance = mine.find((a) => a.dayNumber === todayDay) || null;
+  const openRecords = mine.filter((a) => !a.outAt && !a.outAtMs);
+
+  const openAttendance =
+    openRecords.find((a) => Number.isFinite(a.inAtMs) && a.inAtMs > 0 && nowMs - a.inAtMs <= maxWindowMs) ||
+    null;
+
+  const expiredOpenAttendance = openAttendance
+    ? null
+    : openRecords.find((a) => Number.isFinite(a.inAtMs) && a.inAtMs > 0 && nowMs - a.inAtMs > maxWindowMs) ||
+      null;
+
+  const isOpenFromPreviousDay = Boolean(openAttendance && openAttendance.dayNumber < todayDay);
+  const canCheckOut = Boolean(openAttendance);
+  const canCheckInToday = !openAttendance && !todayAttendance;
+
+  return {
+    openAttendance,
+    isOpenFromPreviousDay,
+    expiredOpenAttendance,
+    todayAttendance,
+    canCheckInToday,
+    canCheckOut,
+  };
+}
+
+/**
+ * Finds the most recent relevant log for a given log type:
+ * - `cleaning_weekly`: any log recorded within the current Sat..Fri Baghdad week.
+ * - `cleaning_monthly`: any log recorded within the current Baghdad calendar month (YYYY-MM).
+ * - `closing`: between 00:00 and 05:00 Baghdad time, accepts today OR yesterday's closing log.
+ * - All other types: today's Baghdad day only.
+ */
+export function findLatestRelevantOpsLog(
+  type: CafeOpsLogType,
+  logs: readonly CafeOpsLog[],
+  nowMs: number = Date.now()
+): CafeOpsLog | null {
+  const todayDay = getBaghdadDayNumber(nowMs);
+  let matched: CafeOpsLog[];
+
+  if (type === 'cleaning_weekly') {
+    const weekStart = getWeekStartSaturday(todayDay);
+    const weekEnd = weekStart + 6;
+    matched = logs.filter(
+      (l) => l.type === 'cleaning_weekly' && l.dayNumber >= weekStart && l.dayNumber <= weekEnd
+    );
+  } else if (type === 'cleaning_monthly') {
+    const currentYearMonth = dayNumberToBaghdadIso(todayDay).slice(0, 7);
+    matched = logs.filter(
+      (l) =>
+        l.type === 'cleaning_monthly' &&
+        dayNumberToBaghdadIso(l.dayNumber).slice(0, 7) === currentYearMonth
+    );
+  } else if (type === 'closing' && isAfterMidnightClosingWindow(nowMs)) {
+    matched = logs.filter(
+      (l) => l.type === 'closing' && (l.dayNumber === todayDay || l.dayNumber === todayDay - 1)
+    );
+  } else {
+    matched = logs.filter((l) => l.type === type && l.dayNumber === todayDay);
+  }
+
+  if (matched.length === 0) return null;
+  return matched.reduce((best, cur) => {
+    if (cur.dayNumber !== best.dayNumber) {
+      return cur.dayNumber > best.dayNumber ? cur : best;
+    }
+    return cur.createdAtMs > best.createdAtMs ? cur : best;
+  });
+}
+
+export type OpsExportRangeValidation =
+  | { ok: true; fromDay: number; toDay: number; spanDays: number }
+  | { ok: false; reason: 'invalid_dates' | 'inverted_range' | 'exceeds_92_days'; spanDays?: number };
+
+/**
+ * Validates the selected CSV export date range (inclusive max 92 days per file).
+ */
+export function validateOpsExportRange(fromIso: string, toIso: string): OpsExportRangeValidation {
+  const fromDay = baghdadIsoToDayNumber(fromIso);
+  const toDay = baghdadIsoToDayNumber(toIso);
+  if (fromDay === null || toDay === null) {
+    return { ok: false, reason: 'invalid_dates' };
+  }
+  if (fromDay > toDay) {
+    return { ok: false, reason: 'inverted_range' };
+  }
+  const spanDays = toDay - fromDay + 1;
+  if (spanDays > OPS_EXPORT_MAX_DAYS) {
+    return { ok: false, reason: 'exceeds_92_days', spanDays };
+  }
+  return { ok: true, fromDay, toDay, spanDays };
 }
 
 export function isValidOpsClock(v: unknown): v is string {
@@ -445,12 +607,120 @@ export function buildWeeklyStaffSummaries(params: {
   });
 }
 
-function escapeCsvCell(val: unknown): string {
-  const str = String(val ?? '');
+/**
+ * Escapes a CSV cell and neutralizes Excel formula injection (=, +, -, @ prefix).
+ */
+export function sanitizeCsvCell(val: unknown): string {
+  let str = String(val ?? '');
+  if (/^[=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+const TASTE_LABELS_AR: Record<OpsTasteChoice, string> = {
+  sour: 'حامض',
+  balanced: 'متوازن',
+  bitter: 'مر',
+};
+
+const WASTE_LABELS_AR: Record<OpsWasteCategory, { label: string; unit: string }> = {
+  milk_ml: { label: 'حليب', unit: 'مل' },
+  shots_count: { label: 'شوتات', unit: 'شوت' },
+  beans_g: { label: 'بن', unit: 'غ' },
+  other: { label: 'أخرى', unit: '' },
+};
+
+/**
+ * Formats a detailed Arabic summary of a quality log for CSV export.
+ */
+export function formatOpsLogCsvDetails(log: CafeOpsLog): string {
+  const parts: string[] = [formatBaghdadClockHHMM(log.createdAtMs)];
+  const data = log.data || {};
+
+  if (
+    log.type === 'opening' ||
+    log.type === 'closing' ||
+    log.type === 'cleaning_weekly' ||
+    log.type === 'cleaning_monthly'
+  ) {
+    const checked = typeof data.checkedCount === 'number' ? data.checkedCount : null;
+    const total = typeof data.totalCount === 'number' ? data.totalCount : null;
+    if (checked !== null && total !== null) {
+      parts.push(`مكتمل ${checked}/${total}`);
+    }
+    const missing = Array.isArray(data.missingItems)
+      ? data.missingItems.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (missing.length > 0) {
+      parts.push(`بنود ناقصة: ${missing.join('، ')}`);
+    } else if (checked !== null && total !== null && checked >= total) {
+      parts.push('مكتمل بالكامل');
+    }
+  } else if (log.type === 'dialin') {
+    const crop = typeof data.crop === 'string' ? data.crop.trim() : '';
+    const roastery = typeof data.roastery === 'string' ? data.roastery.trim() : '';
+    const grinder = typeof data.grinder === 'string' ? data.grinder.trim() : '';
+    const setting = typeof data.grindSetting === 'string' ? data.grindSetting.trim() : '';
+    const dose = data.doseGrams;
+    const yld = data.yieldGrams;
+    const ratio = typeof data.ratio === 'string' ? data.ratio.trim() : '';
+    const timeSec = data.timeSeconds;
+    const tempC = data.tempC;
+    const tasteKey = data.taste as OpsTasteChoice | undefined;
+    const tasteLabel = tasteKey && TASTE_LABELS_AR[tasteKey] ? TASTE_LABELS_AR[tasteKey] : '';
+    const approved = data.approved === true;
+
+    if (crop) {
+      parts.push(`المحصول: ${crop}${roastery ? ` (${roastery})` : ''}`);
+    }
+    if (grinder || setting) {
+      parts.push(`الطاحونة: ${grinder || '—'}${setting ? ` #${setting}` : ''}`);
+    }
+    if (dose !== undefined && yld !== undefined) {
+      parts.push(`جرعة ${dose}غ → ناتج ${yld}غ${ratio ? ` (${ratio})` : ''}`);
+    }
+    if (timeSec !== undefined && timeSec !== null) {
+      parts.push(`الوقت: ${timeSec}ث`);
+    }
+    if (tempC !== undefined && tempC !== null && tempC !== '') {
+      parts.push(`الحرارة: ${tempC}°م`);
+    }
+    if (tasteLabel) {
+      parts.push(`الطعم: ${tasteLabel}`);
+    }
+    parts.push(approved ? 'معتمد' : 'غير معتمد');
+  } else if (log.type === 'temps_water') {
+    const fridges = extractFridgesFromLog(log);
+    if (fridges.length > 0) {
+      parts.push(
+        fridges
+          .map((f) => `${f.name}: ${f.tempC}°م${f.tempC > OPS_FRIDGE_TEMP_MAX_C ? ' (تنبيه)' : ''}`)
+          .join('، ')
+      );
+    }
+    if (data.tdsPpm !== undefined && data.tdsPpm !== null && data.tdsPpm !== '') {
+      parts.push(`TDS: ${data.tdsPpm} ppm`);
+    }
+  } else if (log.type === 'waste') {
+    const catKey = (data.category as OpsWasteCategory) || 'other';
+    const catInfo = WASTE_LABELS_AR[catKey] || WASTE_LABELS_AR.other;
+    const amount = data.amount;
+    const unitSuffix = catInfo.unit ? ` ${catInfo.unit}` : '';
+    parts.push(`النوع: ${catInfo.label}`);
+    if (amount !== undefined && amount !== null && amount !== '') {
+      parts.push(`الكمية: ${amount}${unitSuffix}`);
+    }
+    const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+    if (reason) {
+      parts.push(`السبب: ${reason}`);
+    }
+  }
+
+  return parts.join(' | ');
 }
 
 /**
@@ -476,10 +746,10 @@ export function generateCafeOpsCsv(params: {
     .sort((a, b) => a.dayNumber - b.dayNumber || a.createdAtMs - b.createdAtMs);
   for (const log of inRangeLogs) {
     rows.push([
-      `سجل: ${log.type}`,
+      OPS_LOG_LABELS_AR[log.type] || log.type,
       dayNumberToBaghdadIso(log.dayNumber),
       log.byName,
-      formatBaghdadClockHHMM(log.createdAtMs),
+      formatOpsLogCsvDetails(log),
       log.note || '',
     ]);
   }
@@ -492,7 +762,7 @@ export function generateCafeOpsCsv(params: {
       'شفت',
       dayNumberToBaghdadIso(sh.dayNumber),
       memberNames[sh.memberUid] || sh.memberUid,
-      `${sh.start} - ${sh.end}`,
+      `${sh.start} - ${sh.end}${isOvernightOpsShift(sh.start, sh.end) ? ' (اليوم التالي)' : ''}`,
       sh.note || '',
     ]);
   }
@@ -513,5 +783,5 @@ export function generateCafeOpsCsv(params: {
     ]);
   }
 
-  return '\uFEFF' + rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
+  return '\uFEFF' + rows.map((r) => r.map(sanitizeCsvCell).join(',')).join('\r\n');
 }
