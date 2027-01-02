@@ -532,7 +532,7 @@ export const AuthModal: React.FC = () => {
                 type="text"
                 value={workplace}
                 onChange={(e) => setWorkplace(e.target.value)}
-                placeholder="مثال: محمصة طن بن"
+                placeholder="مثال: اسم الكافيه أو المحمصة"
                 className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3.5 text-sm"
               />
             </div>

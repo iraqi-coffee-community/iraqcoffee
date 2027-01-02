@@ -162,6 +162,7 @@ import {
   signOutFirebase,
   subscribeCommunityLive,
   subscribeNotificationsLive,
+  syncMemberProfileToActiveCafeTeamsInCloud,
   updateBaristaOfTheWeekInCloud,
   updateBlockedUsersInCloud,
   updateCafeOfferInCloud,
@@ -333,6 +334,8 @@ interface AppContextValue {
   journalEntries: TastingJournalEntry[];
   savedCafes: SavedCafeEntry[];
   savedCafesLoading: boolean;
+  savedCafesError: string | null;
+  retryLoadSavedCafes: () => Promise<boolean>;
   isCafeSaved: (cafeId: string) => boolean;
   isCafeFavoriteSaving: (cafeId: string) => boolean;
   toggleFavoriteCafe: (cafeId: string) => Promise<boolean>;
@@ -815,10 +818,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [journalEntries, setJournalEntries] = useState<TastingJournalEntry[]>([]);
   const [savedCafes, setSavedCafes] = useState<SavedCafeEntry[]>([]);
   const [savedCafesLoading, setSavedCafesLoading] = useState<boolean>(true);
+  const [savedCafesError, setSavedCafesError] = useState<string | null>(null);
   const [savingFavoriteIds, setSavingFavoriteIds] = useState<string[]>([]);
   const savedCafesRef = useRef<SavedCafeEntry[]>([]);
   savedCafesRef.current = savedCafes;
   const savedCafesLoadedUidRef = useRef<string | null>(null);
+  const savedCafesLoadPromiseRef = useRef<{ uid: string; promise: Promise<SavedCafeEntry[] | null> } | null>(null);
+  const activeSavedCafesUidRef = useRef<string | null>(null);
+  activeSavedCafesUidRef.current = firebaseUser?.uid || null;
   const savingFavoriteIdsRef = useRef<Set<string>>(new Set());
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
@@ -1287,15 +1294,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [hydrateFromFirestore]);
 
+  const loadSavedCafesForUid = useCallback(async (uid: string, force = false): Promise<SavedCafeEntry[] | null> => {
+    if (!force && savedCafesLoadedUidRef.current === uid) {
+      return savedCafesRef.current;
+    }
+    if (!force && savedCafesLoadPromiseRef.current?.uid === uid) {
+      return savedCafesLoadPromiseRef.current.promise;
+    }
+
+    setSavedCafesLoading(true);
+    setSavedCafesError(null);
+
+    const promise = fetchSavedCafesInCloud(uid)
+      .then((items) => {
+        if (activeSavedCafesUidRef.current !== uid) return null;
+        savedCafesLoadedUidRef.current = uid;
+        savedCafesRef.current = items;
+        setSavedCafes(items);
+        setSavedCafesError(null);
+        return items;
+      })
+      .catch((err) => {
+        if (activeSavedCafesUidRef.current !== uid) return null;
+        console.error('fetchSavedCafesInCloud failed:', err);
+        setSavedCafesError('تعذّر تحميل مفضلتك');
+        return null;
+      })
+      .finally(() => {
+        if (savedCafesLoadPromiseRef.current?.promise === promise) {
+          savedCafesLoadPromiseRef.current = null;
+        }
+        if (activeSavedCafesUidRef.current === uid) {
+          setSavedCafesLoading(false);
+        }
+      });
+
+    savedCafesLoadPromiseRef.current = { uid, promise };
+    return promise;
+  }, []);
+
+  const retryLoadSavedCafes = useCallback(async (): Promise<boolean> => {
+    const uid = activeSavedCafesUidRef.current;
+    if (!uid) return false;
+    const loaded = await loadSavedCafesForUid(uid, true);
+    return loaded !== null;
+  }, [loadSavedCafesForUid]);
+
   // Private "مفضلتي": load once per signed-in user (orderBy createdAt desc, limit 200) and clear on logout/switch
   useEffect(() => {
     if (!authReady) return;
     const uid = firebaseUser?.uid || null;
+    activeSavedCafesUidRef.current = uid;
     if (!uid) {
       savedCafesLoadedUidRef.current = null;
+      savedCafesLoadPromiseRef.current = null;
       savingFavoriteIdsRef.current.clear();
       setSavingFavoriteIds([]);
       setSavedCafes([]);
+      setSavedCafesError(null);
       setSavedCafesLoading(false);
       return;
     }
@@ -1304,26 +1360,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    let cancelled = false;
     savingFavoriteIdsRef.current.clear();
     setSavingFavoriteIds([]);
     setSavedCafes([]);
-    setSavedCafesLoading(true);
-
-    void fetchSavedCafesInCloud(uid)
-      .then((items) => {
-        if (cancelled) return;
-        savedCafesLoadedUidRef.current = uid;
-        setSavedCafes(items);
-      })
-      .finally(() => {
-        if (!cancelled) setSavedCafesLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, firebaseUser?.uid]);
+    setSavedCafesError(null);
+    void loadSavedCafesForUid(uid, false);
+  }, [authReady, firebaseUser?.uid, loadSavedCafesForUid]);
 
   // Rule ب.10: Probe Vercel Blob store configuration for admins so missing BLOB_STORE_ID shows clear Arabic alert
   useEffect(() => {
@@ -1577,10 +1619,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signOutCloud = async (): Promise<void> => {
     try {
+      activeSavedCafesUidRef.current = null;
       savedCafesLoadedUidRef.current = null;
+      savedCafesLoadPromiseRef.current = null;
       savingFavoriteIdsRef.current.clear();
       setSavingFavoriteIds([]);
       setSavedCafes([]);
+      setSavedCafesError(null);
       setSavedCafesLoading(false);
       await signOutFirebase();
       showToast('تم تسجيل الخروج بنجاح');
@@ -1736,9 +1781,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('لا يمكنك تعديل ملف عضو آخر', 'error');
       return false;
     }
+    const existingMember = members.find((m) => m.id === memberId);
     try {
       await updateMemberProfileInCloud(memberId, patch, user.email || undefined);
       setMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, ...patch } : m)));
+      if (
+        user.uid === memberId &&
+        (patch.fullName !== undefined || patch.photo !== undefined)
+      ) {
+        const nextName =
+          patch.fullName !== undefined
+            ? patch.fullName.trim().slice(0, 100)
+            : (existingMember?.fullName || '').trim();
+        const nextPhoto =
+          patch.photo !== undefined ? patch.photo || '' : existingMember?.photo || '';
+        if (nextName) {
+          void syncMemberProfileToActiveCafeTeamsInCloud({
+            memberUid: memberId,
+            memberName: nextName,
+            memberPhoto: nextPhoto,
+          }).catch((syncErr) => {
+            console.warn('syncMemberProfileToActiveCafeTeamsInCloud failed:', syncErr);
+          });
+        }
+      }
       showToast('تم حفظ التعديلات في السحابة بنجاح');
       return true;
     } catch (err) {
@@ -3527,6 +3593,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleFavoriteCafe = useCallback(
     async (cafeId: string): Promise<boolean> => {
+      const uid = firebaseUser?.uid || null;
       return executeFavoriteCafeToggle({
         cafeId,
         user: firebaseUser
@@ -3537,6 +3604,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           : null,
         currentEntries: savedCafesRef.current,
+        ensureLoaded:
+          uid && (savedCafesLoadedUidRef.current !== uid || savedCafesError !== null)
+            ? () => loadSavedCafesForUid(uid, savedCafesError !== null)
+            : undefined,
+        getActiveUid: () => activeSavedCafesUidRef.current,
         inFlightIds: savingFavoriteIdsRef.current,
         nowIso: nowTimestampIso,
         applyEntries: setSavedCafes,
@@ -3551,7 +3623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
       });
     },
-    [firebaseUser]
+    [firebaseUser, savedCafesError, loadSavedCafesForUid]
   );
 
   const toggleEventRsvp = async (eventId: string): Promise<boolean> => {
@@ -5942,6 +6014,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     journalEntries,
     savedCafes,
     savedCafesLoading,
+    savedCafesError,
+    retryLoadSavedCafes,
     isCafeSaved,
     isCafeFavoriteSaving,
     toggleFavoriteCafe,

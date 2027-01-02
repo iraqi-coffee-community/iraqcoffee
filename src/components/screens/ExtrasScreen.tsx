@@ -822,7 +822,7 @@ export const PremiumScreen: React.FC = () => {
         <ul className="space-y-1.5 text-xs text-[#F6EDE0]">
           <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#C49A3F]" /> شارة العضوية المميزة الذهبية على ملفك وبطاقتك الرقمية</li>
           <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#C49A3F]" /> ظهورك أولاً في قائمة الباريستات والباحثين عن عمل</li>
-          <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#C49A3F]" /> ترشيح مباشر لأصحاب الكافيهات الشريكة وخصومات محمصة طن بن</li>
+          <li className="flex items-center gap-2"><Check className="w-4 h-4 text-[#C49A3F]" /> ترشيح مباشر لأصحاب الكافيهات الشريكة</li>
         </ul>
       </div>
 
@@ -1160,7 +1160,7 @@ export const PassportScreen: React.FC = () => {
 export const JournalScreen: React.FC = () => {
   const { journalEntries, currentMember, addJournalEntry, setAuthModalOpen, t } = useApp();
   const [coffeeName, setCoffeeName] = useState('');
-  const [roasterName, setRoasterName] = useState('محمصة طن بن');
+  const [roasterName, setRoasterName] = useState('');
   const [method, setMethod] = useState<BrewMethod>('V60');
   const [acidity, setAcidity] = useState(4);
   const [sweetness, setSweetness] = useState(5);

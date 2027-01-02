@@ -261,7 +261,7 @@ export const ToolsScreen: React.FC<{ initialSubTab?: ToolTab; initialRecipeId?: 
 
   // 5. My Beans (محاصيلي) — supports multiple recipes per bean
   const [beanName, setBeanName] = useState('');
-  const [beanRoastery, setBeanRoastery] = useState('محمصة طن بن');
+  const [beanRoastery, setBeanRoastery] = useState('');
   const [beanGrind, setBeanGrind] = useState('');
   const [beanMethod, setBeanMethod] = useState<BrewMethod>('V60');
   const [beanDose, setBeanDose] = useState('16');
@@ -1134,6 +1134,7 @@ export const ToolsScreen: React.FC<{ initialSubTab?: ToolTab; initialRecipeId?: 
                     id="pb-roaster"
                     value={beanRoastery}
                     onChange={(e) => setBeanRoastery(e.target.value)}
+                    placeholder="اسم المحمصة"
                     className="w-full min-h-[48px] rounded-xl border border-[#E6D8C6] bg-white px-3 text-sm"
                   />
                 </div>

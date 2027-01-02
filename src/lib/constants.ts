@@ -8,7 +8,6 @@ import {
 } from '../types';
 
 export const ASSETS = {
-  tonbonHero: '/images/tonbon_roastery_hero_1797639137833.webp',
   v60Brew: '/images/v60_pourover_brew_1797639138199.webp',
   latteContest: '/images/latte_art_contest_1797639138829.webp',
   iraqiCafe: '/images/iraqi_specialty_cafe_1797639139627.webp',
@@ -264,7 +263,7 @@ export const PRINTABLE_TEMPLATES: PrintableTemplate[] = [
   {
     id: 'tpl-dialin',
     title: 'ورقة معايرة الإسبريسو اليومية (Espresso Dial-in Sheet)',
-    subtitle: 'سجل ضبط الطحنة اليومي لثبات جودة الأكواب – برعاية محمصة طن بن',
+    subtitle: 'سجل ضبط الطحنة اليومي لثبات جودة الأكواب',
     sections: [
       {
         heading: 'بيانات المحصول',

@@ -51,6 +51,16 @@ import {
   extractTrulyDeletedIds,
   parseFirestoreTimestampMs,
 } from '../lib/communitySyncLogic';
+import {
+  buildCafeTeamAcceptPatch,
+  buildCafeTeamDeclinePatch,
+  buildCafeTeamDocId,
+  buildCafeTeamInvitePayload,
+  buildCafeTeamRolePatch,
+  normalizeCafeTeamRole,
+  normalizeCafeTeamStatus,
+  sortCafeTeamMembers,
+} from '../lib/cafeTeamLogic';
 import { buildSavedCafePayload } from '../lib/favoritesLogic';
 import {
   ALLOWED_LEGACY_IMAGE_MIGRATION_COLLECTIONS,
@@ -69,6 +79,8 @@ import {
   CafeOffer,
   CafePlan,
   CafeRating,
+  CafeTeamMember,
+  CafeTeamRole,
   CafeType,
   CommunityPost,
   ConsultationRequest,
@@ -4384,8 +4396,12 @@ export async function fetchSavedCafesInCloud(uid: string): Promise<SavedCafeEntr
         createdAt: toTimestampIso(d.createdAt),
       };
     });
-  } catch {
-    return [];
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.LIST,
+      `members_private/${uid}/saved_cafes`
+    );
   }
 }
 
@@ -4416,6 +4432,204 @@ export async function removeCafeFavoriteInCloud(uid: string, cafeId: string): Pr
       `members_private/${uid}/saved_cafes/${cleanCafeId}`
     );
   }
+}
+
+// ============================================================================
+// Cafe Team (`cafe_team/{cafeId}_{memberUid}`) — Strictly matching v9 rules
+// ============================================================================
+
+function mapCafeTeamDoc(docSnap: QueryDocumentSnapshot<DocumentData>): CafeTeamMember {
+  const d = docSnap.data();
+  return {
+    id: docSnap.id,
+    cafeId: String(d.cafeId || ''),
+    cafeName: String(d.cafeName || ''),
+    memberUid: String(d.memberUid || ''),
+    memberName: typeof d.memberName === 'string' && d.memberName.trim() ? d.memberName : undefined,
+    memberPhoto: typeof d.memberPhoto === 'string' && d.memberPhoto.trim() ? d.memberPhoto : undefined,
+    role: normalizeCafeTeamRole(d.role),
+    status: normalizeCafeTeamStatus(d.status),
+    invitedByUid: String(d.invitedByUid || ''),
+    createdAt: toTimestampIso(d.createdAt),
+    updatedAt: toTimestampIso(d.updatedAt),
+  };
+}
+
+/**
+ * Query 1 (Public cafe page): cafeId == cafeId && status == 'active', limit 50 (no orderBy).
+ */
+export async function fetchActiveCafeTeamInCloud(cafeId: string): Promise<CafeTeamMember[]> {
+  const cleanCafeId = cafeId.trim();
+  try {
+    const q = query(
+      collection(db, 'cafe_team'),
+      where('cafeId', '==', cleanCafeId),
+      where('status', '==', 'active'),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return sortCafeTeamMembers(snap.docs.map(mapCafeTeamDoc));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_team?cafeId=${cleanCafeId}&status=active`);
+  }
+}
+
+/**
+ * Query 2 (Own profile — my invites & workplaces): memberUid == myUid (no orderBy).
+ */
+export async function fetchMemberCafeTeamInCloud(memberUid: string): Promise<CafeTeamMember[]> {
+  const cleanUid = memberUid.trim();
+  try {
+    const q = query(
+      collection(db, 'cafe_team'),
+      where('memberUid', '==', cleanUid)
+    );
+    const snap = await getDocs(q);
+    return sortCafeTeamMembers(snap.docs.map(mapCafeTeamDoc));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_team?memberUid=${cleanUid}`);
+  }
+}
+
+/**
+ * Query 3 (Cafe leader — invites I sent for this cafe): cafeId == cafeId && invitedByUid == myUid.
+ */
+export async function fetchCafeSentTeamInvitesInCloud(
+  cafeId: string,
+  invitedByUid: string
+): Promise<CafeTeamMember[]> {
+  const cleanCafeId = cafeId.trim();
+  const cleanUid = invitedByUid.trim();
+  try {
+    const q = query(
+      collection(db, 'cafe_team'),
+      where('cafeId', '==', cleanCafeId),
+      where('invitedByUid', '==', cleanUid)
+    );
+    const snap = await getDocs(q);
+    return sortCafeTeamMembers(snap.docs.map(mapCafeTeamDoc));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.LIST,
+      `cafe_team?cafeId=${cleanCafeId}&invitedByUid=${cleanUid}`
+    );
+  }
+}
+
+/**
+ * Query 4 (Another member's profile): memberUid == targetUid && status == 'active' (no orderBy).
+ */
+export async function fetchMemberActiveCafeTeamInCloud(memberUid: string): Promise<CafeTeamMember[]> {
+  const cleanUid = memberUid.trim();
+  try {
+    const q = query(
+      collection(db, 'cafe_team'),
+      where('memberUid', '==', cleanUid),
+      where('status', '==', 'active')
+    );
+    const snap = await getDocs(q);
+    return sortCafeTeamMembers(snap.docs.map(mapCafeTeamDoc));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `cafe_team?memberUid=${cleanUid}&status=active`);
+  }
+}
+
+export async function inviteCafeTeamMemberInCloud(params: {
+  cafeId: string;
+  cafeName: string;
+  memberUid: string;
+  role: CafeTeamRole;
+  invitedByUid: string;
+}): Promise<string> {
+  const teamId = buildCafeTeamDocId(params.cafeId, params.memberUid);
+  const payload = buildCafeTeamInvitePayload({
+    ...params,
+    timestamp: serverTimestamp(),
+  });
+  try {
+    await setDoc(doc(db, 'cafe_team', teamId), payload);
+    return teamId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `cafe_team/${teamId}`);
+  }
+}
+
+export async function acceptCafeTeamInviteInCloud(params: {
+  teamId: string;
+  memberName: string;
+  memberPhoto?: string | null;
+}): Promise<void> {
+  const cleanId = params.teamId.trim();
+  const patch = buildCafeTeamAcceptPatch({
+    memberName: params.memberName,
+    memberPhoto: params.memberPhoto,
+    timestamp: serverTimestamp(),
+  });
+  try {
+    await updateDoc(doc(db, 'cafe_team', cleanId), { ...patch });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_team/${cleanId}`);
+  }
+}
+
+export async function declineCafeTeamInviteInCloud(teamId: string): Promise<void> {
+  const cleanId = teamId.trim();
+  const patch = buildCafeTeamDeclinePatch(serverTimestamp());
+  try {
+    await updateDoc(doc(db, 'cafe_team', cleanId), { ...patch });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_team/${cleanId}`);
+  }
+}
+
+export async function updateCafeTeamRoleInCloud(
+  teamId: string,
+  role: CafeTeamRole
+): Promise<void> {
+  const cleanId = teamId.trim();
+  const patch = buildCafeTeamRolePatch(role, serverTimestamp());
+  try {
+    await updateDoc(doc(db, 'cafe_team', cleanId), { ...patch });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cafe_team/${cleanId}`);
+  }
+}
+
+export async function deleteCafeTeamMemberInCloud(teamId: string): Promise<void> {
+  const cleanId = teamId.trim();
+  try {
+    await deleteDoc(doc(db, 'cafe_team', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `cafe_team/${cleanId}`);
+  }
+}
+
+/**
+ * Syncs updated member fullName and photo across all active `cafe_team` memberships
+ * owned by `memberUid`. Must be called AFTER `updateMemberProfileInCloud` so
+ * `members_public/{uid}` already reflects the new identity when rules verify `teamIdentityMatches`.
+ */
+export async function syncMemberProfileToActiveCafeTeamsInCloud(params: {
+  memberUid: string;
+  memberName: string;
+  memberPhoto?: string | null;
+}): Promise<void> {
+  const records = await fetchMemberCafeTeamInCloud(params.memberUid);
+  const activeRecords = records.filter((r) => r.status === 'active');
+  if (activeRecords.length === 0) return;
+
+  await Promise.all(
+    activeRecords.map((rec) =>
+      acceptCafeTeamInviteInCloud({
+        teamId: rec.id,
+        memberName: params.memberName,
+        memberPhoto: params.memberPhoto,
+      }).catch((err) => {
+        console.warn(`Failed syncing cafe_team identity for ${rec.id}:`, err);
+      })
+    )
+  );
 }
 
 // Events, Contests, Lessons

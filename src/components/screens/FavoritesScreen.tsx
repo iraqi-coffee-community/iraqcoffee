@@ -1,12 +1,26 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, Heart, Loader2, LogIn, Store, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Heart,
+  Loader2,
+  LogIn,
+  RefreshCw,
+  Store,
+  Trash2,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { isValidIraqCoords } from '../../config/mapConfig';
 import {
   computeCafeTriedMembersCount,
   computeCafeWeightedScore,
 } from '../../lib/coffeeLogic';
-import { resolveSavedCafesList } from '../../lib/favoritesLogic';
+import {
+  CAFES_DIRECTORY_LOAD_ERROR_MESSAGE,
+  getFavoritesDirectoryStatus,
+  resolveSavedCafesList,
+  SAVED_CAFES_LOAD_ERROR_MESSAGE,
+} from '../../lib/favoritesLogic';
 import { CafeCard } from '../cafes/CafeCard';
 import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 
@@ -14,12 +28,17 @@ export const FavoritesScreen: React.FC = () => {
   const {
     cafes,
     publicLoading,
+    hasLoadedData,
+    dataError,
+    reloadData,
     journalEntries,
     passportStamps,
     firebaseUser,
     authReady,
     savedCafes,
     savedCafesLoading,
+    savedCafesError,
+    retryLoadSavedCafes,
     isCafeSaved,
     isCafeFavoriteSaving,
     toggleFavoriteCafe,
@@ -33,11 +52,18 @@ export const FavoritesScreen: React.FC = () => {
     [savedCafes, cafes]
   );
 
+  const directoryStatus = getFavoritesDirectoryStatus({
+    savedCount: savedCafes.length,
+    cafesCount: cafes.length,
+    cafesLoading: publicLoading.cafes,
+    dataError,
+    hasLoadedData,
+  });
+
   const isLoadingFavorites =
     !authReady ||
     (Boolean(firebaseUser) &&
-      (savedCafesLoading ||
-        (savedCafes.length > 0 && publicLoading.cafes && cafes.length === 0)));
+      (savedCafesLoading || (!savedCafesError && directoryStatus === 'loading')));
 
   return (
     <div className="space-y-4">
@@ -51,7 +77,7 @@ export const FavoritesScreen: React.FC = () => {
           <span>رجوع</span>
         </button>
 
-        {firebaseUser && !isLoadingFavorites && (
+        {firebaseUser && !isLoadingFavorites && !savedCafesError && directoryStatus === 'ready' && (
           <span className="text-xs font-bold text-[#7A675C] tabular-nums">
             {resolvedItems.length} {resolvedItems.length === 1 ? 'كافيه محفوظ' : 'كافيهات محفوظة'}
           </span>
@@ -96,6 +122,58 @@ export const FavoritesScreen: React.FC = () => {
           >
             <LogIn className="w-4 h-4" aria-hidden="true" />
             <span>تسجيل الدخول</span>
+          </button>
+        </section>
+      ) : savedCafesError ? (
+        <section
+          role="alert"
+          data-testid="favorites-load-error"
+          className="bg-[#FFFDF9] border border-[#8E1B1B]/30 rounded-2xl p-6 text-center space-y-3"
+        >
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#8E1B1B]/10 flex items-center justify-center">
+            <AlertCircle className="w-6 h-6 text-[#8E1B1B]" aria-hidden="true" />
+          </div>
+          <h3 className="font-heading text-base font-bold text-[#2A1A14]">
+            {SAVED_CAFES_LOAD_ERROR_MESSAGE}
+          </h3>
+          <p className="text-xs text-[#7A675C] max-w-sm mx-auto leading-relaxed">
+            تحقق من اتصالك بالإنترنت ثم أعد المحاولة.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void retryLoadSavedCafes();
+            }}
+            className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] inline-flex items-center justify-center gap-1.5"
+          >
+            <RefreshCw className="w-4 h-4" aria-hidden="true" />
+            <span>إعادة المحاولة</span>
+          </button>
+        </section>
+      ) : directoryStatus === 'error' ? (
+        <section
+          role="alert"
+          data-testid="favorites-directory-error"
+          className="bg-[#FFFDF9] border border-[#8E1B1B]/30 rounded-2xl p-6 text-center space-y-3"
+        >
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#8E1B1B]/10 flex items-center justify-center">
+            <AlertCircle className="w-6 h-6 text-[#8E1B1B]" aria-hidden="true" />
+          </div>
+          <h3 className="font-heading text-base font-bold text-[#2A1A14]">
+            {CAFES_DIRECTORY_LOAD_ERROR_MESSAGE}
+          </h3>
+          <p className="text-xs text-[#7A675C] max-w-sm mx-auto leading-relaxed">
+            قائمتك محفوظة لكن تعذّر تحميل بيانات الكافيهات حالياً.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void reloadData();
+            }}
+            className="min-h-[44px] px-5 rounded-xl bg-[#8E1B1B] text-white text-xs font-bold hover:bg-[#6F1414] inline-flex items-center justify-center gap-1.5"
+          >
+            <RefreshCw className="w-4 h-4" aria-hidden="true" />
+            <span>إعادة المحاولة</span>
           </button>
         </section>
       ) : resolvedItems.length === 0 ? (

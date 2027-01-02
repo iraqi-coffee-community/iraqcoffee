@@ -5,10 +5,13 @@ import path from 'node:path';
 import type { Cafe, SavedCafeEntry } from '../types';
 import {
   buildSavedCafePayload,
+  CAFES_DIRECTORY_LOAD_ERROR_MESSAGE,
   EMPTY_FAVORITES_MESSAGE,
   executeFavoriteCafeToggle,
+  getFavoritesDirectoryStatus,
   isVerifiedUserForFavorites,
   resolveSavedCafesList,
+  SAVED_CAFES_LOAD_ERROR_MESSAGE,
   sortSavedCafesNewestFirst,
   UNAVAILABLE_SAVED_CAFE_MESSAGE,
   UNVERIFIED_FAVORITE_EMAIL_MESSAGE,
@@ -412,3 +415,277 @@ describe('CafeCard, FavoritesScreen, Privacy & Firestore Rules v8 verification',
     assert.ok(rulesSrc.includes('match /saved_cafes/{cafeId}'));
   });
 });
+
+describe('Section 2 Saved Cafes reliability & isolation fixes', () => {
+  it('1. fetchSavedCafesInCloud throws on error (never returns []) and heart click loads list first before executing', async () => {
+    const syncSrc = fs.readFileSync(path.join(ROOT, 'src/data/firebaseSync.ts'), 'utf8');
+    const startIdx = syncSrc.indexOf('export async function fetchSavedCafesInCloud');
+    const endIdx = syncSrc.indexOf('export async function saveCafeFavoriteInCloud');
+    assert.ok(startIdx > 0 && endIdx > startIdx);
+    const fnBlock = syncSrc.slice(startIdx, endIdx);
+    assert.ok(
+      fnBlock.includes('handleFirestoreError('),
+      'fetchSavedCafesInCloud must throw via handleFirestoreError instead of returning []'
+    );
+    assert.ok(!fnBlock.includes('return []'), 'fetchSavedCafesInCloud must not swallow errors with return []');
+
+    // Heart click while load failed -> ensureLoaded fails -> aborts with error and makes NO cloud write
+    let entries: SavedCafeEntry[] = [];
+    const errors: string[] = [];
+    let cloudWrites = 0;
+
+    const failedLoadResult = await executeFavoriteCafeToggle({
+      cafeId: 'cafe-1',
+      user: { uid: 'u1', emailVerified: true },
+      currentEntries: entries,
+      ensureLoaded: async () => null,
+      inFlightIds: new Set(),
+      nowIso: () => '2026-05-01T12:00:00.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () => {
+        cloudWrites += 1;
+      },
+      removeFromCloud: async () => {
+        cloudWrites += 1;
+      },
+      onRequireSignIn: () => assert.fail('unexpected guest gate'),
+      onErrorMessage: (m) => errors.push(m),
+      formatFallbackError: () => 'err',
+    });
+
+    assert.equal(failedLoadResult, false);
+    assert.equal(cloudWrites, 0);
+    assert.deepEqual(errors, [SAVED_CAFES_LOAD_ERROR_MESSAGE]);
+
+    // Heart click when ensureLoaded resolves with cafe-1 ALREADY saved -> executes REMOVE instead of duplicate ADD
+    let removedCafeId = '';
+    const loadedExisting: SavedCafeEntry[] = [
+      { ownerUid: 'u1', cafeId: 'cafe-1', createdAt: '2026-05-01T09:00:00.000Z' },
+    ];
+    entries = [];
+    const removeAfterLoad = await executeFavoriteCafeToggle({
+      cafeId: 'cafe-1',
+      user: { uid: 'u1', emailVerified: true },
+      currentEntries: entries,
+      ensureLoaded: async () => {
+        entries = [...loadedExisting];
+        return loadedExisting;
+      },
+      inFlightIds: new Set(),
+      nowIso: () => '2026-05-01T12:01:00.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () => assert.fail('must remove already-saved cafe after load-first'),
+      removeFromCloud: async (_uid, id) => {
+        removedCafeId = id;
+      },
+      onRequireSignIn: () => assert.fail('unexpected guest gate'),
+      onErrorMessage: (m) => assert.fail(`unexpected error: ${m}`),
+      formatFallbackError: () => 'err',
+    });
+
+    assert.equal(removeAfterLoad, true);
+    assert.equal(removedCafeId, 'cafe-1');
+    assert.equal(entries.length, 0);
+  });
+
+  it('2. Surgical per-cafe rollback preserves concurrent changes to other cafes', async () => {
+    // Case A: Add cafe-A fails while concurrent add of cafe-B succeeds -> ONLY cafe-A is rolled back
+    let entries: SavedCafeEntry[] = [];
+    const inFlight = new Set<string>();
+    let rejectCafeA!: (err: Error) => void;
+
+    const addAPromise = executeFavoriteCafeToggle({
+      cafeId: 'cafe-A',
+      user: { uid: 'u1', emailVerified: true },
+      currentEntries: entries,
+      inFlightIds: inFlight,
+      nowIso: () => '2026-05-01T12:00:00.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () =>
+        new Promise<void>((_, reject) => {
+          rejectCafeA = reject;
+        }),
+      removeFromCloud: async () => {},
+      onRequireSignIn: () => {},
+      onErrorMessage: () => {},
+      formatFallbackError: () => 'err',
+    });
+
+    const addBResult = await executeFavoriteCafeToggle({
+      cafeId: 'cafe-B',
+      user: { uid: 'u1', emailVerified: true },
+      currentEntries: entries,
+      inFlightIds: inFlight,
+      nowIso: () => '2026-05-01T12:00:05.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () => {},
+      removeFromCloud: async () => {},
+      onRequireSignIn: () => {},
+      onErrorMessage: () => {},
+      formatFallbackError: () => 'err',
+    });
+
+    assert.equal(addBResult, true);
+    assert.deepEqual(
+      entries.map((e) => e.cafeId),
+      ['cafe-B', 'cafe-A']
+    );
+
+    rejectCafeA(new Error('network-fail'));
+    const addAResult = await addAPromise;
+    assert.equal(addAResult, false);
+    // cafe-B MUST remain untouched!
+    assert.deepEqual(
+      entries.map((e) => e.cafeId),
+      ['cafe-B']
+    );
+
+    // Case B: Remove cafe-B fails while concurrent add of cafe-C succeeds -> cafe-B restored AND cafe-C stays
+    let rejectRemoveB!: (err: Error) => void;
+    const removeBPromise = executeFavoriteCafeToggle({
+      cafeId: 'cafe-B',
+      user: { uid: 'u1', emailVerified: true },
+      currentEntries: entries,
+      inFlightIds: inFlight,
+      nowIso: () => '2026-05-01T12:01:00.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () => {},
+      removeFromCloud: async () =>
+        new Promise<void>((_, reject) => {
+          rejectRemoveB = reject;
+        }),
+      onRequireSignIn: () => {},
+      onErrorMessage: () => {},
+      formatFallbackError: () => 'err',
+    });
+
+    const addCResult = await executeFavoriteCafeToggle({
+      cafeId: 'cafe-C',
+      user: { uid: 'u1', emailVerified: true },
+      currentEntries: entries,
+      inFlightIds: inFlight,
+      nowIso: () => '2026-05-01T12:01:10.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () => {},
+      removeFromCloud: async () => {},
+      onRequireSignIn: () => {},
+      onErrorMessage: () => {},
+      formatFallbackError: () => 'err',
+    });
+
+    assert.equal(addCResult, true);
+    rejectRemoveB(new Error('permission-denied'));
+    const removeBResult = await removeBPromise;
+    assert.equal(removeBResult, false);
+    assert.deepEqual(
+      entries.map((e) => e.cafeId),
+      ['cafe-C', 'cafe-B']
+    );
+    const restoredB = entries.find((e) => e.cafeId === 'cafe-B');
+    assert.equal(restoredB?.createdAt, '2026-05-01T12:00:05.000Z');
+  });
+
+  it('3. Account switch mid-flight prevents stale writes, rollbacks, or errors from affecting the new account', async () => {
+    let activeUid: string | null = 'user-1';
+    let entries: SavedCafeEntry[] = [];
+    const errors: string[] = [];
+    let rejectUser1Save!: (err: Error) => void;
+
+    const user1Toggle = executeFavoriteCafeToggle({
+      cafeId: 'cafe-X',
+      user: { uid: 'user-1', emailVerified: true },
+      currentEntries: entries,
+      getActiveUid: () => activeUid,
+      inFlightIds: new Set(),
+      nowIso: () => '2026-05-01T12:00:00.000Z',
+      applyEntries: (u) => {
+        entries = u(entries);
+      },
+      saveToCloud: async () =>
+        new Promise<void>((_, reject) => {
+          rejectUser1Save = reject;
+        }),
+      removeFromCloud: async () => {},
+      onRequireSignIn: () => {},
+      onErrorMessage: (m) => errors.push(m),
+      formatFallbackError: () => 'user-1 error',
+    });
+
+    // Switch account to user-2 and set user-2's saved cafes
+    activeUid = 'user-2';
+    const user2Entries: SavedCafeEntry[] = [
+      { ownerUid: 'user-2', cafeId: 'cafe-X', createdAt: '2026-05-01T11:00:00.000Z' },
+    ];
+    entries = [...user2Entries];
+
+    // Now user-1's in-flight save rejects -> MUST NOT roll back user-2's cafe-X or toast user-2
+    rejectUser1Save(new Error('network-error'));
+    const res = await user1Toggle;
+    assert.equal(res, false);
+    assert.deepEqual(entries, user2Entries);
+    assert.deepEqual(errors, []);
+  });
+
+  it('4. Directory status guard never shows "هذا الكافيه لم يعد متاحاً" when cafes directory failed or is empty', () => {
+    assert.equal(
+      getFavoritesDirectoryStatus({
+        savedCount: 3,
+        cafesCount: 0,
+        cafesLoading: true,
+        dataError: null,
+        hasLoadedData: false,
+      }),
+      'loading'
+    );
+    assert.equal(
+      getFavoritesDirectoryStatus({
+        savedCount: 3,
+        cafesCount: 0,
+        cafesLoading: false,
+        dataError: 'فشل التحميل',
+        hasLoadedData: false,
+      }),
+      'error'
+    );
+    assert.equal(
+      getFavoritesDirectoryStatus({
+        savedCount: 3,
+        cafesCount: 0,
+        cafesLoading: false,
+        dataError: null,
+        hasLoadedData: true,
+      }),
+      'error'
+    );
+    assert.equal(
+      getFavoritesDirectoryStatus({
+        savedCount: 3,
+        cafesCount: 10,
+        cafesLoading: false,
+        dataError: null,
+        hasLoadedData: true,
+      }),
+      'ready'
+    );
+
+    const favSrc = fs.readFileSync(path.join(ROOT, 'src/components/screens/FavoritesScreen.tsx'), 'utf8');
+    assert.ok(favSrc.includes('SAVED_CAFES_LOAD_ERROR_MESSAGE'));
+    assert.ok(favSrc.includes('CAFES_DIRECTORY_LOAD_ERROR_MESSAGE'));
+    assert.equal(SAVED_CAFES_LOAD_ERROR_MESSAGE, 'تعذّر تحميل مفضلتك');
+    assert.equal(CAFES_DIRECTORY_LOAD_ERROR_MESSAGE, 'تعذّر تحميل دليل الكافيهات');
+    assert.ok(favSrc.includes('إعادة المحاولة'));
+  });
+});
+

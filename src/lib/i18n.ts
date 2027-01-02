@@ -2,7 +2,6 @@ import { Language } from '../types';
 
 export interface Translations {
   appName: string;
-  sponsorLine: string;
   tabs: {
     home: string;
     recipes: string;
@@ -405,12 +404,47 @@ export interface Translations {
     s4Title: string;
     s4Body: string;
   };
+  cafeTeam: {
+    barTeamTitle: string;
+    manageTeamTitle: string;
+    addBaristaButton: string;
+    searchMemberPlaceholder: string;
+    roleLabel: string;
+    roleHeadBarista: string;
+    roleBarista: string;
+    roleTrainee: string;
+    sendInviteButton: string;
+    addMyselfButton: string;
+    pendingInvitesTitle: string;
+    activeMembersTitle: string;
+    cancelInviteButton: string;
+    removeMemberButton: string;
+    confirmRemoveMember: string;
+    declinedBadge: string;
+    inviteSentToast: string;
+    inviteNotificationTitle: string;
+    acceptButton: string;
+    declineButton: string;
+    acceptPublicNote: string;
+    worksAtPrefix: string;
+    leaveTeamButton: string;
+    confirmLeaveTeam: string;
+    allowNewInviteButton: string;
+    inviteInvalidError: string;
+    loadError: string;
+    emptyOwnerPrompt: string;
+    myInvitesTitle: string;
+    myWorkplacesTitle: string;
+    declinedInvitesTitle: string;
+    memberInviteSuffix: string;
+    noMemberMatch: string;
+    alreadyInTeam: string;
+  };
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
   ar: {
     appName: 'مجتمع القهوة العراقي',
-    sponsorLine: 'برعاية محمصة طن بن – البصرة',
     tabs: {
       home: 'الرئيسية',
       recipes: 'الوصفات',
@@ -518,7 +552,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       governorateLabel: 'المحافظة *',
       workplaceLabel: 'مكان العمل (كافيه أو محمصة – اختياري)',
       consentLabel:
-        'أوافق اختيارياً أن تتواصل معي إدارة المجتمع ومحمصة طن بن على هذا الرقم للعروض والفعاليات. (اختياري – رقمك يبقى سرياً ولا يظهر للأعضاء).',
+        'أوافق اختيارياً أن تتواصل معي إدارة مجتمع القهوة العراقي على هذا الرقم للعروض والفعاليات. (اختياري – رقمك يبقى سرياً ولا يظهر للأعضاء).',
       saveProfileButton: 'حفظ العضوية وإصدار البطاقة',
       savingProfile: 'جارٍ الحفظ في السحابة...',
       signedInAs: 'تم التحقق من حسابك:',
@@ -736,7 +770,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       emptyDesc: 'ستصلك هنا تنبيهات التعليقات وإجابات الخبراء وموافقات الإدارة.',
     },
     consultations: {
-      badge: 'استشارات مجتمع القهوة العراقي ومحمصة طن بن',
+      badge: 'استشارات مجتمع القهوة العراقي',
       heading: 'هل تخطط لفتح كافيه مختص في العراق؟',
       subtitle: 'نساعدك في اختيار المكائن والمطاحن، تصميم البار، تسعير القائمة، تدريب الباريستات، وتوريد المحاصيل الطازجة.',
       formTitle: 'تقديم طلب استشارة',
@@ -778,7 +812,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     journal: {
       newEntryTitle: 'تدوينة تذوق جديدة',
       coffeePlaceholder: 'المحصول (مثال: عشار) *',
-      roasterPlaceholder: 'المحمصة',
+      roasterPlaceholder: 'اسم المحمصة',
       acidity: 'الحموضة',
       sweetness: 'الحلاوة',
       body: 'القوام',
@@ -807,9 +841,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     privacy: {
       title: 'سياسة الخصوصية وحماية البيانات',
-      intro: 'يلتزم «مجتمع القهوة العراقي» برعاية «محمصة طن بن – البصرة» بحماية خصوصية جميع الأعضاء من باريستات وهوم باريستا ومحامص وأصحاب كافيهات.',
+      intro: 'يلتزم «مجتمع القهوة العراقي» بحماية خصوصية جميع الأعضاء من باريستات وهوم باريستا ومحامص وأصحاب كافيهات.',
       s1Title: '1. سرية رقم الهاتف:',
-      s1Body: 'رقم هاتف ملفك الشخصي سري، ولا تراه إلا إدارة المجتمع ومحمصة طن بن وفق موافقتك. أما رقم التواصل الذي تكتبه في إعلان وظيفة أو بيع أو صفحة نشاطك التجاري فيظهر لمن يرى الإعلان.',
+      s1Body: 'رقم هاتف ملفك الشخصي سري، ولا تراه إلا إدارة المجتمع، ولا نشاركه مع الراعي أو أي محمصة أو جهة تجارية. أما رقم التواصل الذي تكتبه في إعلان وظيفة أو بيع أو صفحة نشاطك التجاري فيظهر لمن يرى الإعلان.',
       s2Title: '2. ضوابط الظهور للزوار:',
       s2Body: 'يمكن للزوار تصفح المحامص والمحاصيل والوصفات والكافيهات والمجهّزين وسوق المستعمل والدروس والفعاليات والمسابقات وقاموس القهوة والأدوات، بينما تبقى ملفات الأعضاء والمنشورات والوظائف والنشر والتقييم مخصصة للأعضاء المسجلين فقط.',
       s3Title: '3. الأمان والحظر والإبلاغ:',
@@ -817,10 +851,45 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       s4Title: '4. الموقع الجغرافي (الأقرب لي):',
       s4Body: 'عند الضغط على زر «الأقرب لي» يُستخدم موقعك محلياً داخل متصفحك فقط لحساب المسافات وعرض أقرب الكافيهات والمجهّزين، ولا يتم حفظه في قاعدة البيانات أو إرساله لأي جهة.',
     },
+    cafeTeam: {
+      barTeamTitle: 'فريق البار',
+      manageTeamTitle: 'إدارة الفريق',
+      addBaristaButton: 'إضافة باريستا',
+      searchMemberPlaceholder: 'ابحث بالاسم أو رقم العضوية (IQC)...',
+      roleLabel: 'الدور',
+      roleHeadBarista: 'رئيس باريستا',
+      roleBarista: 'باريستا',
+      roleTrainee: 'متدرب',
+      sendInviteButton: 'إرسال الدعوة',
+      addMyselfButton: 'إضافة نفسي للفريق',
+      pendingInvitesTitle: 'الدعوات المعلّقة',
+      activeMembersTitle: 'أعضاء الفريق',
+      cancelInviteButton: 'إلغاء الدعوة',
+      removeMemberButton: 'إخراج من الفريق',
+      confirmRemoveMember: 'هل أنت متأكد من إخراج هذا العضو من الفريق؟',
+      declinedBadge: 'رفض الدعوة',
+      inviteSentToast: 'تم إرسال الدعوة بنجاح',
+      inviteNotificationTitle: 'دعوة للانضمام إلى فريق كافيه',
+      acceptButton: 'موافق',
+      declineButton: 'رفض',
+      acceptPublicNote: 'إذا وافقت، يظهر اسمك وصورتك ودورك للجميع في صفحة الكافيه',
+      worksAtPrefix: 'يعمل في',
+      leaveTeamButton: 'مغادرة الفريق',
+      confirmLeaveTeam: 'هل أنت متأكد من مغادرة فريق هذا الكافيه؟',
+      allowNewInviteButton: 'السماح بدعوة جديدة',
+      inviteInvalidError: 'هذه الدعوة لم تعد صالحة',
+      loadError: 'تعذّر تحميل فريق الكافيه',
+      emptyOwnerPrompt: 'لم تضف أعضاء فريق البار بعد',
+      myInvitesTitle: 'دعوات فرق الكافيهات',
+      myWorkplacesTitle: 'أماكن العمل',
+      declinedInvitesTitle: 'دعوات مرفوضة',
+      memberInviteSuffix: 'يدعوك للانضمام كـ',
+      noMemberMatch: 'لم يتم العثور على عضو مطابق',
+      alreadyInTeam: 'هذا العضو مضاف أو لديه دعوة حالية',
+    },
   },
   ku: {
     appName: 'کۆمەڵگای قاوەی عێراقی',
-    sponsorLine: 'بە سپۆنسەری محمصة طن بن – بەسرە',
     tabs: {
       home: 'سەرەکی',
       recipes: 'ڕێچکەکان',
@@ -928,7 +997,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       governorateLabel: 'پارێزگا *',
       workplaceLabel: 'شوێنی کار (کافێ یان برژاندنگە – ئارەزوومەندانە)',
       consentLabel:
-        'بە ئارەزوومەندانە ڕازیم بەڕێوەبەرایەتی کۆمەڵگا و محمصة طن بن پەیوەندیم پێوە بکەن بۆ ئۆفەر و بۆنەکان. (ئارەزوومەندانەیە و ژمارەکەت نهێنی دەمێنێتەوە).',
+        'بە ئارەزوومەندانە ڕازیم بەڕێوەبەرایەتی کۆمەڵگای قاوەی عێراقی لەسەر ئەم ژمارەیە پەیوەندیم پێوە بکات بۆ ئۆفەر و بۆنەکان. (ئارەزوومەندانەیە – ژمارەکەت نهێنی دەمێنێتەوە و بۆ ئەندامان دەرناکەوێت).',
       saveProfileButton: 'پاشەکەوتکردن و دەرکردنی کارت',
       savingProfile: 'پاشەکەوتکردن لە هەور...',
       signedInAs: 'هەژمارەکەت پشتڕاستکرایەوە:',
@@ -1146,7 +1215,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       emptyDesc: 'ئاگادارکردنەوەی لێدوانەکان و وەڵامی شارەزایان لێرە دەردەکەون.',
     },
     consultations: {
-      badge: 'ڕاوێژکاری کۆمەڵگای قاوەی عێراقی و محمصة طن بن',
+      badge: 'ڕاوێژکاری کۆمەڵگای قاوەی عێراقی',
       heading: 'پلانت هەیە کافێیەکی قاوەی تایبەت لە عێراق بکەیتەوە؟',
       subtitle: 'یارمەتیت دەدەین لە هەڵبژاردنی ئامێر و ئاش، دیزاینی بار، نرخاندنی مینیو، ڕاهێنانی باریستاکان و دابینکردنی قاوەی تازە.',
       formTitle: 'پێشکەشکردنی داواکاری ڕاوێژکاری',
@@ -1188,7 +1257,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     journal: {
       newEntryTitle: 'تۆماری نوێی تامکردن',
       coffeePlaceholder: 'ناوی قاوە *',
-      roasterPlaceholder: 'برژاندنگە',
+      roasterPlaceholder: 'ناوی برژاندنگە',
       acidity: 'ترشی',
       sweetness: 'شیرینی',
       body: 'قەبارە',
@@ -1217,9 +1286,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     privacy: {
       title: 'سیاسەتی تایبەتمەندی و پاراستنی داتا',
-      intro: '«کۆمەڵگای قاوەی عێراقی» بە سپۆنسەری «محمصة طن بن – بەسرە» پابەندە بە پاراستنی تایبەتمەندی هەموو ئەندامان.',
+      intro: '«کۆمەڵگای قاوەی عێراقی» پابەندە بە پاراستنی تایبەتمەندی هەموو ئەندامان.',
       s1Title: '١. نهێنیبوونی ژمارەی مۆبایل:',
-      s1Body: 'ژمارەی مۆبایلی پڕۆفایلەکەت نهێنییە و تەنها بەڕێوەبەرایەتی کۆمەڵگا و محمصة طن بن بە ڕەزامەندی خۆت دەیبینن. ژمارەی پەیوەندی ناو ڕیکلامی کار یان فرۆشتن بۆ بینەرانی ڕیکلامەکە دەردەکەوێت.',
+      s1Body: 'ژمارەی مۆبایلی پڕۆفایلەکەت نهێنییە و تەنها بەڕێوەبەرایەتی کۆمەڵگا دەیبینێت، و لەگەڵ سپۆنسەر یان هیچ برژاندنگە یان لایەنێکی بازرگانی هاوبەشی ناکەین. ژمارەی پەیوەندی ناو ڕیکلامی کار یان فرۆشتن بۆ بینەرانی ڕیکلامەکە دەردەکەوێت.',
       s2Title: '٢. سنوورەکانی میوانان:',
       s2Body: 'میوانان دەتوانن برژاندنگەکان، قاوەکان، ڕێچکەکان، کافێکان، دابینکەران، بازاڕی بەکارهاتوو، وانەکان، بۆنەکان، پێشبڕکێکان، فەرهەنگ و ئامرازەکان ببینن، بەڵام بڵاوکراوە و کار و هەڵسەنگاندن تایبەتن بە ئەندامان.',
       s3Title: '٣. ئاسایش و بلۆک و سکاڵا:',
@@ -1227,10 +1296,45 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       s4Title: '٤. شوێنی جوگرافی (نزیکترین لە منەوە):',
       s4Body: 'کاتی داگرتنی «نزیکترین لە منەوە»، شوێنەکەت تەنها لە ناو وێبگەڕەکەت بەکاردێت بۆ هەژمارکردنی دووری و لە بنکەدراوە پاشەکەوت ناکرێت.',
     },
+    cafeTeam: {
+      barTeamTitle: 'تیمی بار',
+      manageTeamTitle: 'بەڕێوەبردنی تیم',
+      addBaristaButton: 'زیادکردنی باریستا',
+      searchMemberPlaceholder: 'گەڕان بە ناو یان ژمارەی ئەندامێتی (IQC)...',
+      roleLabel: 'ڕۆڵ',
+      roleHeadBarista: 'سەرۆکی باریستا',
+      roleBarista: 'باریستا',
+      roleTrainee: 'ڕاهێنراو',
+      sendInviteButton: 'ناردنی بانگهێشت',
+      addMyselfButton: 'زیادکردنی خۆم بۆ تیمەکە',
+      pendingInvitesTitle: 'بانگهێشتە چاوەڕوانکراوەکان',
+      activeMembersTitle: 'ئەندامانی تیم',
+      cancelInviteButton: 'هەڵوەشاندنەوەی بانگهێشت',
+      removeMemberButton: 'دەرکردن لە تیم',
+      confirmRemoveMember: 'دڵنیایت لە دەرکردنی ئەم ئەندامە لە تیمەکە؟',
+      declinedBadge: 'بانگهێشتەکەی ڕەتکردەوە',
+      inviteSentToast: 'بانگهێشتەکە بە سەرکەوتوویی نێردرا',
+      inviteNotificationTitle: 'بانگهێشت بۆ پەیوەندیکردن بە تیمی کافێ',
+      acceptButton: 'ڕازیم',
+      declineButton: 'ڕەتکردنەوە',
+      acceptPublicNote: 'ئەگەر ڕازی بیت، ناو و وێنە و ڕۆڵەکەت بۆ هەمووان لە پەڕەی کافێکە دەردەکەوێت',
+      worksAtPrefix: 'کار دەکات لە',
+      leaveTeamButton: 'جێهێشتنی تیم',
+      confirmLeaveTeam: 'دڵنیایت لە جێهێشتنی تیمی ئەم کافێیە؟',
+      allowNewInviteButton: 'ڕێگەدان بە بانگهێشتی نوێ',
+      inviteInvalidError: 'ئەم بانگهێشتە چیتر کارا نییە',
+      loadError: 'نەتوانرا تیمی کافێکە باربکرێت',
+      emptyOwnerPrompt: 'تا ئێستا ئەندامانی تیمی بارت زیاد نەکردووە',
+      myInvitesTitle: 'بانگهێشتەکانی تیمی کافێکان',
+      myWorkplacesTitle: 'شوێنەکانی کار',
+      declinedInvitesTitle: 'بانگهێشتە ڕەتکراوەکان',
+      memberInviteSuffix: 'بانگهێشتت دەکات وەک',
+      noMemberMatch: 'هیچ ئەندامێکی گونجاو نەدۆزرایەوە',
+      alreadyInTeam: 'ئەم ئەندامە پێشتر زیادکراوە یان بانگهێشتی هەیە',
+    },
   },
   en: {
     appName: 'Iraqi Coffee Community',
-    sponsorLine: 'Sponsored by TonBon Roastery – Basra',
     tabs: {
       home: 'Home',
       recipes: 'Recipes',
@@ -1338,7 +1442,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       governorateLabel: 'Governorate *',
       workplaceLabel: 'Workplace (Cafe or Roastery – optional)',
       consentLabel:
-        'Optional: Allow community admins & TonBon Roastery to contact me on this number for offers and events. (Your number stays private from other members).',
+        'Optional: I agree that Iraqi Coffee Community admins may contact me on this number for offers and events. (Optional – your number stays private and is never shown to members).',
       saveProfileButton: 'Save Membership & Issue Card',
       savingProfile: 'Saving to cloud...',
       signedInAs: 'Verified account:',
@@ -1556,7 +1660,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       emptyDesc: 'Comment replies, expert answers, and admin approvals will appear here.',
     },
     consultations: {
-      badge: 'Iraqi Coffee Community & TonBon Roastery Consulting',
+      badge: 'Iraqi Coffee Community Consulting',
       heading: 'Planning to open a specialty cafe in Iraq?',
       subtitle: 'We help with equipment selection, bar layout, menu pricing, barista training, and fresh specialty beans.',
       formTitle: 'Request a Consultation',
@@ -1598,7 +1702,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     journal: {
       newEntryTitle: 'New Tasting Entry',
       coffeePlaceholder: 'Coffee / Crop Name *',
-      roasterPlaceholder: 'Roastery',
+      roasterPlaceholder: 'Roastery name',
       acidity: 'Acidity',
       sweetness: 'Sweetness',
       body: 'Body',
@@ -1627,15 +1731,51 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     privacy: {
       title: 'Privacy & Data Protection Policy',
-      intro: 'Iraqi Coffee Community (sponsored by TonBon Roastery – Basra) is committed to protecting the privacy of all members, baristas, roasteries, and cafe owners.',
+      intro: 'Iraqi Coffee Community is committed to protecting the privacy of all members, baristas, roasteries, and cafe owners.',
       s1Title: '1. Phone Number Privacy:',
-      s1Body: 'Your profile phone number stays private and is visible only to community admins and TonBon Roastery per your consent. Contact numbers entered in job ads, used market listings, or public business pages are shown to viewers of those listings.',
+      s1Body: 'Your profile phone number is private, visible only to community admins, and is never shared with any sponsor, roastery, or commercial party. Contact numbers entered in job ads, used market listings, or public business pages are shown to viewers of those listings.',
       s2Title: '2. Visitor Access Rules:',
       s2Body: 'Visitors can browse roasteries, crops, recipes, cafes, suppliers, used market, lessons, events, contests, glossary, and tools, while member profiles, posts, jobs, posting, and ratings are reserved for registered members.',
       s3Title: '3. Safety, Blocking & Reporting:',
       s3Body: 'You can report inappropriate content or block any user immediately to hide all of their posts, comments, and listings from your account.',
       s4Title: '4. Geolocation (Nearest to Me):',
       s4Body: 'When tapping "Nearest to me", your location is used locally in your browser only to calculate distances and is never saved to the database or shared with any third party.',
+    },
+    cafeTeam: {
+      barTeamTitle: 'Bar Team',
+      manageTeamTitle: 'Manage Team',
+      addBaristaButton: 'Add Barista',
+      searchMemberPlaceholder: 'Search by name or member ID (IQC)...',
+      roleLabel: 'Role',
+      roleHeadBarista: 'Head Barista',
+      roleBarista: 'Barista',
+      roleTrainee: 'Trainee',
+      sendInviteButton: 'Send Invite',
+      addMyselfButton: 'Add Myself to Team',
+      pendingInvitesTitle: 'Pending Invites',
+      activeMembersTitle: 'Team Members',
+      cancelInviteButton: 'Cancel Invite',
+      removeMemberButton: 'Remove from Team',
+      confirmRemoveMember: 'Are you sure you want to remove this member from the team?',
+      declinedBadge: 'Invite Declined',
+      inviteSentToast: 'Invite sent successfully',
+      inviteNotificationTitle: 'Invitation to join a cafe team',
+      acceptButton: 'Accept',
+      declineButton: 'Decline',
+      acceptPublicNote: 'If you accept, your name, photo, and role will be shown publicly on the cafe page',
+      worksAtPrefix: 'Works at',
+      leaveTeamButton: 'Leave Team',
+      confirmLeaveTeam: 'Are you sure you want to leave this cafe team?',
+      allowNewInviteButton: 'Allow New Invite',
+      inviteInvalidError: 'This invitation is no longer valid',
+      loadError: 'Could not load the cafe team',
+      emptyOwnerPrompt: 'No bar team members added yet',
+      myInvitesTitle: 'Cafe Team Invites',
+      myWorkplacesTitle: 'Workplaces',
+      declinedInvitesTitle: 'Declined Invites',
+      memberInviteSuffix: 'invites you to join as',
+      noMemberMatch: 'No matching member found',
+      alreadyInTeam: 'This member is already on the team or has an existing invite',
     },
   },
 };

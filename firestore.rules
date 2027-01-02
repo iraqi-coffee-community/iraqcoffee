@@ -469,6 +469,38 @@ service cloud.firestore {
       );
     }
 
+    // Cafe team membership: document id == cafeId + '_' + memberUid
+    function isValidCafeTeamDoc(data) {
+      return data.keys().hasOnly([
+          'cafeId', 'cafeName', 'memberUid', 'memberName', 'memberPhoto',
+          'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll(['cafeId', 'cafeName', 'memberUid', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && data.role in ['barista', 'head_barista', 'trainee']
+        && data.status in ['pending', 'active', 'declined'];
+    }
+
+    // Name & photo shown publicly must be the member's own current profile values (never typed by the cafe)
+    function teamIdentityMatches(data) {
+      let m = get(/databases/$(database)/documents/members_public/$(data.memberUid)).data;
+      return data.get('memberName', '') == m.fullName
+        && (
+          data.get('memberPhoto', '') == ''
+          || (
+            data.memberPhoto == m.get('photo', '')
+            && data.memberPhoto.size() <= 600
+            && data.memberPhoto.matches('^https://.*')
+          )
+        );
+    }
+
+    function isCafeTeamLeader(cafeId, uid) {
+      let c = get(/databases/$(database)/documents/cafes/$(cafeId)).data;
+      return c.get('ownership', 'claimed') == 'claimed'
+        && c.status == 'approved'
+        && (c.get('ownerUid', '') == uid || uid in c.get('managers', []));
+    }
+
     // Private "my list" entry: one document per cafe, document id == cafeId
     function isValidSavedCafe(data, ownerUid, cafeId) {
       return data.keys().hasOnly(['ownerUid', 'cafeId', 'createdAt'])
@@ -2086,6 +2118,79 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(ratingId) && (hasAdminPerm('manage_cafes') || isOwner(existing().memberUid));
+    }
+
+    // 10c. Cafe team (owner invites -> member accepts -> public). Always free: no subscription check here.
+    match /cafe_team/{teamId} {
+      allow get: if isValidId(teamId) && (
+        existing().status == 'active'
+        || (isVerifiedUser() && (
+          existing().memberUid == request.auth.uid
+          || existing().invitedByUid == request.auth.uid
+          || isCafeTeamLeader(existing().cafeId, request.auth.uid)
+        ))
+        || hasAdminPerm('manage_cafes')
+      );
+      allow list: if resource.data.status == 'active'
+        || (isVerifiedUser() && (
+          resource.data.memberUid == request.auth.uid
+          || resource.data.invitedByUid == request.auth.uid
+        ))
+        || hasAdminPerm('manage_cafes');
+      // Only the cafe owner/manager invites, and only as 'pending' without a name or photo
+      allow create: if isValidId(teamId)
+        && isVerifiedUser()
+        && isValidCafeTeamDoc(incoming())
+        && isValidId(incoming().cafeId)
+        && isValidId(incoming().memberUid)
+        && teamId == incoming().cafeId + '_' + incoming().memberUid
+        && incoming().status == 'pending'
+        && !('memberName' in incoming())
+        && !('memberPhoto' in incoming())
+        && incoming().invitedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isCafeTeamLeader(incoming().cafeId, request.auth.uid)
+        && incoming().cafeName == get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.name
+        && exists(/databases/$(database)/documents/members_public/$(incoming().memberUid));
+      allow update: if isValidId(teamId)
+        && isVerifiedUser()
+        && isValidCafeTeamDoc(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          // Member accepts (inviter must still run the cafe) or refreshes own name/photo
+          (
+            existing().memberUid == request.auth.uid
+            && existing().status in ['pending', 'active']
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'memberName', 'memberPhoto', 'updatedAt'])
+            && teamIdentityMatches(incoming())
+            && (existing().status == 'active' || isCafeTeamLeader(existing().cafeId, existing().invitedByUid))
+          )
+          // Member declines
+          || (
+            existing().memberUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'declined'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Owner/manager changes the role only
+          || (
+            existing().status != 'declined'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && isCafeTeamLeader(existing().cafeId, request.auth.uid)
+          )
+        );
+      // A declined invite stays (blocks repeated invites) until the member removes it
+      allow delete: if isValidId(teamId) && isVerifiedUser() && (
+        existing().memberUid == request.auth.uid
+        || (
+          existing().status != 'declined'
+          && (existing().invitedByUid == request.auth.uid && existing().status == 'pending'
+            || isCafeTeamLeader(existing().cafeId, request.auth.uid))
+        )
+        || hasAdminPerm('manage_cafes')
+      );
     }
 
     match /cafe_offers/{offerId} {

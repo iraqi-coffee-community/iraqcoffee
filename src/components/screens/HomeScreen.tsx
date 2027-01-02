@@ -334,7 +334,6 @@ export const HomeScreen: React.FC = () => {
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
-                <p className="text-xs text-[#E8CFA0] font-medium">{t.sponsorLine}</p>
                 <h2 className="font-heading text-xl font-bold flex items-center gap-1.5 flex-wrap">
                   <span>
                     {t.home.welcomePrefix} {currentMember.fullName}
@@ -388,7 +387,6 @@ export const HomeScreen: React.FC = () => {
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-1">
-                <p className="text-xs text-[#E8CFA0]">{t.sponsorLine}</p>
                 <h2 className="font-heading text-xl font-bold">{t.home.guestWelcome}</h2>
                 <p className="text-xs text-[#F6EDE0]/90 leading-relaxed">{t.home.guestDescription}</p>
               </div>
@@ -413,7 +411,6 @@ export const HomeScreen: React.FC = () => {
               <Sparkles className="w-5 h-5 text-[#C49A3F]" aria-hidden="true" />
               <h2 className="font-heading text-base font-bold text-[#2A1A14]">{t.home.baristaOfWeek}</h2>
             </div>
-            <span className="text-xs text-[#7A675C]">{t.sponsorLine}</span>
           </div>
 
           <button

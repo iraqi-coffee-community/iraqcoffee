@@ -27,6 +27,7 @@ import { AppImage } from '../ui/AppImage';
 import { BrandLogo } from '../ui/BrandLogo';
 import { QrCodeSvg } from '../ui/QrCodeSvg';
 import { uploadImageToBlob } from '../../lib/imageUpload';
+import { ProfileCafeTeamSection } from '../profile/ProfileCafeTeamSection';
 import { GuestGate } from '../ui/StateViews';
 
 export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => {
@@ -160,7 +161,7 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
             <BrandLogo size={48} className="shrink-0" />
             <div>
               <div className="font-heading text-sm font-bold">مجتمع القهوة العراقي</div>
-              <div className="text-[11px] text-[#E8CFA0]">بطاقة العضوية الرقمية · برعاية طن بن</div>
+              <div className="text-[11px] text-[#E8CFA0]">بطاقة العضوية الرقمية</div>
             </div>
           </div>
           <div className="text-end">
@@ -200,7 +201,7 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
               <p className="text-xs text-[#E8CFA0]/90">{targetMember.workplace}</p>
             )}
             <p className="text-[11px] text-[#E6D8C6]/90 pt-1">
-              صالحة للخصومات في محمصة طن بن والمحلات الشريكة
+              صالحة لعروض الأعضاء في الأماكن المشاركة
             </p>
           </div>
 
@@ -255,6 +256,9 @@ export const ProfileScreen: React.FC<{ memberId?: string }> = ({ memberId }) => 
           </span>
         </button>
       )}
+
+      {/* Cafe Bar Team Invites & Verified Workplaces */}
+      <ProfileCafeTeamSection targetMember={targetMember} isOwn={isOwn} />
 
       {/* Edit Profile Form */}
       {editing && isOwn ? (

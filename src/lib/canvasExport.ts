@@ -275,7 +275,7 @@ export function downloadMembershipCardPng(member: Member): void {
 
   ctx.fillStyle = '#E8CFA0';
   ctx.font = '500 22px "Tajawal", sans-serif';
-  ctx.fillText('بطاقة العضوية الرقمية · برعاية محمصة طن بن', 850, 148);
+  ctx.fillText('بطاقة العضوية الرقمية', 850, 148);
 
   ctx.fillStyle = '#FFFDF9';
   ctx.font = '700 46px "El Messiri", "Tajawal", sans-serif';
@@ -306,7 +306,7 @@ export function downloadMembershipCardPng(member: Member): void {
 
   ctx.fillStyle = '#E6D8C6';
   ctx.font = '400 20px "Tajawal", sans-serif';
-  ctx.fillText('صالحة للخصومات في محمصة طن بن والكافيهات الشريكة في العراق', 1005, 565);
+  ctx.fillText('صالحة لعروض الأعضاء في الأماكن المشاركة', 1005, 565);
 
   drawQrOnCanvas(ctx, `IQC:${member.memberNumber}:${member.id}`, 80, 355, 190);
 
@@ -427,7 +427,7 @@ export function downloadBaristaCvPng(member: Member): void {
   ctx.fillText('سيرة ذاتية صادرة عن مجتمع القهوة العراقي', 935, 1255);
   ctx.fillStyle = '#7A675C';
   ctx.font = '400 20px "Tajawal", sans-serif';
-  ctx.fillText('برعاية محمصة طن بن – البصرة · رقم الهاتف محمي وفق سياسة الخصوصية', 935, 1295);
+  ctx.fillText('رقم الهاتف محمي وفق سياسة الخصوصية', 935, 1295);
   ctx.fillText(`تاريخ الإصدار: ${getBaghdadDateIso()}`, 935, 1332);
 
   canvas.toBlob((blob) => {
@@ -491,7 +491,7 @@ function createArabicReportCanvas(
   ctx.textAlign = 'right';
   ctx.fillStyle = '#E8CFA0';
   ctx.font = '600 24px "Tajawal", sans-serif';
-  ctx.fillText('مجتمع القهوة العراقي · برعاية محمصة طن بن – البصرة', 1155, 86);
+  ctx.fillText('مجتمع القهوة العراقي', 1155, 86);
 
   ctx.fillStyle = '#FFFDF9';
   const titleFontSize = reportTitle.length > 28 ? 38 : 46;
@@ -537,7 +537,7 @@ function createArabicReportCanvas(
   ctx.fillText('مجتمع القهوة العراقي — IRAQI COFFEE COMMUNITY', 1155, 1655);
   ctx.fillStyle = '#7A675C';
   ctx.font = '400 20px "Tajawal", sans-serif';
-  ctx.fillText('تم إنشاء هذا التقرير تلقائياً من أدوات الباريستا · برعاية محمصة طن بن (البصرة)', 1155, 1698);
+  ctx.fillText('تم إنشاء هذا التقرير تلقائياً من أدوات الباريستا', 1155, 1698);
 
   drawQrOnCanvas(ctx, `IQC-REPORT:${reportTitle}:${today}`, 90, 1620, 105);
 

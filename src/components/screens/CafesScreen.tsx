@@ -73,6 +73,7 @@ import {
 import { EmptyState } from '../ui/StateViews';
 import { PublicListSkeleton } from '../ui/PublicListSkeleton';
 import { CafeCard, hasRealCafePhoto } from '../cafes/CafeCard';
+import { CafeTeamSection } from '../cafes/CafeTeamSection';
 import { MemberOffersSection } from '../cafes/MemberOffersSection';
 import { Top10CafesSection } from '../cafes/Top10CafesSection';
 import { PlaceOwnershipBar } from '../ownership/PlaceOwnershipBar';
@@ -679,6 +680,9 @@ export const CafesScreen: React.FC<{ initialCafeId?: string }> = ({ initialCafeI
           onOpenEdit={() => openEditCafeModal(selectedCafe)}
           editLabel="تعديل بيانات الكافيه"
         />
+
+        {/* Bar Team & Owner Team Management (Free, Approved Cafes) */}
+        {selectedCafe.status === 'approved' && <CafeTeamSection cafe={selectedCafe} />}
 
         {/* Printable & Rotatable Place QR Code for Owners / Managers / Admins (11.ب) */}
         {isCafeOwnerOrAdmin && (

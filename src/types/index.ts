@@ -428,6 +428,24 @@ export interface SavedCafeEntry {
   createdAt: string;
 }
 
+export type CafeTeamRole = 'barista' | 'head_barista' | 'trainee';
+
+export type CafeTeamStatus = 'pending' | 'active' | 'declined';
+
+export interface CafeTeamMember {
+  id: string;
+  cafeId: string;
+  cafeName: string;
+  memberUid: string;
+  memberName?: string;
+  memberPhoto?: string;
+  role: CafeTeamRole;
+  status: CafeTeamStatus;
+  invitedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type SupplierCategory = 'بن ومحاصيل' | 'تغليف وأكواب' | 'أثاث وديكور' | 'مكائن ومعدات';
 
 export type SupplierPostType = 'عرض خاص' | 'وصل حديثاً' | 'خدمة';

@@ -2,7 +2,7 @@ import { Cafe, Language, Roastery, ScreenRoute } from '../types';
 import { routeToPath } from './urlRouting';
 
 export const CANONICAL_ORIGIN = 'https://www.iraqcoffee.app';
-export const OG_IMAGE_URL = `${CANONICAL_ORIGIN}/og-image.png`;
+export const OG_IMAGE_URL = `${CANONICAL_ORIGIN}/og-image-v2.png`;
 
 export interface PageSeoMetadata {
   title: string;
@@ -19,7 +19,7 @@ const BASE_SITE_NAME: Record<Language, string> = {
 
 const ROUTE_SEO_AR: Record<string, { title: string; description: string }> = {
   home: {
-    title: 'مجتمع القهوة العراقي | برعاية محمصة طن بن – البصرة',
+    title: 'مجتمع القهوة العراقي',
     description:
       'المنصة العراقية الأولى لمحبي القهوة المختصة والباريستا والمحامص والكافيهات في جميع محافظات العراق.',
   },
